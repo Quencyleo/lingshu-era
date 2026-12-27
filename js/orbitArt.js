@@ -1,6 +1,7 @@
 // 近轨实景。铁镍岩、铜壳、灵晶与虚空结晶共用矿物标色，石皮采用不同剖面。
 import { MAT, ramp, createSurface } from './pixelKernel.js';
 import { registerFrontArt } from './spaceFrontArt.js';
+import { registerFleetArt } from './spaceFleetArt.js';
 import { art, box, face, stroke, gem, metal, noiseSource, ink, stone, ice, gold, bronze, jade, crystal } from './pixelCraft.js';
 
 const slate = ramp('#59667b'), dusk = ramp('#394760'), blue = ramp('#357099');
@@ -365,6 +366,7 @@ export function orbitSprite(id) {
 export function registerOrbitArt(bank) {
   if (!bank.shipModules) return;
   registerFrontArt(bank);
+  registerFleetArt(bank);
   for (const id of ['harbor', ...Object.keys(oreTypes), ...Object.keys(fieldBuilders)]) bank.shipModules['orbit_' + id] = orbitSprite(id);
 }
 

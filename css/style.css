@@ -11258,7 +11258,19 @@ body.a11y-reduced-flash .just-unlocked {
   .dao-wheel { width: 230px; }
   .v6-dao-constellation-card { margin-top: 6px; padding-top: 6px; }
 }
-@media (max-width: 1040px) {
+@media (min-width: 901px) and (max-width: 1040px) {
+  .dao-lake { grid-template-columns: minmax(218px,28%) minmax(0,1fr); gap: 10px; }
+  .dao-wheel { width: 204px; }
+  .dao-study .dao-rate { margin-top: 5px; padding: 5px 0; flex-wrap:wrap; }
+  .dao-paths { gap: 8px; }
+  .dao-req { gap: 2px 9px; }
+  .dao-need { min-height: 22px; }
+  .dao-need img,.dao-ingredient img { width: 21px; height: 21px; }
+  .dao-preview,.dao-preview small,.dao-need,.dao-advice { font-size: 11px; }
+  .dao-preview { gap: 2px; }
+  .dao-formula { flex-wrap:wrap; gap: 6px }
+}
+@media (max-width: 900px) {
   .dao-lake { grid-template-columns: minmax(0,1fr); }
   .dao-mandala { display: flex; justify-content: space-evenly; gap: 15px; }
   .dao-wheel { width: 218px; flex-shrink: 0; }
@@ -13789,14 +13801,6 @@ body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
   font-size: 11px;
 }
 
-.vc-wh-medallion-grid {
-  min-height: 196px !important;
-  max-height: 232px !important;
-  padding: 12px 10px 16px !important;
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)) !important;
-  gap: 12px 8px !important;
-}
-
 /* 3. [M] 青云灵市动态行情徽章与合约折叠星匣 */
 .vc-trend-badge {
   position: absolute;
@@ -14540,7 +14544,7 @@ body.space-battle-active #spaceBattleHud .sb-panel {
   box-shadow: 0 4px 18px #0006, inset 0 1px #e1e9ce15;
   border-radius: 6px;
 }
-#spaceBattleHud .sb-skills-wrap { gap: 4px; padding: 6px; }
+#spaceBattleHud .sb-skills-wrap { gap: 4px; padding: 6px; z-index:5; overflow:visible; }
 #spaceBattleHud .sb-skill-btn {
   min-width: clamp(48px, 5vw, 70px);
   height: 58px;
@@ -14569,7 +14573,17 @@ body.space-battle-active #spaceBattleHud .sb-panel {
   line-height: 16px;
   z-index: 3;
 }
-#spaceBattleHud .sb-skill-btn .sb-skill-cost { bottom: calc(100% + 34px); }
+#spaceBattleHud .sb-skill-btn .sb-skill-name {
+  width:188px; white-space:normal; line-height:1.45; font-size:13px; color:#ffe29f; pointer-events:none;
+  background:#0b1627; box-shadow:0 2px 5px #0309128c
+}
+#spaceBattleHud .sb-skill-btn .sb-skill-name::after {
+  content:attr(data-tip); display:block; color:#d5e1e5; font-size:12px; font-weight:500;
+}
+#spaceBattleHud .sb-skill-btn .sb-skill-cost {
+  display:block; position:static; transform:none; border:0; padding:0; background:none; color:#8fe1d2
+}
+#spaceBattleHud .sb-skill-btn.on-cd:is(:hover,:focus-visible) { opacity:1 }
 #spaceBattleHud .sb-skill-btn:is(:hover,:focus-visible) { border-color: #e6bd74; }
 #spaceBattleHud .sb-skill-btn:is(:hover,:focus-visible) :is(.sb-skill-name,.sb-skill-cost) { display: block; }
 #spaceBattleHud .sb-skill-btn .sb-skill-cd { height: 2px; background: #6cd8cc; border-radius: 0 0 4px 4px; }
@@ -14942,4 +14956,231 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 @media (min-width:621px) and (max-width:880px) {
   #spaceBattleHud[data-zone="blockade_fleet"] .sb-fleet-wrap { left:8px; width:188px; padding:6px; }
   #spaceBattleHud[data-zone="blockade_fleet"] .sb-boss-wrap { left:206px; width:calc(100vw - 214px); transform:none; }
+}
+
+/* 同屏远行整备。快捷栏、归仓和选中物详情固定，行囊与公仓各自滚动。 */
+#modalBody:has(> .ls-field-pack) {padding:10px 14px;display:flex;min-height:0;flex-direction:column;overflow:hidden}
+.ls-field-pack {
+  --glass:#142331;--mint:#7cddc4;--paper:#efda9f;
+  display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;flex:1;gap:7px;min-height:0;min-width:0;
+  color:#ccdfeb;font-variant-numeric:tabular-nums;
+}
+.ls-field-pack .v6-astrolabe-topbar {padding:4px 7px;background:#0f1a26;border-color:#3e515c;min-width:0;gap:3px}
+.ls-field-pack .v6-astro-era-pill {color:var(--mint);font-size:12px}
+.ls-field-pack .vc-hotbar-strip {padding:4px 7px;gap:4px;border-color:#63553b;background:linear-gradient(#212b31,#1a2329)}
+.ls-field-pack .vc-hotbar-head {display:none}
+.ls-field-pack .vc-hotbar-grid {gap:4px}
+.ls-field-pack .vc-hb-slot {border:1px solid #49535b;background:#141e28;border-radius:4px;height:57px;box-shadow:none}
+.ls-field-pack .vc-hb-slot.held {background:linear-gradient(#413725,#262524);border-color:var(--paper);box-shadow:inset 0 -3px #c79246}
+.ls-field-pack .vc-hb-slot.selected {background:#2a484b;border-color:#87ead1}
+.ls-field-pack .vc-hb-icon {width:30px;height:30px;image-rendering:pixelated}
+.ls-field-pack .vc-hb-name,.ls-field-pack .vc-socket-name,.ls-field-pack .v6-star-label {font-size:11px;color:#dbeaf0;font-weight:500;white-space:nowrap;line-height:14px}
+.ls-field-pack .vc-split-vault-grid {min-height:0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:8px}
+.ls-field-pack .vc-vault-panel {border-radius:6px;min-width:0;min-height:0;overflow:hidden;gap:5px;padding:8px 9px;background:linear-gradient(132deg,#192735,#101a26);border-color:#4a5a5e}
+.ls-field-pack .vc-vault-panel.pouch-panel {background:linear-gradient(150deg,#292929,#162331 66%);border-color:#6c5e41}
+.ls-field-pack .vc-vault-head {flex:none;gap:5px;min-width:0;padding:0 0 5px}
+.ls-field-pack .vc-vault-head-left {gap:7px;flex:1;min-width:0}
+.ls-field-pack .vc-vault-title {font-size:14px;line-height:19px}
+.ls-field-pack .vc-vault-sub {font-size:11.5px}
+.ls-field-pack .vc-vault-title-block {gap:3px}
+.ls-field-pack .vc-ring-gauge {width:43px;height:43px;flex:none}
+.ls-field-pack .vc-pouch-upgrade-orb,.ls-field-pack .ls-expand-chest {border-radius:4px;font-size:12px;box-shadow:none;background:#332f25;border:1px solid #746342;color:#f3d991;padding:5px 8px}
+.ls-field-pack .ls-expand-chest {color:var(--mint);background:#152b32;border-color:#417d7e}
+.ls-field-pack .ls-expand-chest:hover,.ls-field-pack .vc-pouch-upgrade-orb:hover {border-color:#ffe8b3;color:#ffedbe}
+.ls-field-pack .vc-storage-blds-row {overflow:auto;flex-wrap:nowrap;scrollbar-width:thin;gap:4px;max-width:100%}
+.ls-field-pack .vc-storage-pill {font-size:10px;background:transparent;border:none;padding:0 3px;white-space:nowrap}
+.ls-field-pack .vc-storage-pill img {width:18px;height:16px;object-fit:contain}
+.ls-field-pack .vc-wh-medallion-grid,.ls-field-pack .vc-pouch-slot-grid {
+  flex:1;min-width:0;min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;align-content:start;
+  grid-template-columns:repeat(auto-fill,minmax(62px,1fr));grid-auto-rows:61px;
+  border:0;background:none;box-shadow:none;border-radius:0;gap:5px;padding:2px 3px 2px 1px;
+}
+.ls-field-pack .vc-pouch-slot-grid,.ls-field-pack .vc-wh-medallion-grid {grid-template-columns:repeat(8,minmax(0,1fr))}
+.ls-field-pack .vc-wh-medallion-grid .v6-empty-hint {grid-column:1/-1}
+.ls-field-pack :is(.vc-pouch-socket,.v6-vault-orb,.vc-hb-slot):focus-visible {outline:2px solid #f4da96}
+.ls-field-pack .vc-vault-title-block {min-width:0;max-width:calc(100% - 46px)}
+.ls-field-pack .vc-pouch-socket,.ls-field-pack .v6-vault-orb {
+  position:relative;box-sizing:border-box;min-width:0;width:auto;height:100%;min-height:0;border-radius:4px;
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  gap:5px;padding:2px 1px 3px;background:#0f1923;border:1px solid #34454d;box-shadow:inset 0 -3px #07121a;
+}
+.ls-field-pack .vc-pouch-socket.filled {background:linear-gradient(#243039 58%,#131e25);border-color:#536166}
+.ls-field-pack .vc-pouch-socket.empty-socket {border-style:dashed;justify-content:center;color:#6b7d86;background:#131e26}
+.ls-field-pack .vc-socket-empty-lbl {display:none}
+.ls-field-pack .vc-socket-icon,.ls-field-pack .v6-star-icon {image-rendering:pixelated;width:32px!important;height:32px!important;object-fit:contain;filter:none;max-width:100%}
+.ls-field-pack .vc-socket-name,.ls-field-pack .v6-star-label {max-width:100%;text-overflow:ellipsis;overflow:hidden;padding:0 1px;text-shadow:none;letter-spacing:0}
+.ls-field-pack .vc-socket-qty,.ls-field-pack .v6-star-cost-badge {
+  position:absolute;top:1px;right:1px;bottom:auto;left:auto;line-height:13px;min-width:0;max-width:100%;
+  font-size:10px;font-weight:600;border:0;color:#fff5d7;background:#101821db;transform:none;
+  padding:0 3px;box-shadow:none;border-radius:3px;z-index:1
+}
+.ls-field-pack .v6-star-medallion {position:static;display:contents;filter:none}
+.ls-field-pack .v6-star-ring {display:none}
+.ls-field-pack .vc-socket-idx {font-size:9px;top:2px;left:3px;opacity:.62}
+.ls-field-pack .vc-pouch-socket.filled:hover,.ls-field-pack .vc-pouch-socket.filled.selected,
+.ls-field-pack .v6-vault-orb:is(:hover,.selected) {background:#244345;border-color:#92e7d0;box-shadow:inset 0 -3px #497f75;transform:none}
+.ls-field-pack .vc-filter-pill-bar {gap:4px;flex-wrap:nowrap;align-items:center}
+.ls-field-pack .vc-filter-pills {gap:2px;flex:1}
+.ls-field-pack .vc-filter-pill {font-size:10px;padding:3px 5px;border:0;background:#0e1b25;border-radius:4px;white-space:nowrap}
+.ls-field-pack .vc-filter-pill.active {color:#9cf0d6;background:#19433f}
+.ls-field-pack .vc-search-input {min-width:65px;width:22%;height:25px;font-size:11px;border-radius:3px}
+.ls-field-pack .v6-tech-inspector-dock {
+  display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;min-height:78px;max-height:122px;overflow:auto;
+  background:#121f29;border:1px solid #465967;border-radius:5px;box-shadow:none;
+}
+.ls-field-pack .v6-dock-title-row {gap:5px}
+.ls-field-pack .v6-dock-title-row b {font-size:14px}
+.ls-field-pack .v6-dock-unlock-strip {gap:2px}
+.ls-field-pack .v6-dock-desc {font-size:12px}
+.ls-field-pack .v6-dock-action {max-width:38%;min-width:170px}
+.ls-field-pack .v6-dock-action button {min-height:24px;white-space:nowrap}
+.ls-field-pack .v6-dock-emblem {width:50px;height:50px}
+.ls-field-pack .ls-qty {display:flex;gap:2px;align-items:center;justify-content:flex-end}
+.ls-qty input {width:54px;min-width:0;background:#0a1823;color:#f8df9c;border-radius:3px;border:1px solid #3f535f;text-align:center}
+.ls-kit {width:100%;min-width:0;display:grid;grid-template-columns:200px minmax(0,1fr) 145px;align-items:center;gap:12px}
+.ls-kit-index {display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:5px}
+.ls-kit button,.ls-qty button {font-size:12px;padding:3px 6px;border-radius:4px;color:#cbdae5;cursor:pointer;border:1px solid #425663;background:#1b2c39}
+.ls-kit button:hover,.ls-qty button:hover,.ls-kit button[aria-pressed=true] {border-color:#9be3c5;color:#baf5dc;background:#1a423d}
+.ls-kit-needs {min-width:0;overflow:auto;display:flex;gap:6px;scrollbar-width:thin;align-items:center;padding:2px 0}
+.ls-kit-needs span {display:flex;align-items:center;flex-direction:column;gap:1px;min-width:46px;font-size:11px;color:#b0ead8;background:#0d1923;border-radius:5px;padding:3px;line-height:12px}
+.ls-kit-needs .short {background:#34262a;color:#efbd93}
+.ls-kit-needs img {width:30px;height:30px;image-rendering:pixelated}
+.ls-kit-submit {display:flex;flex-direction:column;gap:4px;font-size:12px;align-items:stretch;text-align:center;color:#cedbe4}
+.ls-kit-submit button,.ls-qty button:last-child {padding:5px 12px;border-color:#c3a565;background:#473b29;color:#ffe6b7}
+.ls-kit-submit button:disabled,.ls-qty button:disabled {cursor:default;opacity:.55}
+@media(max-height:735px),(max-width:1120px) {
+  #modalBody:has(> .ls-field-pack) {padding:7px 10px}
+  .ls-field-pack {gap:5px}
+  .ls-field-pack .vc-hotbar-strip {padding:2px 4px}
+  .ls-field-pack .vc-hb-slot {height:50px;padding:2px}
+  .ls-field-pack .vc-vault-panel {padding:5px 6px}
+  .ls-field-pack .vc-ring-gauge {width:38px;height:38px}
+  .ls-field-pack .vc-vault-head {padding:0 0 3px}
+  .ls-field-pack .vc-wh-medallion-grid,.ls-field-pack .vc-pouch-slot-grid {grid-auto-rows:57px;gap:4px}
+  .ls-field-pack .v6-tech-inspector-dock {min-height:68px;max-height:96px;padding:6px 8px}
+  .ls-field-pack .vc-hb-icon,.ls-field-pack .vc-socket-icon,.ls-field-pack .v6-star-icon {width:28px!important;height:28px!important}
+}
+@media(max-width:900px),(max-height:580px) {
+  #modalBody:has(> .ls-field-pack) {display:block;overflow:auto}
+  .ls-field-pack {display:flex}
+  .ls-field-pack .vc-pouch-slot-grid,.ls-field-pack .vc-wh-medallion-grid {grid-template-columns:repeat(auto-fill,minmax(56px,1fr));max-height:248px}
+  .ls-field-pack .vc-vault-panel {min-height:255px}
+  .ls-field-pack .vc-filter-pill-bar {flex-wrap:wrap}
+  .ls-kit {grid-template-columns:minmax(150px,1fr) minmax(84px,2fr)}
+  .ls-kit-submit {grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between}
+  .ls-field-pack .v6-tech-inspector-dock {max-height:none;flex-wrap:wrap}
+  .ls-field-pack .v6-dock-action {max-width:100%}
+}
+@media(max-width:680px) {
+  .ls-field-pack .vc-split-vault-grid {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto}
+  .ls-field-pack .vc-hotbar-grid {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .ls-field-pack .vc-vault-head {flex-wrap:wrap}
+}
+
+/* 星图机库。装配和返航检修复用底部详勘栏。 */
+#modalBody .fleet-open {
+  margin-inline:6px; cursor:pointer; border:1px solid #938157; border-radius:4px; padding:1px 7px;
+  font:inherit; line-height:15px; color:#ffe0a3; background:#353025;
+}
+#modalBody .fleet-current { color:#95e0d9 }
+#modalBody .ls-astro-dock.fleet-refit {
+  display:grid; grid-template-columns:minmax(0,1fr) 195px;
+  padding:8px 10px; gap:10px; font-size:12px;
+}
+#modalBody .fleet-refit .ls-astro-dock-info {
+  display:grid; grid-template-columns:clamp(76px,8vw,110px) minmax(180px,1fr) minmax(300px,1.15fr);
+  align-items:center; gap:10px; min-width:0
+}
+#modalBody .fleet-refit canvas { image-rendering:pixelated; pointer-events:none }
+.fleet-hull { width:100%; background:radial-gradient(ellipse,#24495688,#13253777 62%,transparent 72%) }
+.fleet-identity { min-width:0 }
+.fleet-helm { display:flex; align-items:center; justify-content:space-between; gap:6px; color:#8cead0 }
+.fleet-helm .worn { color:#ffb891 }
+.fleet-helm select {
+  width:0; flex:1; min-width:0; padding:2px; font:inherit; font-weight:700; color:#f9e3ac; background:#0e1d2a;
+  border:1px solid #41506a; border-radius:3px; cursor:pointer
+}
+.fleet-gauge { background:#312935; height:4px; margin:4px 0 }
+.fleet-gauge i { display:block; background:linear-gradient(to right,#259d9f,#91ebce); height:100% }
+.fleet-manual { color:#cadde6; line-height:1.36 }
+.fleet-manual strong { color:#f9da92 }
+.fleet-sockets,.fleet-recipe,.fleet-recipe span,.fleet-socket-name {
+  display:flex; align-items:center; justify-content:center; gap:4px
+}
+#modalBody .fleet-refit .fleet-fitting {
+  width:0; flex:1; border:1px solid #42566a; border-radius:5px; padding:3px 2px; background:#101e2b;
+  font-size:11.5px; line-height:1.4; color:#97dfe3; white-space:nowrap; cursor:pointer; font-family:inherit
+}
+#modalBody .fleet-refit .fleet-fitting:disabled { cursor:default; opacity:.83 }
+#modalBody .fleet-refit .fleet-fitting[aria-pressed="true"] { border-color:#8ae3c6; background:#163838 }
+#modalBody :is(.fleet-open,.fleet-fitting):enabled:is(:hover,:focus-visible) { border-color:#ffdd85; filter:brightness(1.2) }
+.fleet-socket-name { color:#eee2c5 }
+.fleet-socket-name canvas { width:31px; height:21px; object-fit:contain }
+.fleet-recipe { color:#d9e5f2; min-height:18px; font-size:11px }
+.fleet-recipe span { gap:1px }
+.fleet-recipe .short { color:#ffa685 }
+.fleet-recipe canvas { width:17px; height:17px }
+#modalBody .fleet-refit .ls-astro-dock-actions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); max-width:none; gap:5px }
+#modalBody .fleet-refit .ls-astro-dock-actions button { padding:6px 2px; font-size:12px; line-height:16px; white-space:nowrap }
+.fleet-ok { grid-column:1/-1; text-align:center; font-size:11px; color:#9ec4c8 }
+@media(max-width:1100px),(max-height:680px){
+  #modalBody .ls-astro-dock.fleet-refit { padding:5px 8px; gap:6px; font-size:11px }
+  #modalBody .fleet-refit .ls-astro-dock-info { gap:6px }
+  #modalBody .fleet-refit .fleet-fitting { font-size:11px; padding:2px }
+}
+@media(max-width:875px) {
+  #modalBody .ls-astro-dock.fleet-refit { grid-template-columns:1fr }
+  #modalBody .fleet-refit .ls-astro-dock-actions { grid-template-columns:repeat(4,1fr) }
+  #modalBody .fleet-refit .fleet-ok { grid-column:3/5 }
+  .fleet-current { display:none }
+}
+@media(max-width:670px) {
+  #modalBody .fleet-refit .ls-astro-dock-info {grid-template-columns:80px 1fr}
+  .fleet-sockets {grid-column:1/-1}
+}
+
+/* 八枚山印挂在一根金索上，星盘内可以预览别境，也可以回头补全旧印。 */
+.v6-meridian-shell .dao-imprints {
+  display:grid; grid-template-columns:auto minmax(276px,.95fr) minmax(376px,1.2fr); gap:18px;
+  align-items:center; padding:10px 4px; border-block:1px solid #c1b78a42;
+  background:radial-gradient(ellipse at 38% 40%,#2a60594f,transparent 54%);
+}
+.dao-imprints header {display:grid;gap:3px;white-space:nowrap;line-height:1.42}
+.dao-imprints header b {font-size:15px;font-family:serif;color:#fee2a1}
+.dao-imprints header span,.dao-imprints header small {font-size:11px;color:#a0c9bf}
+.dao-seals,.dao-legend {display:grid;align-items:center}
+.dao-seals {grid-template-columns:repeat(8,minmax(0,1fr));position:relative}
+.dao-seals::before {content:'';position:absolute;inset:34% 4% auto;height:2px;background:linear-gradient(#b6ab83,#66583a)}
+.dao-seals button {display:grid;justify-items:center;min-width:0;gap:1px;position:relative;background:none;padding:2px;border:0;cursor:pointer;line-height:16px;color:#c4d5d5}
+.dao-imprints img,.v6-dao-orb-glyph img {image-rendering:pixelated;object-fit:contain;pointer-events:none}
+.dao-seals img {display:block;width:min(100%,40px);aspect-ratio:1;filter:drop-shadow(0 2px 1px #0008)}
+.dao-seals small {font-size:11px}
+.dao-seals button.sealed:not(:hover):not([aria-pressed=true]) img {filter:saturate(.5) brightness(.7)}
+.dao-seals button[aria-pressed=true],.dao-seals button:hover {color:var(--seal);text-shadow:0 0 10px var(--seal)}
+.dao-seals button[aria-pressed=true] img,.dao-seals button:hover img {filter:drop-shadow(0 0 4px var(--seal));transform:translateY(-3px)}
+.dao-seals i {position:absolute;top:-5px;width:7px;height:7px;transform:rotate(45deg);background:#f3f5bc;box-shadow:0 0 6px #ffe59b}
+.dao-legend {grid-template-columns:60px minmax(0,1fr) auto;gap:10px}
+.dao-legend b,.dao-legend span,.dao-legend small {display:block;font-size:12px;line-height:1.5}
+.dao-legend b {color:var(--seal);font-size:14px;font-family:serif}
+.dao-legend span {color:#e4f6ec}
+.dao-legend small {color:#aabfc7}
+.dao-token {position:relative;height:66px}
+.dao-token img {position:absolute;width:64px;bottom:-4px}
+.dao-token img+img {bottom:22px;left:13px;width:38px;filter:drop-shadow(0 0 6px var(--seal))}
+.dao-legend aside {display:grid;gap:3px}
+.dao-legend button {padding:7px 10px;font-size:12px;font-weight:700;line-height:18px;color:#31200d;background:linear-gradient(#ffe3a6,#c4985f);border:1px solid #eedca9;border-radius:6px;cursor:pointer}
+.dao-legend button:disabled,.dao-legend [data-seek-again] {background:#122a33;border-color:#8fcbcd57;color:#bdd6d2}
+.dao-legend button:disabled {cursor:default}
+.dao-legend button:enabled:hover {filter:brightness(1.18)}
+.v6-dao-orb-glyph img {width:22px;height:22px;display:block}
+@media(max-width:1130px) {
+ .v6-meridian-shell .dao-imprints {gap:8px;grid-template-columns:auto minmax(246px,1fr) minmax(350px,1.3fr)}
+ .dao-legend {gap:6px;grid-template-columns:48px minmax(0,1fr) auto}
+ .dao-legend button {padding:6px;font-size:12px}
+ .dao-token img {width:50px;bottom:3px}
+ .dao-token img+img {width:30px;left:10px;bottom:25px}
+}
+@media(max-width:870px) {
+ .v6-meridian-shell .dao-imprints {grid-template-columns:auto 1fr}
+ .dao-legend {grid-column:1/-1}
 }

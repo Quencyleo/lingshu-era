@@ -8,7 +8,8 @@ import * as Town from '../js/cityStewardship.js';
 import { households } from '../js/cityScene.js';
 import { drawQuarter } from '../js/cityQuarter.js';
 import { registerSiegeArt } from '../js/siegeArt.js';
-import { drawSiegeLandmarks } from '../js/siegeView.js';
+import { drawSiegeLandmarks, siegeDefenseSprite } from '../js/siegeView.js';
+import { FRONT, tick as tickThreat } from '../js/siegeTactics.js';
 
 const {SoftCanvas} = installHeadlessCanvasShim();
 const bank = {props:{},items:{}};
@@ -88,6 +89,39 @@ for (const [id,city] of Object.entries(Town.CITIES)) {
   const g={settlements:[st],day:24,worlds:{siege:w},activeLayer:'siege',
     player:{x:30.5*TILE_SIZE,y:13.5*TILE_SIZE,hp:100},enemies:{siege:[]}};
   Campaign.openCampaign(g,w);
+  const gates=w.operation.gates;
+  const forts=new Set();
+  let hubs=0;
+  for(const tile of w.tiles.flat()) {
+    const sprite=siegeDefenseSprite(w,tile,bank);
+    if(!tile.building?.id.endsWith('_wall') && tile.building?.id!=='fortress_gate') {
+      assert.equal(sprite,null);
+      continue;
+    }
+    assert(sprite && !sprite._emissiveCanvas,id);
+    assert.equal(sprite.width,2*sprite.drawW);
+    assert.equal(sprite.height,2*sprite.drawH);
+    if(sprite===bank.props['siege_fort_'+id+'_seal']) hubs++;
+    forts.add(sprite);
+  }
+  const groups=gates.filter(([x,y])=>w.tiles[y-1][x].building?.id!=='fortress_gate');
+  assert.equal(groups.length,hubs);
+  assert(hubs>=1 && forts.size>=3);
+  const preview=new SoftCanvas(w.width*TILE_SIZE,w.height*TILE_SIZE).getContext('2d');
+  for(const name of ['beginPath','moveTo','lineTo','closePath','stroke','fill','arc','rotate']) preview[name] ??= ()=>{};
+  const draw=preview.drawImage.bind(preview);
+  let floors=0;
+  preview.drawImage=(img,...args)=>{
+    if(img===bank.props['siege_field_'+FRONT[id].art+'_ground']) {
+      assert(args.every(Number.isFinite));
+      assert.equal(args.length,8);
+      floors++;
+    }
+    return draw(img,...args);
+  };
+  tickThreat(g,w,1.3);
+  drawSiegeLandmarks(preview,g,w,bank,1.3);
+  assert(floors>0);
   const houses=w.tiles.flat().filter(t=>t.cityHouse);
   intact(w,houses,w.spawnX,w.spawnY);
   intact(w,houses,30,13);
@@ -109,6 +143,10 @@ for (const [id,city] of Object.entries(Town.CITIES)) {
   const row=Campaign.province(g,id);
   row.route=15;
   Campaign.restoreCity(g,w);
+  for(const [x,y] of gates) {
+    assert.equal(siegeDefenseSprite(w,w.tiles[y][x],bank),null);
+    assert(!isTileBlocked(w,x,y));
+  }
   intact(w,houses,30,13);
   for(const [,,,u,v,n] of households[id]) locations(w,u,v,n);
   const open=street(g,row);

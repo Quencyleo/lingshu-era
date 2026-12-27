@@ -1,3 +1,4 @@
+import { RECOVERY_TILES, recoveryGroundJobs, liftGroundGoods } from './stockyard.js';
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { getWorkBillStatus } from './sandboxFusion.js';
 import { BUILDINGS, CROPS, ITEMS, RECIPES, SEASONS, ERAS, TILE_SIZE, resolveMineableVeinOutput, getMineableVeinReserves, resolveMountainRockOutput } from './config.js';
@@ -1251,10 +1252,15 @@ function nextRecipe(b, p) {
   return p?.queueOnly ? null : getAssemblerRecipe(b.recipeIdx);
 }
 
+// 直连带上的货已出仓。只有自动抽取的仓内余粮须服从伙房留稻。
+function drawStock(game,id) {
+  return Math.max(0,storedUnits(game,id)-(id==='rice'?(game.kitchen?.reserve||0):0));
+}
+
 function canStart(game, p, rec, tile) {
   if (!rec) return false;
   for (const [id, count] of Object.entries(rec.inputs)) {
-    const stock = p.feedMode !== 'belt' && stockReach(game,tile) ? storedUnits(game,id) : 0;
+    const stock = p.feedMode !== 'belt' && stockReach(game,tile) ? drawStock(game,id) : 0;
     if (!(stock + (p.inputBins[id] || 0) >= count)) return false;
   }
   return true;
@@ -1632,12 +1638,12 @@ export function updateFactory(game, dt, snapshot = null) {
         }
       }
 
-      if (!b.inputItem) {
+      if (!b.inputItem && stockReach(game,tile)) {
         const candidates = isBarrel
           ? [{ itemId: 'rice', qty: 2 }, { itemId: 'peach_fruit', qty: 1 }]
           : [{ itemId: 'lingzhi', qty: 1 }];
         for (const cand of candidates) {
-          if (storedUnits(game, cand.itemId) >= cand.qty) {
+          if (drawStock(game,cand.itemId) >= cand.qty) {
             // 优先消耗已验证自产农田库存，保证自产作物酿制/烘干稳定输出 source: 'crafted'
             let spent = FarmEconomy.consumeLedgerStock(game, cand.itemId, cand.qty, { source: 'farm' });
             if (!spent?.ok) {
@@ -2631,6 +2637,12 @@ function pickupAt(t, kind) {
 function collectReservation(game, world, drone) {
   const r = drone.targetTile;
   if (!r) return false;
+  if (r.kind==='salvage') {
+    const cargo=liftGroundGoods(game,r,factoryRoom(game));
+    if (!cargo) return false;
+    loadCargo(drone,{...cargo,deliveryId:_nextDeliveryId(drone.hubKey)});
+    return true;
+  }
   const t = getTile(world, r.tx, r.ty);
   const now = pickupAt(t, r.kind);
   if (!now || now.expectedItem !== r.expectedItem || now.expectedCount !== r.expectedCount ||
@@ -2712,7 +2724,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories)
   let pools;
   function findJob(d) {
     if (!pools) {
-      pools = [[], [], []];
+      pools = [[], [], [], recoveryGroundJobs(game)];
       forEachCropTile(world, t => {
         if (t.crop && (t.crop.stage === 'ripe' || t.crop.growth >= t.crop.maxGrowth)) pools[0].push(t);
       });
@@ -2727,7 +2739,10 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories)
       for (const t of pools[i]) {
         const dx = t.x - d.hubTx, dy = t.y - d.hubTy;
         if (Math.abs(dx) > 22 || Math.abs(dy) > 22 || dx * dx + dy * dy >= distance || reserved.has(t.x + ',' + t.y)) continue;
-        const info = pickupAt(t, ['crop', 'belt', 'machine'][i]);
+        if (t.drop && (dx*dx+dy*dy>RECOVERY_TILES**2 || !factoryRoom(game))) continue;
+        const info = t.drop
+          ? {kind:'salvage',drop:t.drop,expectedItem:t.drop.itemId,expectedCount:t.drop.qty}
+          : pickupAt(t, ['crop', 'belt', 'machine'][i]);
         if (!info) continue;
         distance = dx * dx + dy * dy;
         best = { tx: t.x, ty: t.y, ...info };
@@ -2805,7 +2820,12 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories)
         d.state = 'to_hub';
         continue;
       }
-      if (settleDrone(game, d, d.carryIndustrial ? 'drone_industry' : 'drone_crop', armory)) {
+      const salvaged=manifest.source==='salvage';
+      if (settleDrone(game,d,salvaged ? 'drone_salvage' : d.carryIndustrial ? 'drone_industry' : 'drone_crop',armory)) {
+        if (salvaged && game.coreOverhaul?.stats) {
+          const stats=game.coreOverhaul.stats;
+          stats.recoveredCargo=(stats.recoveredCargo || 0)+qty;
+        }
         const hub = getTile(world, d.hubTx, d.hubTy)?.building;
         if (hub) noteHandoff(game, hub, qty);
         if (!armory && game.activeLayer === 'surface') game.spawnFloat?.(d.x, d.y - 12, '灵机入库 +' + qty, '#38f9d7');

@@ -81,7 +81,7 @@ export function impactTime(p,target,radius) {
 export function firstCollision(p,targets,radius) {
   let best=Infinity, hit=null;
   for (const t of targets) {
-    if (t.hp<=0) continue;
+    if (t.hp<=0 || p.pierced?.has(t)) continue;
     const time=impactTime(p,t,radius??t.radius??t.r);
     if (time<best) { hit=t; best=time; }
   }
@@ -184,14 +184,23 @@ export function aimsAtPost(sb,tx,ty) {
   const post=hostilePost(sb);
   return !!post && !sb.front.capturing && Math.hypot(tx-post.x,ty-post.y)<=83;
 }
+export function aimedPod(sb,tx=sb.mouseWorldX,ty=sb.mouseWorldY) {
+  let best=null, range=54;
+  for (const p of sb.front?.pods || []) {
+    if (p.kind==='medic' || !(p.hp>0)) continue;
+    const d=Math.hypot(tx-p.x,ty-p.y);
+    if (d<range) { best=p; range=d; }
+  }
+  return best;
+}
 export function frontTarget(sb,tx,ty) {
   if (!sb.front) return 'boss';
-  if (sb.front.pods.some(p=>p.kind!=='medic' && Math.hypot(tx-p.x,ty-p.y)<54)) return 'intercept';
+  if (aimedPod(sb,tx,ty)) return 'intercept';
   return aimsAtPost(sb,tx,ty)?'post':'boss';
 }
 function strikePod(sb,p,damage) {
   p.hp=Math.max(0,p.hp-damage);
-  if (!p.hp) notice(sb,p,'截获','#f9dc91');
+  if (!p.hp && p.kind!=='snare') notice(sb,p,'截获','#f9dc91');
 }
 export function strikePost(sb,shot) {
   if (!sb.front || guest(sb) || shot.fromRemoteCoop || !(shot.dmg>0)) return false;
@@ -200,7 +209,7 @@ export function strikePost(sb,shot) {
   let best=victim?impactTime(shot,post,46):Infinity;
   for (const p of sb.front.pods) {
     if (p.kind==='medic' || p.hp<=0) continue;
-    const t=impactTime(shot,p,p.kind==='siege'?26:19);
+    const t=impactTime(shot,p,p.kind==='siege'?26:p.kind==='snare'?23:19);
     if (t<best) { victim=p; best=t; }
   }
   if (!victim) return false;
@@ -269,6 +278,50 @@ function stationAction(sb,post,dt,hurt,fire) {
   }
 }
 
+// 复战时敌舰在旗舰侧翼投下锁舰雷。躲开能避险，转火拆雷会反击母舰。
+export const snareRadius=232;
+export const snareDuration=3.2;
+export const snareHull=level=>240+level*48;
+function updateSnares(sb,dt,hurt,fire) {
+  const front=sb.front, f=sb.flagship;
+  if (!front.level || hostilePost(sb)) return;
+  const i=front.pods.findIndex(p=>p.kind==='snare');
+  if (i<0) {
+    front.snareCd=(front.snareCd??4)-dt;
+    if (front.snareCd>0 || front.pods.length>=11 || !(sb.boss.hp>0)) return;
+    const seq=front.snareCount||0;
+    const angle=(seq%2?-1:1)*(1.06+(seq%3)*.54);
+    const x=Math.max(58,Math.min(3342,f.x+160*Math.cos(angle)));
+    const y=Math.max(58,Math.min(2142,f.y+160*Math.sin(angle)));
+    front.pods.push({kind:'snare',x,y,angle:0,hp:snareHull(front.level),eta:snareDuration});
+    front.snareCount=seq+1;
+    front.snareCd=5.7-front.level*.65;
+    return;
+  }
+  const p=front.pods[i];
+  p.eta-=dt;
+  if (p.hp>0 && p.eta>1e-7) return;
+  front.pods.splice(i,1);
+  if (p.hp<=0) {
+    pulse(sb,p,'#74efd5',snareRadius);
+    notice(sb,p,'拆雷 · 反击回盾');
+    f.shield=Math.min(f.maxShield,f.shield+Math.ceil(f.maxShield*.16));
+    f.shieldFlash=.55;
+    fire(620+front.level*165);
+    return;
+  }
+  p.hp=0;
+  pulse(sb,p,'#fb755f',snareRadius);
+  if (distance(p,f)>snareRadius || f.invuln>0) {
+    notice(sb,p,'避开锁舰雷','#8ae8fc');
+    return;
+  }
+  const boss=sb.boss;
+  boss.shield=Math.min(boss.maxShield,boss.shield+Math.ceil(boss.maxShield*.14));
+  notice(sb,p,'锁舰雷爆发 · 敌舰回盾','#ff9071');
+  hurt(220+Math.ceil(f.maxShield*.45));
+}
+
 function updatePods(sb,dt) {
   const front=sb.front,boss=sb.boss;
   if (front.id==='watch') {
@@ -289,6 +342,7 @@ function updatePods(sb,dt) {
   }
   for (let i=front.pods.length-1;i>=0;i--) {
     const p=front.pods[i],siege=p.kind==='siege',heal=p.kind==='medic';
+    if (p.kind==='snare') continue;
     const target=siege?front.stations[p.target]:heal?sb.flagship:boss;
     if (p.hp<=0 || target.hp<=0) {front.pods.splice(i,1);continue;}
     p.angle=Math.atan2(target.y-p.y,target.x-p.x);
@@ -339,12 +393,15 @@ export function tickFront(sb,dt,hurt,fire) {
     if (!canPilot(sb)) return;
   }
   updatePods(sb,dt);
+  updateSnares(sb,dt,hurt,fire);
   return front.id==='watch' && front.stations.every(p=>!p.hp)?'overrun':null;
 }
 
 export function statusLine(sb) {
   const front=sb.front;
   if (!front) return '';
+  const snare=front.pods.find(p=>p.kind==='snare' && p.hp>0);
+  if (snare) return '锁舰雷 '+snare.eta.toFixed(1)+' 秒 · 离开红圈或击破反攻回盾';
   if (front.id==='watch') {
     const active=front.stations.filter(p=>p.hp>0).length;
     const approaching=front.pods.filter(p=>p.kind==='siege').length;
@@ -389,14 +446,15 @@ export function bookVictory(st,sb) {
 
 // 沿用既有 5Hz 舰队快照，数据有边界。被动端不推进敌站节拍，不直接改本地星港记录。
 const states=['hostile','friendly','ruin'];
-const podKinds=['medic','drone','siege'];
+const podKinds=['medic','drone','siege','snare'];
 const round=n=>Math.round(100*n)/100;
 export function packFront(front) {
   if (!front) return undefined;
   return [courses.indexOf(front.id),front.level,round(front.time),round(front.siegeCd),front.wave,front.capturing?1:0,round(front.progress),
     front.stations.map(p=>[Math.round(p.x),Math.round(p.y),p.hp,states.indexOf(p.status),round(p.cooldown),
       round(p.angle),round(p.ray),Math.round(p.wave),p.hit?1:0]),
-    front.pods.slice(0,12).map(p=>[podKinds.indexOf(p.kind),Math.round(p.x),Math.round(p.y),p.hp,p.target??0,round(p.angle)])];
+    front.pods.slice(0,12).map(p=>[podKinds.indexOf(p.kind),Math.round(p.x),Math.round(p.y),p.hp,p.target??0,round(p.angle),
+      ...(p.kind==='snare'?[round(p.eta)]:[])])];
 }
 export function frontRoute(name) {
   return courses.find(k=>name==='封锁线 · '+FRONTS[k].name);
@@ -418,10 +476,14 @@ export function syncFront(sb,row) {
     f.stations.push({...p,hp,status:states[state],cooldown,angle,ray,wave:r,hit:!!hit});
   }
   for (const data of pods) {
-    if (!Array.isArray(data) || data.length!==6 || !data.every(Number.isFinite)) return false;
-    const [kind,x,y,hp,target,angle]=data;
-    if (!podKinds[kind] || !f.stations[target]) return false;
-    f.pods.push({kind:podKinds[kind],x,y,hp,target,angle});
+    if (!Array.isArray(data) || !data.every(Number.isFinite)) return false;
+    const [kind,x,y,hp,target,angle,eta]=data;
+    const name=podKinds[kind], snare=name==='snare';
+    if (!name || data.length!==(snare?7:6) || !Number.isInteger(target) || !f.stations[target] ||
+      x<0 || x>3400 || y<0 || y>2200 || hp<0) return false;
+    if (snare && (level<1 || level>3 || eta<0 || eta>snareDuration || hp>snareHull(level) ||
+      f.pods.some(p=>p.kind==='snare'))) return false;
+    f.pods.push({kind:name,x,y,hp,target,angle,...(snare?{eta}:{})});
   }
   sb.front=f;
   sb.boss.name=FRONTS[id].name+' · '+(id==='watch'?'破关舰':'封锁泰坦');
@@ -463,7 +525,7 @@ export function fireBlades(sb,damage,postAim) {
   const cursor={x:sb.mouseWorldX,y:sb.mouseWorldY};
   const range=Math.max(80,distance(f,cursor));
   // 只追踪准星点中的舰体。失锁后直行，不转向无关目标，更不会误拆前哨。
-  const mark=postAim?null:sb.enemies.find(en=>en.hp>0 && distance(en,cursor)<en.radius+22);
+  const mark=postAim?null:aimedPod(sb) || sb.enemies.find(en=>en.hp>0 && distance(en,cursor)<en.radius+22);
   const combo=f.shotCounter%3===0;
   // 交替从两侧出剑，第三拍将双剑收束至准星。
   const sides=combo?[-1,1]:[f.shotCounter%2?1:-1];

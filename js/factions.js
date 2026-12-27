@@ -1,3 +1,4 @@
+import { joinSortie } from './rout.js';
 // 九州六大势力档案：领袖立绘与性格、外交专属行动、征服永久加成、每日特产朝贡、劫掠战法与攻城主题
 // 每一方势力的长相、谈吐、奖励与打法都各不相同。
 import { INITIAL_SETTLEMENTS, FACTIONS, ITEMS, TILE_SIZE, ENEMY_TYPES, SEASONS } from './config.js';
@@ -122,7 +123,7 @@ function spawnNearSect(game, kinds, dist = 400) {
     const pt = findFactionReachableSpawn(w, cx, cy, a, d, true);
     if (!pt) return;
     const en = createEnemy(kind, pt.x, pt.y, scale);
-    en.aggro = true;
+    joinSortie(game,en);
     game.enemies.surface.push(en);
     spawned++;
   });

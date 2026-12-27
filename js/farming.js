@@ -3,11 +3,11 @@ import { operatingSite } from './frontierSites.js';
 // Without a world, farm.plots is a dictionary of the same tile records. Use
 // "x,y" or "surface:x,y" for commands. Time is in simulation seconds.
 import { CROPS, ERAS, ITEMS, SEASONS, TILE_SIZE, WEATHERS } from './config.js';
-import { storedUnits } from './coreOverhaul.js';
+import { storedUnits, storageRoom, accessibleUnits, isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
 import { hasSimulationAuthority as host } from './coreRegistry.js';
 import { forEachTilledTile, getRoomAtTile, getTile, markTileDirty } from './world.js';
 import {
-  consumeLedgerStock, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
+  consumeLedgerStock, ensureEconomyState, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
 } from './farmEconomy.js';
 import { getFusionStatModifiers, isBundleComplete, isStewarding, RICE_FLOOR } from './sandboxFusion.js';
 import {
@@ -234,28 +234,117 @@ export function discipleSeed(game, plot, cropId, till = false) {
   const seed = cropSeeds.get(cropId);
   if (!seed) return null;
   const stock = storedUnits(game,seed);
-  const saving = stock === 0 && cropId === 'rice' && isStewarding(game) &&
-    storedUnits(game,'rice') >= Math.max(RICE_FLOOR, game.kitchen?.reserve || 0) + 2;
+  const grain=storedUnits(game,'rice');
+  const floor=Math.max(RICE_FLOOR, game.kitchen?.reserve || 0);
+  const limit=Math.max(floor+4, game.kitchen?.grainGoal || 16);
+  const policy=['save','winter'].includes(game.kitchen?.seeding);
+  const saving = stock===0 && cropId==='rice' && grain>=floor+2 &&
+    (policy ? grain<limit : isStewarding(game));
   if (!saving && stock < 1) return null;
   const candidate = till && !plot.tilled ? { ...plot, tilled: true } : plot;
   if (!canPlant(candidate, seed, { season: seasonOf(game), world: surface(game), lockedRow: lockedRow(game) })) return null;
   return saving ? 'rice' : seed;
 }
 
-export function sowByDisciple(game, tile, cropId, till = false) {
-  const world = surface(game);
-  if (!world || getTile(world, tile.x, tile.y, false) !== tile) return false;
-  const item = discipleSeed(game, tile, cropId, till);
-  if (!item || !consumeLedgerStock(game, item, item === 'rice' ? 2 : 1).ok) return false;
-  if (!Number.isFinite(tile.moisture)) tile.moisture = 0.5;
+// 未划区的田才遵守伙房轮作。冬季用麦种，不替换玩家指定的作物。
+// 标准营地的第一畦留给掌门练习。首收、次日或明确划区后交还正常调度。
+export function trainingPlot(game,t) {
+  const w=surface(game);
+  return !!w && game.day===1 && !(game.stats?.cropsHarvested>0) && t?.x===w.spawnX+2 && t.y===w.spawnY+2;
+}
+export function householdCrop(game) {
+  if (game.kitchen?.seeding==='manual') return null;
+  return game.kitchen?.seeding==='winter' && seasonOf(game).id==='winter' ? 'cyberwheat' : 'rice';
+}
+
+// 门人按各作物的停长线补水。保护排水行，不把结芝后正在干燥的九叶芝反复浇湿。
+export function needsIrrigation(plot) {
+  const c=plot?.crop;
+  if (!c || plot.draining || c.stage==='ripe' || c.growth>=c.maxGrowth || drying(c)) return false;
+  const moisture=Number.isFinite(plot.moisture) ? plot.moisture : plot.watered ? .75 : 0;
+  return moisture < Math.max(WET,(NEED[c.id]??WET)+.055);
+}
+
+export function harvestFits(game,plot,room) {
+  const c=plot?.crop;
+  if (!c || !known(c.id) || !(c.growth>=c.maxGrowth)) return false;
+  if (!game.coreOverhaul) return true;
+  room ??= storageRoom(game);
+  if (room>=CROPS[c.id].yieldMax+2) return true;
+  return room>=yieldFor(plot,c,getPastoralFarmEffects(game).extraYield);
+}
+
+// 核销时不回调界面。先完成一块田的原子变动，再交还给背包、联机或教程观察者。
+function spendIngredient(game,item,n,hand,remote) {
+  const wallet={inv:game.inv,day:game.day,farmEconomy:ensureEconomyState(game)};
+  const pocket=game.coreOverhaul?.pocket;
+  const carry=hand && !remote && pocket && (storedUnits(game,item)<n || !isPlayerNearStorage(game).ok);
+  if (carry && !(pocket[item]>=n)) return false;
+  if (!consumeLedgerStock(wallet,item,n).ok) return false;
+  if (carry) pocket[item]-=n;
+  return true;
+}
+function plantFromWallet(game,tile,cropId,item,n,hand=false,remote=false) {
+  if (!spendIngredient(game,item,n,hand,remote)) return false;
+  if (!Number.isFinite(tile.moisture)) tile.moisture = tile.watered ? .75 : 0;
   tile.tilled = true;
   const cycleId = positive(tile.cycleId) ? tile.cycleId : 1;
   tile.cycleId = cycleId;
-  tile.crop = { id: cropId, growth: 0, maxGrowth: CROPS[cropId].growTime, cycleId };
-  markTileDirty(world, tile);
-  if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
+  tile.crop = { id: cropId, growth: 0, maxGrowth: totalTime(cropId), cycleId };
+  markTileDirty(surface(game), tile);
+  if (hand && !remote && game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
+  if (!remote && game.coreOverhaul) reconcilePocketAndStorage(game);
+  if (!remote) game.syncBackpack?.();
   if (item === 'rice') game.addLog?.('内务 · 留灵稻两份，续种一畦', 'note');
   return true;
+}
+export function sowByDisciple(game, tile, cropId, till = false) {
+  const world = surface(game);
+  if (!world || !tile || getTile(world,tile.x,tile.y,false)!==tile) return false;
+  const item=discipleSeed(game,tile,cropId,till);
+  return !!item && plantFromWallet(game,tile,cropId,item,item==='rice'?2:1);
+}
+const arable=new Set(['grass','rich_loam','jungle_moss','swamp_mud','savanna','desert_sand','red_sandstone',
+  'taiga_floor','beach_sand','tundra','mountain','volcanic_ash','cursed','reclaimed_land']);
+const canTill=t=>t && arable.has(t.ground) && !t.tilled && !t.crop && !t.building && !t.buildingPartOf &&
+  !t.ruin && !t.rock && !t.resource;
+
+export function tendSoil(game,tile,mode,offsets) {
+  if (!host(game)) return fail('host_only');
+  const w=surface(game), water=mode==='water';
+  if (!w || !tile || getTile(w,tile.x,tile.y,false)!==tile || (water ? !tile.tilled : mode!=='till' || !canTill(tile))) {
+    return fail('invalid_plot');
+  }
+  let affected=0;
+  for(const [dx,dy] of offsets) {
+    const t=getTile(w,tile.x+dx,tile.y+dy,false);
+    if (water) {
+      if (!t?.tilled) continue;
+      t.moisture=Math.min(1,Math.max(Number(t.moisture)||0,.78));
+      t.watered=true;
+    } else {
+      if (!canTill(t)) continue;
+      t.tilled=true;
+      t.moisture=['rich_loam','jungle_moss','swamp_mud'].includes(t.ground) ? .35 : 0;
+      t.watered=false;
+    }
+    t.lastMoisture=t.moisture;
+    markTileDirty(w,t);
+    game.notifyTileMutation?.(t.x,t.y,t,{layer:'surface'});
+    affected++;
+  }
+  return affected ? {ok:true,affected,mode} : fail('invalid_plot');
+}
+
+export function sowByHand(game,tile,seed,remote=false) {
+  if (!host(game)) return fail('host_only');
+  const world=surface(game);
+  if (!world || !tile || getTile(world,tile.x,tile.y,false)!==tile || !tile.tilled || tile.crop) return fail('invalid_plot');
+  if (!canPlant(tile,seed,{season:seasonOf(game),world})) return fail('cannot_plant');
+  if (!remote && accessibleUnits(game,seed)<1) return fail('insufficient_stock');
+  const cropId=ITEMS[seed].crop;
+  if (!plantFromWallet(game,tile,cropId,seed,1,true,remote)) return fail('insufficient_stock');
+  return {ok:true,cropId,cycleId:tile.cycleId};
 }
 
 function divert(farm, rowId, drain) {
@@ -344,6 +433,16 @@ function yieldFor(p, c, extraYield) {
   const base = c.id === 'rice' ? 2 : c.id === 'lingzhi' ? 1 :
     Math.min(def.yieldMax, def.yieldMin + GRADES.indexOf(c.quality));
   return base + (extraYield?.(p, base) ?? 0);
+}
+
+// 伙房和农艺台采用与田间结算相同的基础时长、分级产量，不预支守田加成。
+export function cropBaseline(id) {
+  if (!known(id)) return null;
+  return {
+    seconds:totalTime(id),
+    min:yieldFor(null,{id,quality:'normal'}),
+    max:yieldFor(null,{id,quality:'gold'}),
+  };
 }
 
 // Integrate a single fixed interval. Count only time wholly inside a valid
@@ -563,22 +662,17 @@ function setFertilizer(p, type) {
 
 // Ash still raises the soil one tier per application. Only one specialty
 // fertilizer is active at a time. Its benefit lasts for the life of the plant.
-export function applyFertilizer(game, plotKey, fertId = 'fertilizer') {
+export function applyFertilizer(game, plotKey, fertId = 'fertilizer', remote = false) {
   if (!host(game)) return fail('host_only');
   if (typeof fertId !== 'string' || !Object.hasOwn(FERT_TYPES, fertId)) return fail('invalid_fertilizer');
   const p = lookup(game, ensureFarmState(game), plotKey);
   const type = FERT_TYPES[fertId];
   if (!prepare(p) || p.crop?.stage === 'ripe' ||
       (type === 'basic' ? p.soilQuality === 'gold' : p.fertType === type)) return fail('cannot_fertilize');
-  const previous = p.soilQuality, oldType = p.fertType;
-  if (type === 'basic') p.soilQuality = GRADES[GRADES.indexOf(previous) + 1];
+  if (!spendIngredient(game,fertId,1,true,remote)) return fail('insufficient_stock');
+  if (type === 'basic') p.soilQuality = GRADES[GRADES.indexOf(p.soilQuality) + 1];
   setFertilizer(p, type);
-  const spent = consumeLedgerStock(game, fertId, 1);
-  if (!spent.ok) {
-    p.soilQuality = previous;
-    setFertilizer(p, oldType);
-    return spent;
-  }
+  if (!remote && game.coreOverhaul) reconcilePocketAndStorage(game);
   if (p.crop) p.crop.quality = quality(p, p.crop);
   if (surface(game)) markTileDirty(surface(game), p);
   return { ok: true, soilQuality: p.soilQuality, quality: getPlotQualityGrade(p) };
@@ -626,7 +720,7 @@ export function harvestOnce(game, plotKey, cycleId, actorId, delivery = null) {
     return batch;
   }
   if (surface(game)) markTileDirty(surface(game), p);
-  if (game.stats) game.stats.cropsHarvested = (game.stats.cropsHarvested ?? 0) + 1;
+  if (actorId==='player' && !delivery?.remote && game.stats) game.stats.cropsHarvested = (game.stats.cropsHarvested ?? 0) + 1;
   return { ...batch, actorId, cycleId, qualityReason, qualityMultiplier: VALUE[c.quality] };
 }
 

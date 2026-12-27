@@ -906,7 +906,7 @@ export function getWorkBillStatus(game, bill) {
   }
   const missing = [];
   for (const [k, v] of Object.entries(recipe.in || {})) {
-    const have = bill.shared ? Math.floor(Number(stock?.[k]) || 0) : storedUnits(game, k);
+    const have = bill.shared ? Math.floor(Number(stock?.[k]) || 0) : billStock(game,k);
     if (have < v) missing.push(`${ITEMS[k]?.name || k}缺${v - have}`);
   }
   if (missing.length > 0) {
@@ -969,9 +969,15 @@ function mealOrder(game, st) {
   for (const recipeId of ['cook_meal', 'cook_fish_feast']) {
     const recipe = RECIPES.find(r => r.id === recipeId);
     if (recipe && Object.entries(recipe.in).every(([k, n]) =>
-      storedUnits(game, k) >= n + (k === 'rice' ? RICE_FLOOR : 0))) return recipeId;
+      billStock(game,k,RICE_FLOOR) >= n)) return recipeId;
   }
   return null;
+}
+
+// 仅私仓自动工单遵守伙房留稻。手作和公库使用各自的实存。
+function billStock(game,id,foodFloor=0) {
+  const hold=id==='rice' ? Math.max(foodFloor,game.kitchen?.reserve||0) : 0;
+  return Math.max(0,storedUnits(game,id)-hold);
 }
 
 function tickWorkBills(game) {
@@ -1003,7 +1009,7 @@ function tickWorkBills(game) {
       }
     }
 
-    if (!bill.shared && Object.entries(recipe.in).some(([id, n]) => storedUnits(game, id) < n)) continue;
+    if (!bill.shared && Object.entries(recipe.in).some(([id, n]) => billStock(game,id)<n)) continue;
     const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : craftRecipe(game, recipe.id);
     if (res.ok) {
       executed++;
@@ -1152,7 +1158,7 @@ export function getToolPowerMultiplier(game, toolId) {
   return tierMult * runeMult * veinMult;
 }
 
-export function onToolActionSuccess(game, toolId, bonusItemId = null, fxX = null, fxY = null) {
+export function onToolActionSuccess(game, toolId, bonusItemId = null, fxX = null, fxY = null, dropBonus = null) {
   const rune = getToolRune(game, toolId);
   if (!rune || !game?.player) return { extraDropped: false };
   let extraDropped = false;
@@ -1163,7 +1169,8 @@ export function onToolActionSuccess(game, toolId, bonusItemId = null, fxX = null
   }
   if (rune.id === 'fortune' && bonusItemId && Object.prototype.hasOwnProperty.call(ITEMS, bonusItemId)) {
     if (Math.random() < rune.extraDropChance) {
-      game.addItem?.(bonusItemId, 1);
+      if (dropBonus) dropBonus(bonusItemId);
+      else game.addItem?.(bonusItemId, 1);
       extraDropped = true;
       if (Number.isFinite(fxX) && Number.isFinite(fxY)) {
         game.spawnFloat?.(fxX, fxY - 18, `时运 +1 ${ITEMS[bonusItemId]?.name || bonusItemId}`, '#fbbf24');

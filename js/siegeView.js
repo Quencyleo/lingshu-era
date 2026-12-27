@@ -3,8 +3,68 @@ import * as Campaign from './siegeCampaign.js';
 import { TILE_SIZE } from './config.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
 import * as Town from './cityStewardship.js';
+import * as Industry from './cityIndustry.js';
+import * as Watch from './cityWatch.js';
+import { FRONT, strikeCells, sidePosts, underBeam } from './siegeTactics.js';
 import { drawQuarter, lightWick } from './cityQuarter.js';
 import { drawStreets, panelStamp, addTownPanel, addTownCard } from './cityScene.js';
+
+const wallIds = new Set(['brick_wall','wood_wall','stone_wall','iron_wall','jade_wall','fortress_gate']);
+const gatePaving = {qingyun:'boardH',xuantian:'curbH',mojia:'railH',chiyan:'matH',baigu:'curbH',cybertianting:'starsH'};
+
+// Select the actual wall rather than painting over completed combat feedback.
+// A three-cell gate has two portcullis leaves and one central locking device.
+export function siegeDefenseSprite(world,tile,bank) {
+  const id=world?.operation?.id, piece=tile?.building?.id;
+  if(!id || !wallIds.has(piece) || !bank?.props) return null;
+  const { x,y }=tile;
+  const neighbor=(a,b)=>world.tiles[b]?.[a]?.building?.id;
+  const gate='fortress_gate';
+  const north=neighbor(x,y-1),south=neighbor(x,y+1);
+  let variant;
+  if(piece===gate) {
+    const hub=north===gate && south===gate && neighbor(x,y-2)!==gate;
+    variant=hub || (north!==gate && south!==gate) ? 'seal' : 'grille';
+  } else {
+    const flank=wallIds.has(north)||wallIds.has(south);
+    const run=wallIds.has(neighbor(x-1,y))||wallIds.has(neighbor(x+1,y));
+    const post=flank && run || north===gate || south===gate ||
+      (piece!=='wood_wall' && (flank?y:x)%6===1);
+    variant=post?'post':flank?'flank':'run';
+  }
+  return bank.props['siege_fort_'+id+'_'+variant] || null;
+}
+
+function drawDanger(ctx,world,bank,stamp,renderer,lights) {
+  const s=world.operation, b=s.battle;
+  const def=FRONT[s.id], targets=strikeCells(world);
+  const fired=b.phase==='impact';
+  const symbol='field_'+def.art+(fired?'_impact':'');
+  const ground=bank.props['siege_field_'+def.art+'_ground'];
+  const f=Math.max(0,Math.min(1,fired?b.time/.65:1-b.time/def.wind));
+  const size=TILE_SIZE;
+  const cells=b.mask??=new Set(targets.map(([x,y])=>y*44+x));
+  for(let i=0;i<targets.length;i++) {
+    const [x,y]=targets[i];
+    const px=x*size,py=y*size;
+    if(ground) {
+      ctx.globalAlpha=(fired ? .32 : .22)+.19*f;
+      ctx.drawImage(ground,8,8,48,48,px,py,size,size);
+      ctx.globalAlpha=.73+.22*f;
+      const n=y*44+x;
+      if(!cells.has(n-44)) ctx.drawImage(ground,2,2,60,4,px,py,size,2);
+      if(!cells.has(n+44)) ctx.drawImage(ground,2,58,60,4,px,py+size-2,size,2);
+      if(!cells.has(n-1)) ctx.drawImage(ground,2,2,4,60,px,py,2,size);
+      if(!cells.has(n+1)) ctx.drawImage(ground,58,2,4,60,px+size-2,py,2,size);
+    }
+    const pin=s.id==='cybertianting'?x===b.x&&y===b.y : s.id==='baigu' ? Math.abs(x-23)===1 && (y===6 || y===23) : i%4===0;
+    if(pin) stamp(symbol,x,y-3/size,.65+.31*f);
+    if(i%6===0 && renderer?._frameDarkness>.35) {
+      lights?.push({x:px+.5*size,y:py+.5*size,r:94,color:'rgba(246,187,90,0.27)'});
+    }
+  }
+  ctx.globalAlpha=1;
+}
 
 export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, lights) {
   const s = world.operation, city = Campaign.CITIES[s?.id];
@@ -31,6 +91,9 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, li
     if (key === 'town_lamp') lightWick(stamp,x,y,0,45,alpha);
   };
   const row = world.victoryClaimed ? Campaign.province(game, s.id) : null;
+  if (row?.mode!=='raze') for(const [x,y] of s.gates||[]) {
+    if(!world.tiles[y][x].building) stamp('quarter_'+gatePaving[s.id],x,y-3/TILE_SIZE,.9);
+  }
   drawQuarter(game,world,row,elapsed,stamp);
   if (world.victoryClaimed) {
     drawStreets(ctx,game,world,bank,elapsed,row,stamp);
@@ -41,8 +104,15 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, li
       if (row.level === 2) stamp('pennant',31,11);
     }
   } else {
+    for(const [x,y,i] of sidePosts(world)) {
+      const sky=s.id==='cybertianting';
+      const active=s.battle?.phase==='warning' && (sky?underBeam(s.battle,x,y):s.battle.pattern===i);
+      stamp(sky?'field_orbit':'field_soul',x,y,active?1:.72);
+      if(active) stamp(sky?'field_orbit_impact':'field_soul_impact',x,y,.35+.2*Math.cos(elapsed*8));
+    }
+    if(s.battle && s.battle.phase!=='rest') drawDanger(ctx,world,bank,stamp,renderer,lights);
     city.sites.forEach(([x,y,,key], i) => {
-      const active = waypoints.some(p => p[4] === i && p[3] !== 'duel');
+      const active = waypoints.some(p => p[4] === i && (p[3]==='stand' || p[3]==='operate'));
       if (s.bits & (1 << i)) stamp('pennant', x,y,0.85);
       else stamp(key || city.art,x,y,active ? 1 : 0.45);
     });
@@ -55,7 +125,7 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, li
     const focus = close && nearest.interact;
     const c = focus ? '#fff9c2' : world.victoryClaimed ? '#ffce76' : kind === 'duel' ? '#ff8466' : city.color;
     const bob = Math.round(Math.sin(elapsed * 4) * 2);
-    const top = kind === 'district' ? -52 : kind === 'duel' ? -34 : -28;
+    const top = (kind === 'district'||kind==='hall') ? -52 : kind === 'duel' ? -34 : -28;
     ctx.save();
     ctx.translate(Math.round(px), Math.round(py));
     ctx.strokeStyle = '#201727';
@@ -142,6 +212,8 @@ function attachEmblem(parent, game, id) {
 
 function location(mark) {
   if (!mark) return '';
+  if (mark.kind==='escort' && mark.distance<=2.15) return (mark.interact?'[F] ':'')+mark.label;
+  if (mark.kind==='guide' && (mark.distance<=1.45 || mark.label==='迅速闪出星矛')) return mark.label;
   const lead = mark.interact ? '[F]' : mark.kind === 'stand' ? '踏入' : mark.kind === 'duel' ? '追击' : '靠近';
   return `${lead} ${mark.label}` + (mark.interact ? '' : ` · ${mark.heading} ${Math.ceil(mark.distance)} 步`);
 }
@@ -156,6 +228,8 @@ function story(s, row) {
 function goods(id,row) {
   const city = Campaign.CITIES[id];
   if (row.mode === 'raze') return '废墟停征，重建后恢复朝贡。';
+  const job=Industry.current(id,row);
+  if(job) return job.summary+' · '+job.cargo+' · '+(job.delivered?'在当值工坊领取':'常产暂停');
   const [key,n] = Town.output(id,row,city.supply);
   const name = row.office.active ? Town.CITIES[id].districts[row.office.active-1].name : city.craft;
   const title = name + ' · 日产 ' + Campaign.stockText(key,n);
@@ -195,6 +269,71 @@ function action(game, sw, row) {
 }
 
 // 与原战术微条共用左侧布局，避免遮挡首领血条。只有状态或库存改变才重建控件。
+function battleNotice(game,sw,panel) {
+  const s=sw.operation,def=FRONT[s.id];
+  const b=s.battle;
+  const badge=el('div','city-plan-head');
+  const mark=el('b','siege-merit',def.merit+' · 南库加赏');
+  const timer=el('span','siege-field-time');
+  badge.append(mark,timer);
+  panel.appendChild(badge);
+  panel.appendChild(el('div','city-flavor siege-threat',def.cue));
+  const progress=el('progress','siege-field-clock');
+  progress.max=1;
+  progress.style.cssText='display:block;width:100%;height:5px;accent-color:'+Campaign.CITIES[s.id].color;
+  panel.appendChild(progress);
+  if(!b) return;
+  if(b.support) {
+    const desc=Industry.WORKS[b.support];
+    const note=el('div','city-hint siege-aid','已调援 · '+desc.aid+(b.ward?' · 可抵挡 '+b.ward+' 次':''));
+    note.title=desc.effect;
+    panel.appendChild(note);
+    return;
+  }
+  if(!hasSimulationAuthority(game)) return;
+  const options=Campaign.helpFrom(game);
+  if(!options.length) return;
+  const actions=el('div','siege-city-choices');
+  actions.appendChild(el('small','city-hint','本战择一'));
+  const run=game.siegeBattleId;
+  for(const id of options) {
+    const service=Industry.WORKS[id];
+    const btn=el('button','btn-secondary btn-sm',service.aid+' ×'+game.siegeCampaign[id].industry.aid);
+    btn.type='button';
+    btn.title=service.effect;
+    btn.onclick=()=>{ if (game.worlds.siege===sw) Campaign.callAid(game,id,run); };
+    actions.appendChild(btn);
+  }
+  panel.appendChild(actions);
+}
+
+function updateBattleNotice(s,detail) {
+  const b=s.battle,def=FRONT[s.id];
+  const clock=detail.querySelector('.siege-field-clock');
+  if(!b||!clock) return;
+  const timing=b.phase==='warning';
+  clock.style.visibility=timing?'visible':'hidden';
+  clock.value=timing?1-b.time/def.wind:0;
+  const timingLabel=b.phase==='impact'?def.impact:timing?(Math.ceil(b.time*10)/10).toFixed(1)+' 秒':'';
+  const time=detail.querySelector('.siege-field-time');
+  if(time && time.textContent!==timingLabel) time.textContent=timingLabel;
+  if(b.support==='mojia') {
+    const aid=detail.querySelector('.siege-aid');
+    const note=b.silence>0 ? '锁塔停火 · '+Math.ceil(b.silence)+' 秒' : '锁塔结束 · 提防箭楼';
+    if(aid && aid.textContent!==note) aid.textContent=note;
+  }
+  const threat=detail.querySelector('.siege-threat');
+  const cue=s.id==='cybertianting' && timing && (underBeam(b,15,8) || underBeam(b,15,21)) ?
+    '星锚已锁 · 快闪出落点' : s.id==='cybertianting' && s.bits?'星矛锁地，引向守军':
+    s.id==='mojia' && (s.bits&7)===7?'雷塔已易主，速夺中枢':
+    s.id==='baigu' && s.bits===3?'长明灯已燃，血祭中断':def.cue;
+  if (threat && threat.textContent!==cue) threat.textContent=cue;
+  const mark=detail.querySelector('.siege-merit');
+  const lost=b.missed || s.id==='mojia' && (s.bits&7&~b.rewired);
+  const text=lost?'南库加赏已失':def.merit+' · 南库加赏';
+  if(mark && mark.textContent!==text) mark.textContent=text;
+}
+
 export function renderCampaign(game) {
   if (typeof document === 'undefined') return;
   const sw = game.activeLayer === 'siege' ? game.worlds?.siege : null;
@@ -216,13 +355,13 @@ export function renderCampaign(game) {
   const city = Campaign.CITIES[s.id];
   const row = sw.victoryClaimed ? Campaign.province(game,s.id) : null;
   const mark = Campaign.tracking(game);
-  const title = `${sw.settlement.name} · ${story(s, row)}`;
+  const title = sw.patrol?Watch.eventName(s.id,row.hall):`${sw.settlement.name} · ${story(s, row)}`;
   const heading = document.getElementById('siegeStatusText');
   if (heading && heading.textContent !== title) heading.textContent = title;
-  const backText = sw.victoryClaimed ? '离城回宗' : '鸣金收兵';
+  const backText = sw.patrol?'弃运回宗':sw.victoryClaimed ? '离城回宗' : '鸣金收兵';
   if (leave && leave.textContent.trim() !== backText) leave.textContent = backText;
   let detail = ribbon.querySelector('.siege-city-detail');
-  const key = [game.siegeBattleId, row?.mode, row?.level, row?.stock, hasSimulationAuthority(game), panelStamp(game,sw,row)].join(':');
+  const key = [game.siegeBattleId, row?.mode, row?.level, row?.stock, row?.looted, s.battle?.support, s.battle?.ward, hasSimulationAuthority(game), panelStamp(game,sw,row)].join(':');
   if (detail?.dataset.key !== key) {
     detail?.remove();
     detail = el('div','siege-city-detail');
@@ -238,15 +377,45 @@ export function renderCampaign(game) {
       if (game.worlds.siege === sw && target?.interact) Campaign.interact(game,target);
     };
     detail.appendChild(route);
-    if (row) {
+    if(sw.patrol) {
+      const def=Watch.HALLS[s.id];
+      const label=el('div','city-plan-head');
+      label.appendChild(el('b','watch-state'));
+      label.appendChild(el('span','watch-time'));
+      detail.appendChild(label);
+      const bar=el('progress','watch-meter');
+      bar.max=1;
+      bar.style.cssText='display:block;width:100%;height:9px;accent-color:#69cfbe';
+      detail.appendChild(bar);
+      detail.appendChild(el('div','city-flavor watch-summary'));
+      detail.appendChild(el('div','city-hint','靠近推车，击退伏兵。近车按 F 震敌修车。'));
+      detail.appendChild(el('div','siege-city-cost','送达 · '+Campaign.stockText(...def.prize)+'与五日增税'));
+    } else if (row) {
       const next = Campaign.development(row);
-      const prompt = row.mode === 'pending' ? '可先搜城，离城后仍可重访裁决。' : goods(s.id,row);
+      const reward=row.distinction && !(row.looted&4)?'南库加赏 '+Campaign.stockText(...FRONT[s.id].prize)+'，重访保留。':'可先搜城，离城后仍可重访裁决。';
+      const prompt = row.mode === 'pending' ? reward : goods(s.id,row);
       detail.appendChild(el('div','siege-city-note',prompt));
       if (next && hasSimulationAuthority(game)) detail.appendChild(el('div','siege-city-cost',Campaign.costText(next)));
       detail.appendChild(action(game,sw,row));
       addTownPanel(game,sw,row,detail);
-    } else detail.appendChild(el('div','siege-city-note',city.plan));
+    } else {
+      detail.appendChild(el('div','siege-city-note',city.plan));
+      battleNotice(game,sw,detail);
+    }
     ribbon.appendChild(detail);
+  }
+  if(!row) updateBattleNotice(s,detail);
+  if(sw.patrol) {
+    const p=sw.patrol,at=Watch.pose(sw);
+    const set=(selector,label)=>{
+      const el=detail.querySelector(selector);
+      if(el && el.textContent!==label) el.textContent=label;
+    };
+    set('.watch-state',p.signal>0?'第 '+(p.wave+1)+' 阵将至':Watch.heading(sw));
+    set('.watch-time',Math.ceil(Watch.duration-p.elapsed)+' 秒');
+    set('.watch-summary','车甲 '+p.hp+'/'+Watch.maxHp(p)+' · 锣 '+p.bells+' 次 · 伏兵 '+p.wave+'/3');
+    const meter=detail.querySelector('.watch-meter');
+    if(meter && at) meter.value=p.step/at.end;
   }
   const btn = detail.querySelector('.siege-city-target');
   const label = btn.querySelector('span');
@@ -278,11 +447,15 @@ export function drawCityCard(game,sh,info,actions,button,rerender) {
   if (row) {
     info.appendChild(el('div','siege-city-note',`攻克于第 ${row.day || '未知'} 日 · 日税 ${sh.tax} · 金库 ${Campaign.unlockedVaults(row)}/3`));
     info.appendChild(el('div','siege-city-note',goods(sh.id,row)));
+    if(row.distinction && !(row.looted&4)) info.appendChild(el('div','city-flavor',
+      '南库待领 · '+Campaign.stockText(...FRONT[sh.id].prize)));
     if (next) info.appendChild(el('div','siege-city-cost',`${labels[next]}　${Campaign.costText(next)}`));
     else if (row.mode === 'pending') info.appendChild(el('div','siege-city-cost','入城后可收编，或拆毁城防回收物资。'));
   } else {
     info.appendChild(el('div','siege-city-note',`${city.title} · ${city.plan}`));
+    const def=FRONT[sh.id];
     info.appendChild(el('div','siege-city-cost',`金库　${city.cache.map(a=>Campaign.stockText(...a)).join('　')}`));
+    info.appendChild(el('div','city-flavor',def.merit+' · 南库加赏 '+Campaign.stockText(...def.prize)));
     info.appendChild(el('div','siege-city-note',`收编后可修复${city.craft} · 每日 ${Campaign.stockText(...city.supply)}`));
   }
   const host = hasSimulationAuthority(game);

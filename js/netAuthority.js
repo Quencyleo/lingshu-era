@@ -1025,102 +1025,123 @@ function registerBuiltInNetCommands() {
   });
 
   reg('farming:fertilize', {
-    domain: 'farming',
-    syncChannel: 'pastoral_artisan',
-    validate(_game, payload) {
-      const fertId = payload?.fertId || 'fertilizer';
-      if (!VALID_FERT_IDS.has(fertId)) return { ok: false, reason: 'invalid_fertilizer' };
-      const plotKey = typeof payload?.plotKey === 'string'
-        ? payload.plotKey
-        : (Number.isSafeInteger(payload?.tx) && Number.isSafeInteger(payload?.ty) ? `${payload.tx},${payload.ty}` : '');
-      if (!plotKey) return { ok: false, reason: 'invalid_plot' };
-      return { ok: true };
+    domain:'farming', syncChannel:'pastoral_artisan',
+    validate(g,p,ctx) {
+      if (!VALID_FERT_IDS.has(p?.fertId ?? 'fertilizer')) return {ok:false,reason:'invalid_fertilizer'};
+      return fieldTarget(g,p,ctx);
     },
-    prepareGuestEscrow(_game, payload) {
-      const fertId = payload?.fertId || 'fertilizer';
-      return { ok: true, items: { [fertId]: 1 } };
+    prepareGuestEscrow(g,p,ctx) {
+      const target=fieldEscrow(g,p,ctx);
+      return target.ok ? {...target,items:{[p.fertId ?? 'fertilizer']:1},pocketOnly:true} : target;
     },
-    executeHost(game, payload, ctx) {
-      const fertId = payload?.fertId || 'fertilizer';
-      const plotKey = typeof payload?.plotKey === 'string'
-        ? payload.plotKey
-        : `${payload.tx},${payload.ty}`;
-      let res;
-      if (ctx.isRemoteGuest) {
-        const tx = runWithIsolatedWallet(
-          game,
-          [{ itemId: fertId, quantity: 1, source: 'legacy', quality: 'normal' }],
-          () => Farming.applyFertilizer(game, plotKey, fertId)
-        );
-        res = tx.res;
-      } else {
-        res = runAsAuthoritativeHost(game, () => Farming.applyFertilizer(game, plotKey, fertId));
-      }
-      if (res?.ok) {
-        const { tile } = resolveTileFromPayload(game, { ...payload, plotKey }, 'surface');
-        if (tile) game.notifyTileMutation?.(tile.x, tile.y, tile, { layer: 'surface' });
-      }
+    executeHost(g,p,ctx) {
+      const target=fieldTarget(g,p,ctx);
+      if (!target.ok) return target;
+      const {tile,key}=target;
+      const feed=()=>Farming.applyFertilizer(g,key,p.fertId ?? 'fertilizer',ctx.isRemoteGuest);
+      const res=ctx.isRemoteGuest ? runWithIsolatedWallet(g,p._escrowSummary,feed).res : feed();
+      if (res?.ok) g.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
       return res;
     },
   });
 
-  reg('farming:harvest', {
-    domain: 'farming',
-    syncChannel: 'pastoral_artisan',
-    validate(_game, payload) {
-      const plotKey = typeof payload?.plotKey === 'string'
-        ? payload.plotKey
-        : (Number.isSafeInteger(payload?.tx) && Number.isSafeInteger(payload?.ty) ? `${payload.tx},${payload.ty}` : '');
-      if (!plotKey) return { ok: false, reason: 'invalid_plot' };
-      return { ok: true };
+  // 同一块田只接受同一组坐标和同一轮作次序。客机上报的收成、耕作范围与人物属性均不参与结算。
+  function fieldTarget(g,p,ctx) {
+    if (!p || (p.layer && p.layer!=='surface')) return {ok:false,reason:'invalid_plot'};
+    const {tile,tx,ty}=resolveTileFromPayload(g,p);
+    if (!tile || (p.tx!=null && tx!==p.tx) || (p.ty!=null && ty!==p.ty)) return {ok:false,reason:'invalid_plot'};
+    const key=tx+','+ty;
+    if (p.plotKey!=null && p.plotKey!==key && p.plotKey!=='surface:'+key) return {ok:false,reason:'invalid_plot'};
+    const remote=ctx?.isRemoteGuest;
+    const actor=remote ? g.multiplayer?.remotePlayers?.find(o=>o.playerId===ctx.actorId) : g.player;
+    const x=remote?(actor?.targetX??actor?.x):actor?.x;
+    const y=remote?(actor?.targetY??actor?.y):actor?.y;
+    const layer=remote?actor?.layer:g.activeLayer;
+    if (!actor || actor.downed || actor.hp<=0 || (layer && layer!=='surface') ||
+      !(Math.hypot(x-(tx+.5)*TILE_SIZE,y-(ty+.5)*TILE_SIZE)<=SandboxFusion.TOOL_REACH)) {
+      return {ok:false,reason:'out_of_range'};
+    }
+    const cycleId=tile.cycleId || tile.crop?.cycleId || 1;
+    if ((p.cycleId!=null || remote) && p.cycleId!==cycleId) return {ok:false,reason:'stale_cycle'};
+    return {ok:true,tile,key,cycleId,x,y};
+  }
+
+  function fieldEscrow(g,p,ctx) {
+    const target=fieldTarget(g,p,ctx);
+    if (!target.ok) return target;
+    const {key:plotKey,cycleId}=target;
+    return {ok:true,patchPayload:{plotKey,cycleId}};
+  }
+
+  reg('farming:tend', {
+    domain:'farming', syncChannel:'pastoral_artisan',
+    validate(g,p,ctx) {
+      if (!['till','water'].includes(p?.mode) || (p.mode==='till' && p.tool!=='tool_hoe')) return {ok:false,reason:'invalid_action'};
+      return fieldTarget(g,p,ctx);
     },
-    prepareGuestEscrow(game, payload) {
-      const plotKey = typeof payload?.plotKey === 'string'
-        ? payload.plotKey
-        : `${payload.tx},${payload.ty}`;
-      if (!isPositiveSafeInt(payload?.cycleId)) {
-        const { tile } = resolveTileFromPayload(game, { ...payload, plotKey }, 'surface');
-        const cycleId = tile?.cycleId || tile?.crop?.cycleId || 1;
-        return { ok: true, patchPayload: { plotKey, cycleId } };
-      }
-      return { ok: true, patchPayload: { plotKey } };
+    prepareGuestEscrow:fieldEscrow,
+    executeHost(g,p,ctx) {
+      const target=fieldTarget(g,p,ctx);
+      if (!target.ok) return target;
+      const {tile,x,y}=target;
+      const offsets=p.tool==='tool_hoe' ?
+        SandboxFusion.getToolSweepOffsets(g,'tool_hoe',x,y,tile.x,tile.y) : [[0,0]];
+      return Farming.tendSoil(g,tile,p.mode,offsets);
     },
-    executeHost(game, payload, ctx) {
-      const plotKey = typeof payload?.plotKey === 'string'
-        ? payload.plotKey
-        : `${payload.tx},${payload.ty}`;
-      const { tile } = resolveTileFromPayload(game, { ...payload, plotKey }, 'surface');
-      const cycleId = isPositiveSafeInt(payload?.cycleId)
-        ? payload.cycleId
-        : (tile?.cycleId || tile?.crop?.cycleId || 1);
-      let res;
-      if (ctx.isRemoteGuest) {
-        const tx = runWithIsolatedWallet(
-          game,
-          [],
-          () => Farming.harvestOnce(game, plotKey, cycleId, ctx.actorId)
-        );
-        res = tx.res;
-        if (res?.ok) {
-          const batches = tx.mintedBatches.length > 0
-            ? tx.mintedBatches
-            : [{
-                itemId: res.itemId,
-                qty: res.quantity,
-                quantity: res.quantity,
-                quality: res.quality || 'normal',
-                source: res.source || 'farm',
-                batchId: res.batchId,
-              }];
-          res = { ...res, grantItems: batches, grantedBatches: batches };
-        }
-      } else {
-        res = runAsAuthoritativeHost(game, () => Farming.harvestOnce(game, plotKey, cycleId, ctx.actorId));
-      }
-      if (res?.ok && tile) {
-        game.notifyTileMutation?.(tile.x, tile.y, tile, { layer: 'surface' });
-      }
+  });
+  reg('farming:sow', {
+    domain:'farming', syncChannel:'pastoral_artisan',
+    validate(g,p,ctx) {
+      if (!isSafeItemId(p?.seed) || !ITEMS[p.seed].crop) return {ok:false,reason:'invalid_seed'};
+      return fieldTarget(g,p,ctx);
+    },
+    prepareGuestEscrow(g,p,ctx) {
+      const target=fieldEscrow(g,p,ctx);
+      return target.ok ? {...target,items:{[p.seed]:1},pocketOnly:true} : target;
+    },
+    executeHost(g,p,ctx) {
+      const target=fieldTarget(g,p,ctx);
+      if (!target.ok) return target;
+      const {tile}=target;
+      const sow=()=>Farming.sowByHand(g,tile,p.seed,ctx.isRemoteGuest);
+      const res=ctx.isRemoteGuest ? runWithIsolatedWallet(g,p._escrowSummary,sow).res : sow();
+      if (res?.ok) g.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
       return res;
+    },
+    applyAck(g,res) {
+      if (res.ok && g.stats) g.stats.cropsPlanted=(g.stats.cropsPlanted||0)+1;
+    },
+  });
+  reg('farming:harvest', {
+    domain:'farming', syncChannel:'pastoral_artisan',
+    validate:fieldTarget, prepareGuestEscrow:fieldEscrow,
+    executeHost(g,p,ctx) {
+      const target=fieldTarget(g,p,ctx);
+      if (!target.ok) return target;
+      const {tile,key,cycleId}=target;
+      const infused=!!tile.spiritInfused;
+      if (!ctx.isRemoteGuest) {
+        const local=EntitiesMod.harvestCropTile(g,tile,'player',true);
+        if (!local) return {ok:false,reason:'not_ripe'};
+        g.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
+        return local;
+      }
+      const tx=runWithIsolatedWallet(g,[],()=>Farming.harvestOnce(g,key,cycleId,ctx.actorId,{remote:true}));
+      const res=tx.res;
+      if (!res?.ok) return res;
+      g.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
+      const batches=tx.mintedBatches.map(({batchId,...lot})=>lot);
+      return {...res,tx:tile.x,ty:tile.y,infused,grantItems:batches,grantedBatches:batches};
+    },
+    applyAck(g,res) {
+      if (!res.ok || !Number.isSafeInteger(res.tx) || !Number.isSafeInteger(res.ty)) return;
+      EntitiesMod.awardHandHarvest(g,{x:res.tx,y:res.ty},res.infused===true);
+      if (g.stats) g.stats.cropsHarvested=(g.stats.cropsHarvested||0)+1;
+      if (g.coreOverhaul) {
+        const n=canPocketAccept(g,res.itemId,res.quantity).acceptedQty;
+        if (n) g.coreOverhaul.pocket[res.itemId]=(g.coreOverhaul.pocket[res.itemId]||0)+n;
+        reconcilePocketAndStorage(g);
+      }
     },
   });
 
@@ -4088,6 +4109,8 @@ export const registerSyncChannel = CoreRegistry.registerSyncChannel;
 export const BUILTIN_NET_COMMANDS = Object.freeze([
   'farming:set_sluice',
   'farming:fertilize',
+  'farming:tend',
+  'farming:sow',
   'farming:harvest',
   'ranching:toggle_species',
   'ranching:set_slaughter_limit',

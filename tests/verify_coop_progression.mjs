@@ -326,6 +326,7 @@ Object.assign(mp, {
   connected: true, isHost: true, playerId: 'host', hostId: 'host', worldSeed: gameHost.worlds.surface.seed,
   _ws: { readyState: 1, send(frame) { packets.push(JSON.parse(frame)); } },
 });
+mp.remotePlayers=[{playerId:'guest',layer:'surface',x:42.5*32,y:41.5*32,hp:90}];
 for (const paused of [false, true]) {
   gameHost.paused = paused;
   const x = paused ? 43 : 42, y = 41;
@@ -335,7 +336,7 @@ for (const paused of [false, true]) {
   Multiplayer.handleIncomingCoopMessage(gameHost, {
     type: 'action', playerId: 'guest', kind: 'coop_rpc_req', payload: {
       reqId: 'fert-' + x, cmdId: 'farming:fertilize', fromPlayerId: 'guest',
-      args: { tx: x, ty: y, fertId: 'fertilizer', _escrowSummary: [{ itemId: 'fertilizer', quantity: 1 }] },
+      args: { tx: x, ty: y, cycleId: 1, fertId: 'fertilizer', _escrowSummary: [{ itemId: 'fertilizer', quantity: 1 }] },
     },
   });
   assert.ok(packets.some(p => p.kind === 'coop_rpc_ack' && p.payload.reqId === 'fert-' + x && p.payload.ok));

@@ -1,3 +1,4 @@
+import { SIGILS,chooseSigil,pendingSigil } from './hillSigils.js';
 import { FIELD_TECHNIQUES } from './arsenalCatalog.js';
 import { ALL_TEMPERINGS as TEMPERINGS, temperingSource } from './duelForge.js';
 import { INVITATIONS, invitationQuote, invitationProgress, inviteBoss } from './duelTrials.js';
@@ -451,6 +452,54 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
 
 // =========================================================================
 // 2. 八境星盘与随身调制
+function hillPanel(ui) {
+  const game=ui.game, p=game.player;
+  const root=document.createElement('section');
+  root.className='dao-imprints';
+  const unlocked=game.hillSigils?.wins||0, worn=game.hillSigils?.worn??-1;
+  const marked=game.hillSigils?.target?.i;
+  const img=key=>'<img alt="" draggable="false" src="'+getPixelDataUrl(game,key)+'">';
+  const tag=i=>i===worn?'在佩':(unlocked&(1<<i))?'已结':i===marked?'循迹':i<=p.realm?'可寻':'未至';
+  const title=i=>SIGILS[i].name+'印 · '+REALMS[i].name+' · '+tag(i);
+  const sel=ui._hillViewing??marked??pendingSigil(game);
+  const n=SIGILS.filter((s,i)=>unlocked&(1<<i)).length;
+  root.innerHTML='<header><b>山河八印</b><span>已结 '+n+' / 8</span><small>'+ (worn>=0?'佩着'+SIGILS[worn].name+'印':'择一佩戴')+'</small></header>'+
+    '<div class="dao-seals">'+SIGILS.map((s,i)=>
+      '<button type="button" data-seal="'+i+'" class="'+(i>p.realm?'sealed':'')+'" title="'+title(i)+'" aria-label="'+title(i)+
+      '" style="--seal:'+s.color+'">'+img(s.icon)+'<small>'+s.name+'</small>'+(worn===i?'<i aria-hidden="true"></i>':'')+'</button>').join('')+'</div>'+
+    '<div class="dao-legend" aria-live="polite"></div>';
+  const pane=root.querySelector('.dao-legend');
+  const select=i=>{
+    const s=SIGILS[i];
+    for(const b of root.querySelectorAll('[data-seal]')) b.setAttribute('aria-pressed',String(+b.dataset.seal===i));
+    const known=!!(unlocked&(1<<i)), active=worn===i, wait=i>p.realm, seeking=marked===i;
+    const label=wait?'待'+REALMS[i].name:active?'已佩':known?'换佩':seeking?'收起路标':'入野寻印';
+    pane.style.setProperty('--seal',s.color);
+    pane.innerHTML='<div class="dao-token">'+img('hill_'+s.icon)+img(s.icon)+'</div>'+
+      '<div><b>'+s.place+' · '+s.name+'</b><span>'+s.effect+'</span><small>'+ (known?s.verse:s.guide)+'</small></div>'+
+      '<aside><button type="button" data-imprint="'+i+'"'+ (active||wait?' disabled':'')+'>'+label+'</button>'+
+      (seeking?'<button type="button" data-seek-again="'+i+'">另寻空地</button>':'')+'</aside>';
+  };
+  select(SIGILS[sel]?sel:worn>=0?worn:0);
+  root.addEventListener('click',e=>{
+    const b=e.target.closest('button');
+    if(!b||b.disabled)return;
+    if(b.dataset.seal!=null){
+      ui._hillViewing=+b.dataset.seal;
+      select(ui._hillViewing);
+      return;
+    }
+    const i=Number(b.dataset.imprint??b.dataset.seekAgain);
+    const op=(unlocked&(1<<i))?'wear':marked===i&&b.dataset.seekAgain==null?'cancel':'seek';
+    const result=chooseSigil(game,i,op);
+    if(!result.ok)return;
+    ui._hillViewing=i;
+    if(op==='seek') ui.closeModal();
+    else ui.renderModal();
+  });
+  return root;
+}
+
 function cultivationPanel(ui) {
   const g = ui.game, p = g.player;
   const el = document.createElement('section');
@@ -604,12 +653,17 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
   const g = ui.game, p = g.player;
   const shell = document.createElement('div');
   shell.className = 'v6-meridian-shell';
-  shell.appendChild(cultivationPanel(ui));
+  shell.append(cultivationPanel(ui), hillPanel(ui));
 
   const daoCard = document.createElement('div');
   daoCard.className = 'v6-dao-constellation-card';
   const pts = p.daoPoints || 0;
   const branchIcons = { sword: 'flying_sword', alchemy: 'pill_qi', cyber: 'chip' };
+  const artByBranch = {
+    sword:['wood_sword','seal_wind','flying_sword'],
+    alchemy:['pill_qi','lingzhi','peach_elixir'],
+    cyber:['seal_dipper','chip','spirit_reactor'],
+  };
 
   daoCard.innerHTML = `
     <div class="v6-meridian-card-title">
@@ -655,8 +709,10 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
       med.type = 'button';
       med.className = `v6-dao-medallion ${owned ? 'owned' : avail ? 'avail' : 'locked'}`;
       med.style.setProperty('--branch-col', br.color);
+      const url=getPixelDataUrl(g,artByBranch[br.id]?.[idx]);
+      med.title=sk.name+' · '+sk.desc;
       med.innerHTML = `
-        <span class="v6-dao-orb-glyph">${ui._esc(sk.icon)}</span>
+        <span class="v6-dao-orb-glyph">${url?'<img alt="" src="'+url+'">':ui._esc(sk.icon)}</span>
         <span class="v6-dao-orb-name">${ui._esc(sk.name)}</span>
         <small>${owned ? '已贯通' : avail ? '可参悟' : reqMet ? '缺道果' : '待前置'}</small>
       `;

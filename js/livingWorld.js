@@ -1,7 +1,9 @@
 // 万象生态 · 多区实体城池与巡城守卫 · 三招多阶段撞山跨海巨兽 · 境界左键专属视效 (v4.1.0)
 import { TILE_SIZE, ITEMS, BUILDINGS, ENEMY_TYPES } from './config.js';
 import * as World from './world.js';
-import { createEnemy, createDisciple, damageEnemy, hitTitanTarget } from './entities.js';
+import { createEnemy, createDisciple, damageEnemy, hitTitanTarget, mineMountainRock } from './entities.js';
+import { triggerForms } from './duelRealm.js';
+export { REALM_LEFT_CLICK_EVOLUTIONS } from './duelRealm.js';
 import { defendTerritory, chargeDuration, chargeSpeed, restTitan, patternActive, armTerrainStrike } from './titanTerritory.js';
 import { withinStrike } from './duel.js';
 import { styleResident, greetResident, raiseGuardWeapon, walkResident } from './townResidents.js';
@@ -1012,170 +1014,10 @@ export function interactNearestTownNpc(game) {
 }
 
 // =========================================================================
-// 5. 境界左键攻击进化（每突破 1 重境界，左键永久叠加 1 道专属视觉与机制招式！）
+// 5. 各境界领悟新的出招方式，由实际兵器、命中和走位决定发动时机。
 // =========================================================================
-export const REALM_LEFT_CLICK_EVOLUTIONS = Object.freeze([
-  Object.freeze({ realm: 0, name: '凡器挥击', desc: '基础兵器挥斩或射击' }),
-  Object.freeze({ realm: 1, name: '炼气初期 · 弯月青锋波', desc: '每次左键向前斩出一道宽幅弯月青锋剑气，穿透 2 名敌人并击退' }),
-  Object.freeze({ realm: 2, name: '炼气圆满 · 双翼旋灵刃', desc: '每次左键额外向两侧 ±18° 发射 2 道高速旋转玉金灵刃' }),
-  Object.freeze({ realm: 3, name: '筑基 · 九霄落雷阵', desc: '每第 2 记左键于准星处降下分叉青金天雷，造成范围溅射与感电' }),
-  Object.freeze({ realm: 4, name: '金丹 · 裂地碎岩罡', desc: '每第 3 记左键劈出赤金扇形地裂剑罡，直接震碎前方野区山岩爆矿' }),
-  Object.freeze({ realm: 5, name: '元婴 · 归宗索敌飞剑', desc: '每次左键唤出 2 柄紫金尾迹飞剑，自动弯弧索敌追杀周围目标' }),
-  Object.freeze({ realm: 6, name: '化神 · 紫霄连锁劫雷', desc: '每第 2 记左键激发紫白雷链，在最多 4 名敌人间跳跃导电破盾' }),
-  Object.freeze({ realm: 7, name: '飞升 · 量子奇点星爆', desc: '每第 3 记左键展开暗核引力奇点，吸附敌群并引发空间网格斩击' }),
-]);
-
-export function triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, baseDmg) {
-  const p = game?.player;
-  if (!p) return { triggered: [] };
-  const realm = Math.max(0, Math.floor(Number(p.realm) || 0));
-  if (realm <= 0) return { triggered: [] };
-
-  p._realmAtkSeq = ((p._realmAtkSeq || 0) + 1) | 0;
-  const seq = p._realmAtkSeq;
-  const triggered = [];
-  const layer = game.activeLayer || 'surface';
-  const projs = game.projectiles || (game.projectiles = []);
-  const world = game.getCurrentWorld?.();
-  const enemies = typeof game.getCurrentEnemies === 'function' ? game.getCurrentEnemies() : [];
-
-  // 境界 1+ · 炼气弯月青锋剑气波（宽幅弯月特效）
-  if (realm >= 1) {
-    projs.push({
-      from: 'player', kind: 'sword',
-      x: p.x + Math.cos(angle) * 20, y: p.y + Math.sin(angle) * 20,
-      vx: Math.cos(angle) * 460, vy: Math.sin(angle) * 460,
-      dmg: Math.max(9, Math.round(baseDmg * 0.48)),
-      fromPlayer: true, pierce: 2, life: 0.56, radius: 13,
-      color: '#38f9d7', layer, isRealmCrescent: true, angle,
-    });
-    game.effects?.push?.({
-      type: 'realm_crescent', x: p.x + Math.cos(angle) * 26, y: p.y + Math.sin(angle) * 26,
-      angle, radius: 34, life: 0.24, maxLife: 0.24, color: '#38f9d7',
-    });
-    triggered.push('qi_wave');
-  }
-
-  // 境界 2+ · 筑基双翼旋灵刃（±18°）
-  if (realm >= 2) {
-    for (const spread of [-0.31, 0.31]) {
-      const a = angle + spread;
-      projs.push({
-        from: 'player', kind: 'sword',
-        x: p.x + Math.cos(a) * 18, y: p.y + Math.sin(a) * 18,
-        vx: Math.cos(a) * 425, vy: Math.sin(a) * 425,
-        dmg: Math.max(8, Math.round(baseDmg * 0.38)),
-        fromPlayer: true, life: 0.5, radius: 8,
-        color: '#fde047', layer, isRealmTwinBlade: true, angle: a,
-      });
-    }
-    triggered.push('twin_blades');
-  }
-
-  // 境界 3+ · 金丹九霄落雷阵（每 2 记左键分叉天雷）
-  if (realm >= 3 && seq % 2 === 0) {
-    const distToMouse = Math.min(240, Math.max(76, Math.hypot(worldX - p.x, worldY - p.y)));
-    const lx = p.x + Math.cos(angle) * distToMouse;
-    const ly = p.y + Math.sin(angle) * distToMouse;
-    game.effects?.push?.({ type: 'realm_sky_bolt', x: lx, y: ly, life: 0.34, maxLife: 0.34, color: '#fde047' });
-    game.effects?.push?.({ type: 'shockwave', x: lx, y: ly, radius: 80, life: 0.28, maxLife: 0.28, color: '#fde047' });
-    const lDmg = Math.max(15, Math.round(baseDmg * 0.68));
-    for (const en of enemies) {
-      if (en && en.hp > 0 && Math.hypot(en.x - lx, en.y - ly) <= 88) {
-        damageEnemy(game, en, lDmg, '#fde047', lx, ly, { fromPlayer: true });
-      }
-    }
-    triggered.push('jindan_lightning');
-  }
-
-  // 境界 4+ · 元婴裂地碎岩罡（每 3 记左键地裂扇形波 + 碎山爆矿）
-  if (realm >= 4 && seq % 3 === 0) {
-    game.effects?.push?.({ type: 'realm_earth_shatter', x: p.x, y: p.y, angle, range: 150, life: 0.42, maxLife: 0.42, color: '#fb923c' });
-    game.addScreenShake?.(5.5);
-    if (world && layer === 'surface') {
-      let smashed = 0;
-      for (let step = 1; step <= 4; step++) {
-        for (const side of [-0.25, 0, 0.25]) {
-          const tx = Math.floor((p.x + Math.cos(angle + side) * step * TILE_SIZE) / TILE_SIZE);
-          const ty = Math.floor((p.y + Math.sin(angle + side) * step * TILE_SIZE) / TILE_SIZE);
-          if (isProtectedFromTerrainDestruction(world, tx, ty)) continue;
-          const t = World.getTile(world, tx, ty, false);
-          if (t && t.rock) {
-            t.rock = null;
-            t.ground = 'ruins_plain';
-            World.markTileDirty(world, t);
-            smashed++;
-            game.spawnParticles?.((tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE, '#fb923c', 8, { gravity: 190, vyBias: -85, size: 3 });
-            if (game.inv) game.inv.stone = (game.inv.stone || 0) + 2;
-          }
-        }
-      }
-      if (smashed > 0) game.spawnFloat?.(p.x, p.y - 36, `裂地罡碎岩 ×${smashed}!`, '#fb923c');
-    }
-    triggered.push('yuanying_shatter');
-  }
-
-  // 境界 5+ · 化神归宗索敌飞剑 ×2
-  if (realm >= 5) {
-    const targets = enemies
-      .filter(e => e && e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= 360)
-      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))
-      .slice(0, 2);
-    for (let i = 0; i < 2; i++) {
-      const tgt = targets[i] || targets[0] || null;
-      const a = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : (angle + (i === 0 ? -0.58 : 0.58));
-      projs.push({
-        from: 'player', kind: 'sword',
-        x: p.x + Math.cos(a + (i === 0 ? 1.3 : -1.3)) * 22,
-        y: p.y + Math.sin(a + (i === 0 ? 1.3 : -1.3)) * 22,
-        vx: Math.cos(a) * 540, vy: Math.sin(a) * 540,
-        dmg: Math.max(18, Math.round(baseDmg * 0.58)),
-        fromPlayer: true, homing: true, life: 0.74, radius: 9,
-        color: '#c084fc', layer, isRealmHomingSword: true, angle: a,
-      });
-    }
-    triggered.push('huashen_swords');
-  }
-
-  // 境界 6+ · 渡劫紫霄连锁劫雷（4 目标折线电弧）
-  if (realm >= 6 && seq % 2 === 0) {
-    const chain = enemies
-      .filter(e => e && e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= 320)
-      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))
-      .slice(0, 4);
-    const pts = [{ x: p.x, y: p.y }];
-    const cDmg = Math.max(24, Math.round(baseDmg * 0.62));
-    for (const en of chain) {
-      pts.push({ x: en.x, y: en.y });
-      damageEnemy(game, en, cDmg, '#c084fc', pts[pts.length - 2].x, pts[pts.length - 2].y, { fromPlayer: true });
-    }
-    if (pts.length > 1) {
-      game.effects?.push?.({ type: 'realm_chain_arc', points: pts, life: 0.3, maxLife: 0.3, color: '#a855f7' });
-    }
-    triggered.push('dujie_chain');
-  }
-
-  // 境界 7 · 赛博飞升量子奇点星爆（暗核引力场 + 空间几何斩）
-  if (realm >= 7 && seq % 3 === 0) {
-    const distToMouse = Math.min(260, Math.max(95, Math.hypot(worldX - p.x, worldY - p.y)));
-    const sx = p.x + Math.cos(angle) * distToMouse;
-    const sy = p.y + Math.sin(angle) * distToMouse;
-    game.effects?.push?.({ type: 'realm_singularity', x: sx, y: sy, radius: 130, life: 0.5, maxLife: 0.5, color: '#22d3ee' });
-    game.spawnParticles?.(sx, sy, '#22d3ee', 20, { gravity: 0, size: 3 });
-    const qDmg = Math.max(36, Math.round(baseDmg * 0.9));
-    for (const en of enemies) {
-      if (!en || en.hp <= 0) continue;
-      const d = Math.hypot(en.x - sx, en.y - sy);
-      if (d <= 150) {
-        if (!en.isColossalTitan && d > 12) {
-          en.x += ((sx - en.x) / d) * 38;
-          en.y += ((sy - en.y) / d) * 38;
-        }
-        damageEnemy(game, en, qDmg, '#22d3ee', sx, sy, { fromPlayer: true, isCrit: true });
-      }
-    }
-    triggered.push('quantum_singularity');
-  }
-
-  return { triggered };
+export function triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, baseDmg, strike) {
+  return triggerForms(game, worldX, worldY, angle, baseDmg, {
+    ...strike, damageEnemy, mineMountainRock, protectedTile: isProtectedFromTerrainDestruction,
+  });
 }

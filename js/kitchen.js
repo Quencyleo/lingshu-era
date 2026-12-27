@@ -2,16 +2,29 @@ import { KITCHEN_MENU } from './kitchenCatalog.js';
 import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
 
-import { TILE_SIZE, ITEMS } from './config.js';
+import { TILE_SIZE, ITEMS, CROPS, SEASONS } from './config.js';
 import { storedUnits, storageRoom, reconcilePocketAndStorage, isCampStorage } from './coreOverhaul.js';
 import { consumeLedgerStock, exchangeStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
-import { getTile, forEachBuildingTile, isTileSolid } from './world.js';
-import { releaseOwnerReservations } from './sandboxFusion.js';
+import { getTile, forEachBuildingTile, forEachTilledTile, isTileSolid } from './world.js';
+import { releaseOwnerReservations, isStewarding, RICE_FLOOR } from './sandboxFusion.js';
+import { needsIrrigation, householdCrop, trainingPlot } from './farming.js';
+import { getScarecrowYieldBonus } from './artisanMachines.js';
 
 const source = { source:'kitchen' };
 const ids = Object.keys(KITCHEN_MENU);
 const edible = ['mess_porridge','mess_dairy','mess_broth','spirit_meal','rice','fish','ration','meat'];
-const produce = [...new Set([...edible,...ids,...Object.values(KITCHEN_MENU).flatMap(m => Object.keys(m.cost))])];
+export const SEEDING_OPTIONS = Object.freeze({
+  bags:'只用种袋', save:'余粮留种', winter:'冬麦轮作', manual:'留空手播',
+});
+export const PANTRY_OPTIONS = Object.freeze({
+  staples:'只吃常备粮', wild:'野菜救急', harvest:'蔬果与灵麦救急',
+});
+export const WILD_STAPLES = Object.freeze(['wild_leek','wild_plum_berry','wild_bamboo_shoot','wild_hazelnut','snow_yam']);
+export const FIELD_STAPLES = Object.freeze(['turnip_jade','green_bean','spring_potato','golden_corn','crimson_tomato',
+  'honey_yam','autumn_bokchoy','winter_root','cyberwheat']);
+export const DONATIONS = Object.freeze(['seed_rice','seed_cyberwheat','rice','ration','spirit_meal','meat']);
+const relief=[...WILD_STAPLES,...FIELD_STAPLES];
+const produce = [...new Set([...edible,...ids,...relief,...DONATIONS,...Object.values(KITCHEN_MENU).flatMap(m => Object.keys(m.cost))])];
 const orders = [0,1,4,8];
 export const MEAL_RULES = {
   regular: ['家常','先吃熟食，精力低先分薯泥，羊酪羹留给伤员。'],
@@ -32,7 +45,7 @@ const known = v => typeof v === 'string' && Object.hasOwn(KITCHEN_MENU,v);
 const fail = reason => ({ ok:false,reason });
 const station = b => b && !b.blueprint && !b.hostile && !b.townOwned && !b.isPart && !b.isSubTile &&
   !(b.hp<=0) && ['campfire','alchemy_stove','alchemy_hall'].includes(b.id);
-const empty = () => ({ rev:0, diet:'regular', reserve:0, march:'none', orders:[], log:[], run:'', kits:[] });
+const empty = () => ({ rev:0, diet:'regular', reserve:0, seeding:'bags', pantry:'staples', grainGoal:16, march:'none', orders:[], log:[], run:'', kits:[] });
 const wallet = g => ({ day:dayOf(g), inv:g.inv, farmEconomy:ensureEconomyState(g) });
 
 function clean(raw) {
@@ -40,7 +53,10 @@ function clean(raw) {
   k.rev=count(raw?.rev,1e9);
   if (Object.hasOwn(MEAL_RULES,raw?.diet)) k.diet=raw.diet;
   if ([0,4,8,16].includes(raw?.reserve)) k.reserve=raw.reserve;
+  if ([16,32,64].includes(raw?.grainGoal)) k.grainGoal=raw.grainGoal;
   if (MARCH_MENU.includes(raw?.march)) k.march=raw.march;
+  if (typeof raw?.seeding==='string' && Object.hasOwn(SEEDING_OPTIONS,raw.seeding)) k.seeding=raw.seeding;
+  if (typeof raw?.pantry==='string' && Object.hasOwn(PANTRY_OPTIONS,raw.pantry)) k.pantry=raw.pantry;
   if (Array.isArray(raw?.orders)) for (const o of raw.orders.slice(0,ids.length)) {
     if (!known(o?.id) || !o.target || !orders.includes(o.target) || k.orders.some(x=>x.id===o.id)) continue;
     k.orders.push({id:o.id,target:o.target,progress:clamp(o.progress,KITCHEN_MENU[o.id].sec),
@@ -80,6 +96,9 @@ function validate(_g,p) {
   if (p.op==='diet') return typeof p.value==='string' && Object.hasOwn(MEAL_RULES,p.value);
   if (p.op==='march') return MARCH_MENU.includes(p.value);
   if (p.op==='reserve') return [0,4,8,16].includes(p.value);
+  if (p.op==='grainGoal') return [16,32,64].includes(p.value);
+  if (p.op==='seeding') return typeof p.value==='string' && Object.hasOwn(SEEDING_OPTIONS,p.value);
+  if (p.op==='pantry') return typeof p.value==='string' && Object.hasOwn(PANTRY_OPTIONS,p.value);
   return p.op==='order' && known(p.id) && orders.includes(p.value);
 }
 registerNetCommand('kitchen:plan', {
@@ -105,10 +124,27 @@ export function kitchenPlan(g,op,value,id,rev=g.kitchen?.rev || 0) {
   return dispatchNetCommand(g,'kitchen:plan',{op,value,...(id ? {id} : {}),rev});
 }
 
+function mealValue(id) {
+  return KITCHEN_MENU[id]?.hunger ?? ITEMS[id]?.hunger ?? 0;
+}
+function reserveMenu(k) {
+  return k.pantry==='harvest' ? relief : k.pantry==='wild' ? WILD_STAPLES : [];
+}
+const emptyLarderNotice=new WeakMap();
+function warnEmpty(g,k) {
+  if (!g.running || emptyLarderNotice.get(k)===dayOf(g)) return;
+  emptyLarderNotice.set(k,dayOf(g));
+  const seeds=storedUnits(g,'seed_rice');
+  const msg='仓内没有可分的常备粮。'+(k.reserve && storedUnits(g,'rice')?'可下调留稻。':
+    seeds?'请查看务农分工与作物长势。':'请把随身粮种入仓或启用余粮留种。')+'门人 · 伙房 · 田粮';
+  g.toast?.(msg,'warn');
+  g.addLog?.(msg,'warn');
+}
+
 function deliver(g,d,id,away=false) {
   const dish=KITCHEN_MENU[id], needs=d.needs;
   const base=away ? d.hunger : needs?.hunger ?? d.hunger;
-  const hunger=dish?.hunger ?? (id==='spirit_meal' ? ITEMS.spirit_meal.hunger : 48);
+  const hunger=mealValue(id);
   d.hunger=clamp((base||0)+hunger);
   if (needs) {
     needs.hunger=d.hunger;
@@ -134,6 +170,8 @@ export function serveHomeMeal(g,d) {
   const menu=hunger>28 ? ['mess_broth'] : k.diet==='frugal' ? ['mess_porridge','rice','fish','ration','meat'] :
     [...(injury ? ['mess_broth'] : []),...(d.needs?.rest<48 ? ['mess_dairy','mess_porridge'] :
       ['mess_porridge','mess_dairy']),'spirit_meal','rice','fish','ration','meat'];
+  // 救急只在常备粮耗尽且饱食接近见底时启用。稀有食材、行军包与掌门口袋不在名单内。
+  if (hunger<=12) menu.push(...reserveMenu(k));
   for (const item of menu) {
     if (storedUnits(g,item) <= (item==='rice' ? k.reserve : 0)) continue;
     if (!consumeLedgerStock(wallet(g),item,1).ok) continue;
@@ -143,6 +181,7 @@ export function serveHomeMeal(g,d) {
     g.syncBackpack?.();
     return true;
   }
+  if (hunger<=20) warnEmpty(g,k);
   return false;
 }
 
@@ -366,6 +405,54 @@ export function runCookDuty(g,d,dt,stepToDuty,speed) {
 
 
 // 客机只看已开单、可用原料与进度。授权、库存和退仓记录均留在原主机。
+// 只统计宗门近郊 18 格，远方旧庄园不算作当下可依靠的口粮。价格、成长和掉落不参与估算。
+function fieldReport(g,k) {
+  const people=(g.disciples||[]).filter(member);
+  const team=people.filter(d=>!d.drafted && !d.mentalState?.active && !(d.role==='soldier' && g.squadOrder==='follow') &&
+    (d.colonyWorkPriorities?.grow ?? d.workPriorities?.farm ?? (d.jobs?.farm?2:0))>0);
+  const needs=people.reduce((n,d)=>n+.28*96*(Number(d.trait?.hungerMult)>0 ? d.trait.hungerMult : 1),0);
+  const home=k.diet==='frugal'?['mess_porridge','rice','fish','ration','meat']:edible.filter(id=>id!=='mess_broth');
+  const food=home.reduce((n,id)=>n+Math.max(0,storedUnits(g,id)-(id==='rice'?k.reserve:0))*mealValue(id),0);
+  const extra=reserveMenu(k).reduce((n,id)=>n+storedUnits(g,id)*mealValue(id),0);
+  const report={
+    plots:0,ripe:0,planted:0,warded:0,water:[],beds:[],workers:team.length,people:people.length,
+    days:needs?Math.floor(food/needs*10):0,extra:needs?Math.floor(extra/needs*10):0,
+    winter:SEASONS[g.seasonIdx]?.id==='winter',crop:householdCrop(g)||'',
+    reserve:Math.max(k.reserve,RICE_FLOOR), steward:isStewarding(g), room:g.coreOverhaul ? Math.max(0,storageRoom(g)) : 0,
+    hasTech:!!g.unlockedTechs?.includes('agriculture'),
+    guide:g.tutorialDone===false && !(g.tutorialStep>=1),
+  };
+  const w=g.worlds?.surface;
+  if (w) forEachTilledTile(w,t=>{
+    if ((t.x-w.spawnX)**2+(t.y-w.spawnY)**2>18**2 || t.building || t.resource || t.rock) return;
+    report.plots++;
+    if (getScarecrowYieldBonus(w,t.x,t.y)) report.warded++;
+    if (report.beds.length<12) {
+      const c=t.crop, state=trainingPlot(g,t)?'lesson':!c?'empty':c.growth>=c.maxGrowth?'ripe':
+        needsIrrigation(t)?'dry':t.draining?'drain':'growing';
+      const progress=c?Math.floor(clamp(100*c.growth/c.maxGrowth)):0;
+      report.beds.push([t.x-w.spawnX,t.y-w.spawnY,c?.id||'',state,progress]);
+    }
+    if (!t.crop) return;
+    report.planted++;
+    if (t.crop.growth>=t.crop.maxGrowth) report.ripe++;
+    else if (needsIrrigation(t)) report.water.push([t.x-w.spawnX,t.y-w.spawnY]);
+  });
+  report.dry=report.water.length;
+  report.water=report.water.slice(0,4);
+  return report;
+}
+function safeField(raw) {
+  if (!raw || !Array.isArray(raw.water)) return null;
+  const f={crop:['rice','cyberwheat'].includes(raw.crop)?raw.crop:''};
+  for (const k of ['people','workers','days','extra','plots','planted','dry','ripe','warded','reserve','room']) f[k]=count(raw[k]);
+  for (const k of ['winter','steward','hasTech','guide']) f[k]=raw[k]===true;
+  f.beds=Array.isArray(raw.beds)?raw.beds.slice(0,12).filter(row=>Array.isArray(row)&&row.length===5&&
+    row.slice(0,2).every(n=>Number.isInteger(n)&&Math.abs(n)<=18)&&(row[2]===''||typeof row[2]==='string'&&Object.hasOwn(CROPS,row[2]))&&
+    ['lesson','empty','ripe','dry','drain','growing'].includes(row[3])&&Number.isInteger(row[4])&&row[4]>=0&&row[4]<=100):[];
+  f.water=raw.water.slice(0,4).filter(pair=>Array.isArray(pair) && pair.length===2 && pair.every(n=>Number.isInteger(n)&&Math.abs(n)<=18));
+  return f;
+}
 function overview(g) {
   const k=g.kitchen || empty(), rt=shifts.get(g), active=rt?.k===k ? rt.active : null;
   const duties=(g.disciples||[]).filter(d=>member(d) && d.role!=='soldier' && priority(d)>0);
@@ -374,6 +461,7 @@ function overview(g) {
   const fires=hearths(g);
   return {
     day:dayOf(g), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
+    pantry:k.pantry,seeding:k.seeding,grainGoal:k.grainGoal,field:fieldReport(g,k),
     orders:k.orders.map(o=>({id:o.id,target:o.target,progress:Math.floor(o.progress*10)/10})),
     log:k.log.slice(0,3), pending:k.kits.length, home:g.activeLayer==='surface',
     active:active?.order.id || '', cook:cut(cook?.name,24), skill:skill(cook || {}), available:chefs.length,
@@ -390,6 +478,7 @@ registerSyncChannel('kitchen', {
     const k=clean(data);
     mirror.set(g,{ day:count(data.day), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
       orders:k.orders, log:k.log, pending:count(data.pending,120), home:!!data.home,
+      pantry:k.pantry,seeding:k.seeding,grainGoal:k.grainGoal,field:safeField(data.field),
       active:known(data.active)?data.active:'', cook:cut(data.cook,24), skill:count(data.skill,20),
       available:count(data.available,120), staff:count(data.staff,120), fires:count(data.fires),
       stoves:count(data.stoves), stock:Object.fromEntries(produce.map(id=>[id,count(data.stock?.[id])])),

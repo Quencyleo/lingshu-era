@@ -872,7 +872,7 @@ export const BUILDINGS = {
   },
   drone_hub: {
     id: 'drone_hub', name: '灵能物流无人机港', cat: 'factory', icon: '机', solid: true, isMachine: true, powerUse: 22, light: 120,
-    hp: 320, cost: { alloy_plate: 3, chip: 4, battery: 3 }, reqTech: 'electric_qi', desc: '派出 2 架自主飞行翡翠物流无人机，自动将钻机、灵田、熔炉与装配机成品直送仓库！',
+    hp: 320, cost: { alloy_plate: 3, chip: 4, battery: 3 }, reqTech: 'electric_qi', desc: '派出两架灵机运送产线成品和田间收成。回收 15 格内落地 5 秒的物资，每趟至多 18 件，停电停航。',
   },
   drill: {
     id: 'drill', name: '自动灵脉钻机', cat: 'factory', icon: '钻', solid: true, isMachine: true, powerUse: 10, noise: 12,

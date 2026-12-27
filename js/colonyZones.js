@@ -13,9 +13,11 @@ import {
   BUILDINGS,
   ITEM_CATEGORY_ORDER,
   getItemCategory,
+  FELLABLE_TREE_TYPES,
 } from './config.js';
+import { canLog } from './forestry.js';
 import * as WorldMod from './world.js';
-import { discipleSeed } from './farming.js';
+import { discipleSeed, needsIrrigation, harvestFits } from './farming.js';
 import { serveHomeMeal } from './kitchen.js';
 import {
   getStockpilePriority,
@@ -146,7 +148,7 @@ const MAX_RECT_TILES = 1024;
 const MAX_TOTAL_ZONE_TILES = 4096;
 const MAX_COORD = 100000;
 
-const CHOPPABLE_RESOURCE_TYPES = new Set(['pine', 'oak', 'bamboo', 'berry_bush', 'wild_herb']);
+const CHOPPABLE_RESOURCE_TYPES = new Set([...FELLABLE_TREE_TYPES, 'berry_bush', 'wild_herb']);
 const MINEABLE_RESOURCE_TYPES = new Set(['stone', 'iron_ore', 'copper_ore', 'coal', 'spirit_ore', 'spirit_crystal', 'crystal_vein']);
 
 // ============================================================================
@@ -804,9 +806,9 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
         const wy = pt.ty * TILE_SIZE + 16;
         if (tile.crop) {
           const maxG = Number(tile.crop.maxGrowth) || 100;
-          if ((Number(tile.crop.growth) || 0) >= maxG) {
+          if ((Number(tile.crop.growth) || 0) >= maxG && harvestFits(game,tile)) {
             consider({ jobKey: 'farm', action: 'harvest', kind: 'growing', zoneId: zone.id, cropId: tile.crop.id || targetCropId, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
-          } else if (!tile.watered && !tile.draining) {
+          } else if (needsIrrigation(tile)) {
             consider({ jobKey: 'farm', action: 'water', kind: 'growing', zoneId: zone.id, cropId: tile.crop.id || targetCropId, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
           }
         } else {
@@ -853,7 +855,7 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
           const rType = tile.resource.type;
           if (MINEABLE_RESOURCE_TYPES.has(rType) && prios.mine > 0) {
             consider({ jobKey: 'mine', action: 'mine_ore', kind: 'harvest_mine', zoneId: zone.id, resourceType: rType, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
-          } else if (CHOPPABLE_RESOURCE_TYPES.has(rType) && prios.chop > 0) {
+          } else if (CHOPPABLE_RESOURCE_TYPES.has(rType) && prios.chop > 0 && canLog(game,tile,true)) {
             consider({ jobKey: 'chop', action: 'chop_tree', kind: 'harvest_mine', zoneId: zone.id, resourceType: rType, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
           }
         }

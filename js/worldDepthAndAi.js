@@ -1,7 +1,7 @@
 import { frontierLocations } from './frontierSites.js';
 import * as SiegeView from './siegeView.js';
 import { renderAtlas, placeFacilities, orbitRoutes } from './fieldAtlas.js';
-import { renderOrbit, inspectProject } from './orbitAtlas.js';
+import { renderOrbit, inspectProject, inspectHull } from './orbitAtlas.js';
 import { getLandmarkSprite } from './landmarks.js';
 import { runningWorks, waterLanding, workAt, WORKS } from './wonderWorkshop.js';
 import { readout } from './wonderScene.js';
@@ -2736,6 +2736,38 @@ function ensureAstrolabeStyle() {
 @keyframes ls-orbit-haul{to{stroke-dashoffset:-26}}
 @media(prefers-reduced-motion:reduce){.ls-orbit-flow{animation:none}}
 @media(max-width:1120px){.ow-mode button{font-size:12px}.ow-readout .ls-astro-pill{font-size:11px;padding:1px 3px}}
+.ow-hull-head{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:0;font:inherit;cursor:pointer;text-align:left}
+.ow-hull-head:hover,.ow-hull-head:focus-visible{filter:brightness(1.25)}
+.ls-astro-ship-card:has(.ow-hull-head[aria-pressed="true"]){border-color:#edcc80;box-shadow:inset 0 0 10px #b27c362c}
+.ls-astro-ship-card .ow-ready{color:#91efcf;border-color:#4d8978}
+.ow-stat{font-size:11px;color:#baccdc}
+.ow-formula{display:flex;align-items:center;gap:5px;font-size:11px;flex-wrap:wrap}
+.ow-saving{color:#9be4bf}
+.ow-formula img{width:17px;height:17px}
+#modalBody .ls-astro-dock-info.ow-hull-info{gap:2px}
+#modalBody .ls-astro-dock:has(.ow-hull-info) .ls-astro-dock-actions{max-width:34%}
+@media(max-width:1110px){.ow-formula{gap:2px}.ow-formula .ow-material{font-size:10.5px}}
+.ow-hull-head img{width:56px;height:28px;image-rendering:pixelated;background:#060b14;border:1px solid #27495c;border-radius:3px}
+.ow-hull-title{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:11.5px;line-height:15px;color:#f9e794;white-space:nowrap}
+.ow-hull-title span{font-size:11px;color:#9beade}
+.ow-hull-role{white-space:nowrap;line-height:13px;font-size:10.5px;color:#9edfe6}
+.ow-hull-role small{font-size:inherit}
+#modalBody .ls-astro-hangar-grid{max-height:244px;scroll-snap-type:y proximity}
+#modalBody .ls-astro-ship-card{min-width:0;scroll-snap-align:start}
+@media(min-width:961px) and (max-height:820px){
+  #modalBody .ls-astro-ship-card{padding:4px 6px;gap:3px}
+  #modalBody .ls-astro-hangar-grid{gap:4px}
+}
+@media(min-width:961px) and (max-height:680px){
+  #modalBody .ls-astro-ship-card{padding:2px 5px;gap:2px}
+  #modalBody .ls-astro-hangar-grid{gap:3px}
+  #modalBody .ls-astro-ship-btns button{line-height:14px}
+}
+@media(max-width:1110px){
+  .ow-hull-role small{display:none}
+  .ow-hull-title{font-size:11px}
+  .ow-hull-head img{width:48px;height:25px}
+}
 .ls-astro-tag{display:inline-block;padding:1px 7px;border-radius:3px;font-size:10.5px;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.4);color:#bae6fd}
 `;
   document.head.appendChild(st);
@@ -2995,7 +3027,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
 
     <!-- 轨道机库船台：六型设计星舰像素缩略徽章 + 三途径造舰/直购 -->
     <div style="font-size:11.5px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;">
-      <span><b>星港机库总装台</b>（护盾加成 +${fleetSummary.totalShieldBonus} · 舰体加成 +${fleetSummary.totalHullBonus}）</span>
+      <span title="护盾加成 +${fleetSummary.totalShieldBonus} · 舰体加成 +${fleetSummary.totalHullBonus}"><b>星港机库</b>
+        ${fleetSummary.fleet.length ? `<button type="button" id="lsFleetDesk" class="fleet-open">${fleetSummary.damaged.length?'检修 '+fleetSummary.damaged.length+' 艘 · ':''}挂帅与装配</button>
+          <span class="fleet-current">${fleetSummary.command?escHtml(fleetSummary.command.name):'原旗舰'}</span>` : ' · 造舰后可挂帅'}</span>
       <span style="color:#fde68a;">灵石币：${Math.floor(Number(g.inv?.credits) || 0)}</span>
     </div>
     <div class="ls-astro-hangar-grid" id="lsAstroHangarGrid"></div>
@@ -3017,42 +3051,43 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   });
 
   const hangarGrid = rightPane.querySelector('#lsAstroHangarGrid');
+  if (sel.kind==='space_zone') ui._fleetRoute=sel.id;
+  rightPane.querySelector('#lsFleetDesk')?.addEventListener('click',()=>{
+    const ship=fleetSummary.damaged[0] || fleetSummary.command || fleetSummary.fleet[0];
+    if (ship) pick('fleet_refit',ship.uid);
+  });
   for (const bp of Object.values(StarportIndustry.STARSHIP_BLUEPRINTS)) {
-    const owned = fleetSummary.counts[bp.id] || 0;
+    const owned = fleetSummary.registered[bp.id] || 0;
     const quote = StarportIndustry.getShipQuote(g,bp.id,fleetSummary.facilities);
     const shipCanvas = StarportIndustry.drawStarshipBlueprintCanvas(bp.id, 72, 36);
     const dataUrl = shipCanvas && typeof shipCanvas.toDataURL === 'function' ? shipCanvas.toDataURL() : '';
     const card = document.createElement('div');
     card.className = 'ls-astro-ship-card';
+    const role = bp.role.split('·');
     card.innerHTML = `
-      <div style="display:flex;align-items:center;gap:7px;">
-        ${dataUrl ? `<img src="${dataUrl}" alt="" style="width:58px;height:30px;image-rendering:pixelated;background:#060b14;border:1px solid rgba(56,189,248,0.3);border-radius:3px;"/>` : ''}
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-            <b style="font-size:11.5px;color:#fef08a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(bp.name)}</b>
-            <span class="ls-astro-tag">${owned} 艘</span>
-          </div>
-          <div style="font-size:10px;color:#67e8f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(bp.role)}</div>
+      <button type="button" class="ow-hull-head" aria-pressed="${sel.kind==='ship_plan' && sel.id===bp.id}" title="对照配方 · ${escHtml(bp.name+' · '+bp.role)}">
+        ${dataUrl ? `<img src="${dataUrl}" alt=""/>` : ''}
+        <div style="flex:1;min-width:0">
+          <div class="ow-hull-title"><b>${escHtml(bp.name)}</b>${owned?'<span>×'+owned+'</span>':''}</div>
+          <div class="ow-hull-role">${role.length>1?'<small>'+escHtml(role[0])+' · </small>':''}${escHtml(role.at(-1).trim())}</div>
         </div>
-      </div>
+      </button>
       <div class="ls-astro-ship-btns">
-        <button type="button" class="btn-secondary btn-sm" data-build="surface" title="${escHtml(quote.surfaceHint)}">船坞造</button>
-        <button type="button" class="btn-secondary btn-sm" data-build="orbital" title="${escHtml(quote.orbitalHint)}">轨道造</button>
+        <button type="button" class="btn-secondary btn-sm ${quote.canSurface?'ow-ready':''}" data-build="surface" title="${escHtml(quote.surfaceHint)}">船坞造</button>
+        <button type="button" class="btn-secondary btn-sm ${quote.canOrbital?'ow-ready':''}" data-build="orbital" title="${escHtml(quote.orbitalHint)}">轨道造</button>
         <button type="button" class="${quote.canBuy ? 'btn-primary' : 'btn-secondary'} btn-sm" data-build="buy" title="${escHtml(quote.buyHint)}">${quote.full ? "已满" : quote.canBuy ? "购 "+quote.price : "差 "+quote.shortfall}</button>
       </div>
     `;
-    card.querySelector('[data-build="surface"]').addEventListener('click', () => {
-      StarportIndustry.orderStarship(g, 'surface', bp.id);
-      rerender();
-    });
-    card.querySelector('[data-build="orbital"]').addEventListener('click', () => {
-      StarportIndustry.orderStarship(g, 'orbital', bp.id);
-      rerender();
-    });
-    card.querySelector('[data-build="buy"]').addEventListener('click', () => {
-      StarportIndustry.orderStarship(g, 'buy', bp.id);
-      rerender();
-    });
+    const selectHull = () => pick('ship_plan',bp.id);
+    card.querySelector('.ow-hull-head').addEventListener('click',selectHull);
+    for (const route of ['surface','orbital','buy']) {
+      card.querySelector('[data-build="'+route+'"]').addEventListener('click',()=>{
+        const res=StarportIndustry.orderStarship(g,route,bp.id);
+        if (!res?.ok) selectHull();
+        else if (res.ship?.uid) pick('fleet_refit',res.ship.uid);
+        else rerender();
+      });
+    }
     hangarGrid.appendChild(card);
   }
 
@@ -3095,7 +3130,21 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     g.toast?.(`罗盘已锁定【${targetMeta.name}】（${comp}）！`, 'good');
   };
 
-  if (sel.kind === 'frontier') {
+  if (sel.kind==='fleet_refit' && fleetSummary.fleet.length) {
+    dock.classList.add('fleet-refit');
+    StarportIndustry.mountFleetDesk(g,fleetSummary,sel.id,{info:infoBox,act:actBox,pick,zone:ui._fleetRoute});
+  } else if (sel.kind === 'ship_plan' && Object.hasOwn(StarportIndustry.STARSHIP_BLUEPRINTS,sel.id)) {
+    const quote=StarportIndustry.getShipQuote(g,sel.id,fleetSummary.facilities);
+    infoBox.classList.add('ow-hull-info');
+    const owned=fleetSummary.fleet.find(v=>v.blueprintId===sel.id);
+    if (owned) actBox.appendChild(mkBtn('挂帅与装配','btn-primary',()=>pick('fleet_refit',owned.uid)));
+    inspectHull(ui,planetary,StarportIndustry.STARSHIP_BLUEPRINTS[sel.id],quote,{
+      info:infoBox,act:actBox,btn:mkBtn,pick:(kind,id)=>{
+        if (kind!=='space_zone') ui._astrolabeOrbit=true;
+        pick(kind,id);
+      },
+    });
+  } else if (sel.kind === 'frontier') {
     const s=planetary.frontier.find(f=>f.id===sel.id);
     if (!s) {
       ui._astrolabeSelection={kind:'sect_base',id:'sect_home'};
@@ -3229,7 +3278,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <b style="font-size:14px;color:${zn.color};">${escHtml(zn.name)}</b>
         <span class="ls-astro-tag">${escHtml(zn.badge)} · 危险度 ${zn.danger} 阶</span>
-        <span style="font-size:11.5px;color:#fde68a;">随行 ${fleetSummary.totalShips} 艘 · 货舱 ${fleetSummary.cargoCapacity} 件${trade ? " · 本趟原矿 "+trade.units+" 件可售 "+trade.earned+" 币" : ""}</span>
+        <span style="font-size:11.5px;color:#fde68a;">${fleetSummary.command?escHtml(fleetSummary.command.name)+' 挂帅':(fleetSummary.totalShips?'原旗舰':fleetSummary.fleet.length?'应急旗舰':'接驳')} · ${fleetSummary.totalShips} 艘 · 货舱 ${fleetSummary.cargoCapacity} 件${trade ? " · 本趟原矿 "+trade.units+" 件可售 "+trade.earned+" 币" : ""}</span>
       </div>
       <div style="font-size:12px;color:#e2e8f0;">${escHtml(zn.desc)}</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">

@@ -1,7 +1,7 @@
 // 三座近地前哨的舰装与战术标记。运行时与星港使用同一套图。
 import { ramp, MAT } from './pixelKernel.js';
 import { art, box, face, stroke, rivet, gem, metal, ink, ice, bronze, gold, jade } from './pixelCraft.js';
-import { FRONTS } from './spaceFront.js';
+import { FRONTS, snareDuration, snareRadius, snareHull } from './spaceFront.js';
 
 const slate=ramp('#51657f'), deep=ramp('#37485f'), pearl=ramp('#c0ccd6'), rust=ramp('#ca5f43');
 const beam=ramp('#6b66d5'), glass=ramp('#20989b'), ultramarine=ramp('#365bad'), ruby=ramp('#dd375b');
@@ -198,7 +198,27 @@ function shard() {
   });
 }
 
-const builders={mirror,forge,lance,siege,drone:()=>drone(false),medic:()=>drone(true),shard};
+function snare() {
+  return art(94,94,s=>{
+    for(let i=0;i<4;i++) {
+      const a=i*Math.PI/2;
+      const at=(x,y)=>[47+Math.round(x*Math.cos(a)-y*Math.sin(a)),47+Math.round(x*Math.sin(a)+y*Math.cos(a))];
+      const upper=i<2;
+      face(s,[...at(-13,-19),...at(-11,-37),...at(0,-42),...at(13,-35),...at(14,-17)],deep.md,1,metal);
+      face(s,[...at(-10,-27),...at(-7,-36),...at(0,-40),...at(10,-34),...at(8,-28)],upper?bronze.lt:bronze.b,2,metal);
+      stroke(s,[...at(-7,-27),...at(0,-32),...at(8,-26)],ruby.lt,4,2,metal);
+      face(s,[...at(-35,-30),...at(-33,-13),...at(-11,-20),...at(-18,-37)],slate.dk,3,metal);
+      face(s,[...at(-36,-34),...at(-34,-17),...at(-17,-19),...at(-20,-34)],upper?rust.b:rust.dk,4,metal);
+      stroke(s,[...at(-33,-21),...at(-33,-31),...at(-22,-31)],upper?gold.hi:rust.lt,3,4,metal);
+      gem(s,...at(-26,-24),4,ruby,5,false);
+    }
+    core(s,47,51,27,ruby,6);
+    stroke(s,[38,42,47,34,56,42],gold.lt,2,10,spark);
+    s.rect(44,39,5,14,ice.hi,10,spark);
+  });
+}
+
+const builders={mirror,forge,lance,siege,snare,drone:()=>drone(false),medic:()=>drone(true),shard};
 export function frontSprite(id) {
   if (!cache.has(id)) cache.set(id,builders[id]());
   return cache.get(id);
@@ -284,6 +304,25 @@ export function renderFront(ctx,sb) {
   }
   for(const p of f.pods) {
     if (p.hp<=0) continue;
+    if (p.kind==='snare') {
+      const target=sb.coop && !sb.coop.isRunHost ? sb.coop.hostFlagship || hero : hero;
+      const danger=Math.hypot(target.x-p.x,target.y-p.y)<=snareRadius;
+      const color=danger?red:gold;
+      const remain=Math.min(1,Math.max(0,p.eta/snareDuration));
+      ctx.setLineDash([14,8]);
+      ring(ctx,p,snareRadius,danger?'#ff7454d6':'#e9bf747f',2);
+      ctx.setLineDash([]);
+      ring(ctx,p,snareRadius,'#ff513218',12);
+      if (danger) line(ctx,p,target,'#fd776781',2,[6,6]);
+      stamp(ctx,p.kind,p,f.time*.75);
+      ring(ctx,p,26,'#07141dfe',6);
+      ring(ctx,p,26,red,3,p.hp/snareHull(f.level));
+      ring(ctx,p,34,gold,2+pulse,remain);
+      const msg='锁舰雷 '+p.eta.toFixed(1);
+      ctx.lineWidth=3; ctx.strokeStyle='#07141d'; ctx.strokeText(msg,p.x,p.y+51);
+      ctx.fillStyle=color; ctx.fillText(msg,p.x,p.y+51);
+      continue;
+    }
     const enemy=p.kind!=='medic';
     const target=p.kind==='siege'?f.stations[p.target]:enemy?sb.boss:sb.flagship;
     line(ctx,p,target,enemy?'#ff7c7c94':'#69f1ce78',1.5,[6,6]);

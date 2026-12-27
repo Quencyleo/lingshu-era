@@ -1,3 +1,4 @@
+import { hillBearing } from './hillSigils.js';
 import { surveyBearing } from './cavernSurvey.js';
 import { indexProjects, stamp, projectSprite, supportReadout } from './orbitAtlas.js';
 // The atlas samples only loaded terrain. Opening it must never generate chunks, reveal
@@ -144,9 +145,9 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
 
 export function drawBearing(ctx,g) {
   const dest=g.activeLayer==='cavern'?surveyBearing(g):
-    g.activeLayer==='surface'?(g._trailBearing || g.worldDepth?.compassTarget):null;
+    g.activeLayer==='surface'?(hillBearing(g) || g._trailBearing || g.worldDepth?.compassTarget):null;
   const p=g.player;
-  if (!dest || !p) return;
+  if (!dest || dest.hidden || !p) return;
   const dx=(dest.tx+.5)*TILE_SIZE-p.x, dy=(dest.ty+.5)*TILE_SIZE-p.y;
   const dist=Math.hypot(dx,dy);
   if (!Number.isFinite(dist)) return;

@@ -4,6 +4,7 @@
 
 import * as Config from './config.js';
 import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
+import { getRealmForm } from './duelRealm.js';
 import { ALL_TEMPERINGS as TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
 import { drawTechniqueLesson } from './armoryArt.js';
 import {
@@ -1102,6 +1103,8 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       const u = pxUrl(g, eq.id);
       const effDmg = eq.dmg ? Math.round(eq.dmg * mult) : 0;
 
+      const school = eq.slot === 'weapon' ? getRealmForm(eq.id) : null;
+      const awakened = school && g.player.realm >= school.realm;
       const statHtml = eq.slot === 'weapon'
         ? `<div class="v6-mini-stats-inline">
             <span>伤害 <b style="color:#fca5a5">${effDmg}</b></span>
@@ -1109,6 +1112,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           <span>${eq.cd} 秒</span>
           <span>${eq.ammo?'弹药 ×'+eq.ammo:eq.qiCost?'灵气 ×'+eq.qiCost:eq.batteryCost?'电池 ×'+eq.batteryCost:'无消耗'}</span>
             ${eq.eraTag ? `<span>时代 <b>${ui._esc(eq.eraTag)}</b></span>` : ''}
+            ${school ? `<span title="${ui._esc(school.name + ' · ' + school.desc + ' 招式间隔 ' + school.cooldown + ' 秒。')}"><b style="color:${awakened?'#83e6c6':'#e7bc8c'}">${awakened?'已悟':school.name.split(' · ')[0]} · ${ui._esc(school.cue)}</b></span>` : ''}
           </div>`
         : eq.slot === 'armor'
           ? `<div class="v6-mini-stats-inline">

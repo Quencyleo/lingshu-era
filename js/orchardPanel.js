@@ -1,4 +1,5 @@
 // 农艺工位沿用地表实体。手投、取货与自动排单共用同一套权威操作。
+import { cropBaseline } from './farming.js';
 import { ARTISAN_MACHINE_RULES, BUILDINGS, CROPS, ITEMS, TILE_SIZE } from './config.js';
 import { dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { storedUnits, storageRoom, STOCK_REACH } from './coreOverhaul.js';
@@ -218,7 +219,7 @@ function showRecipe(g,ui,stage,controls,t,state,active) {
     el(box,'small',flowering?'ow-green':'ow-warn',(flowering?'可授粉':'尚缺花粉')+' · 五格内的'+name(recipe.flower)+'长至一半后可用，取粉不摘花。');
   } else {
     const origin=CROPS[item];
-    const note=id==='artisan_press' && uses[item] || origin && (origin.seasons.map(k=>seasons[k]).join('、')+'季种植 · '+origin.growTime+' 秒初熟') || ITEMS[output]?.desc;
+    const note=id==='artisan_press' && uses[item] || origin && (origin.seasons.map(k=>seasons[k]).join('、')+'季种植 · '+cropBaseline(item).seconds+' 秒初熟') || ITEMS[output]?.desc;
     el(controls,'small','',note);
   }
   const direct=el(controls,'div','ow-options ow-switch');

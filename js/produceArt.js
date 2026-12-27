@@ -1960,6 +1960,48 @@ painters.fish_roe=s=>{
   }
 };
 
+// 田粮调拨。罐头有折边、拉环、红纸腰封，仙膳为青瓷足碗配整块烤肉和葱叶。
+painters.ration=s=>{
+  glaze(s,16,6,[10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,11,11,10,8,6],iron,1);
+  s.disc(16,6,11,4,iron.b,1,metal);
+  s.disc(16,5,10,3,iron.hi,1,metal);
+  s.disc(16,5,8,2,iron.md,1,metal);
+  s.disc(16,5,7,1,iron.lt,1,metal);
+  s.disc(13,5,4,2,cobalt.dk,2,metal);
+  s.disc(13,4,3,1,ice.hi,2,metal);
+  s.line(12,4,14,4,iron.md,2);
+  s.rect(6,11,21,13,berry.md,3,organic);
+  s.rect(7,11,14,13,red.b,3,organic);
+  s.rect(8,10,2,15,peach.lt,3,organic);
+  stroke(s,[6,9,12,11,20,11,26,9],cream.b,1,3);
+  stroke(s,[6,23,12,25,20,25,26,23],maize.b,1,3);
+  s.disc(16,18,7,5,maize.lt,4);
+  s.disc(16,18,6,4,cream.hi,4);
+  face(s,[11,18,14,16,18,17,21,15,20,18,21,20,17,19,14,20],cobalt.md,5);
+  s.px(13,18,ice.hi,5);
+  stroke(s,[6,25,12,27,20,27,26,25],iron.dk,1,6);
+  s.line(9,26,14,27,ice.hi,6,shine);
+};
+painters.spirit_meal=s=>{
+  glaze(s,16,15,[13,13,12,12,11,11,10,9,8,7,6,5,6,6,5],mint,1);
+  s.disc(16,15,13,6,ice.md,2);
+  s.disc(16,14,13,6,garlic.hi,2);
+  s.disc(16,14,11,5,jade.md,2);
+  stroke(s,[6,21,10,23,16,24,22,23,26,21],cream.b,1,3);
+  stroke(s,[9,26,15,27,21,26],gold.lt,1,3);
+  for(const [x,y,r] of [[10,12,5],[17,8,5],[21,13,6],[13,13,6]]) bulb(s,x,y,r,r-1,cream,4);
+  for(const [x,y] of [[7,11],[11,10],[12,13],[15,6],[18,7],[22,11],[23,15],[16,16]]) {
+    s.line(x-1,y,x+1,y-1,cream.hi,5,shine);
+  }
+  leaf(s,12,17,4,7,2.4,leafGreen,6);
+  leaf(s,11,18,7,4,2,spring,6);
+  for(const x of [14,18,22]) {
+    bulb(s,x,14,2.4,4.2,red,7,0,-2);
+    s.line(x,11,x-1,14,orange.lt,7);
+  }
+  s.rect(6,18,2,2,ice.hi,8,shine);
+};
+
 export function registerProduceArt(bank) {
   if (!bank?.items || typeof document === 'undefined') return;
   for (const [id, paint] of Object.entries(painters)) {

@@ -1,6 +1,8 @@
 import { orbitSprite } from './orbitArt.js';
 import * as SpaceOps from './spaceOperations.js';
 import * as Front from './spaceFront.js';
+import * as Fleet from './spaceFleet.js';
+import { drawFittedHull, fleetSprite } from './spaceFleetArt.js';
 import { frontSprite } from './spaceFrontArt.js';
 import { reconcilePocketAndStorage, storedUnits } from './coreOverhaul.js';
 import { shipArt } from './portArt.js';
@@ -331,6 +333,7 @@ function registerNewShip(game, blueprintId, origin = 'surface', customLabel = ''
     blueprintId: bp.id,
     name: customLabel || `${bp.name.split('级')[0]}#${seq}号舰`,
     classTitle: bp.name,
+    integrity:bp.hull, fitted:[], mount:null,
     origin,
     hull: bp.hull,
     shield: bp.shield,
@@ -449,13 +452,22 @@ export function purchaseShipWithCredits(game, blueprintId, vendorName = '太虚�
 }
 
 // 每次从面板、停泊环或商馆交易都走同一笔个人钱包事务。
+export function refitShip(game, uid, service) {
+  return CoreRegistry.dispatchNetCommand(game,'starport:order',{action:'service',uid,service});
+}
+export function shipServiceQuote(game,uid,service) {
+  const st=ensureStarportState(game), ship=st.fleet.find(s=>s.uid===uid);
+  if (!ship) return {reason:'missing_ship'};
+  return Fleet.serviceQuote(ship,service,st,scanSurfaceAerospaceFacilities(game));
+}
+
 export function orderStarship(game, action, blueprintId) {
   return CoreRegistry.dispatchNetCommand(game, 'starport:order', { action, blueprintId });
 }
 
 CoreRegistry.registerNetCommand('starport:order', {
   actorLocal: true,
-  executeHost(game, { action, blueprintId }) {
+  executeHost(game, { action, blueprintId, uid, service }) {
     let res;
     if (action === 'surface') res = manufactureShipOnSurface(game, blueprintId);
     else if (action === 'orbital') res = assembleShipInOrbitalStarport(game, blueprintId);
@@ -473,6 +485,9 @@ CoreRegistry.registerNetCommand('starport:order', {
     else if (action === 'upgrade') res = upgradeOrbitalStarport(game);
     else if (action === 'sell') res = sellDockedOre(game);
     else if (action === 'outfit') res = fitFlightRig(game,blueprintId);
+    else if (action === 'service') {
+      res=Fleet.serviceShip(game,ensureStarportState(game),scanSurfaceAerospaceFacilities(game),uid,service);
+    }
     else if (action === 'plot' || action === 'restore_post') {
       if (game.isHost===false && !game.multiplayer?.connected) return {ok:false,reason:'host_only'};
       if (game.spaceBattle?.active) return {ok:false,reason:'in_flight'};
@@ -504,10 +519,15 @@ export function getFleetSummary(game) {
   let totalShieldBonus = 0;
   let totalDps = 0;
   let miningMult = 1.0;
-  const counts = {};
+  const counts = {}, registered = {}, available = [], damaged = [];
   for (const s of (st?.fleet || [])) {
     const bp = STARSHIP_BLUEPRINTS[s.blueprintId];
     if (!bp) continue;
+    registered[bp.id]=(registered[bp.id]||0)+1;
+    const hp=Fleet.integrity(s,bp.hull);
+    if (hp < bp.hull) damaged.push(s);
+    if (hp<=0) continue;
+    available.push(s);
     counts[bp.id] = (counts[bp.id] || 0) + 1;
     const bonus = escortBenefits(bp);
     totalHullBonus += bonus.hull;
@@ -524,7 +544,9 @@ export function getFleetSummary(game) {
     totalShieldBonus += st.orbitalStarportLevel * 160;
   }
   return {
-    totalShips: st?.fleet?.length || 0,
+    totalShips: available.length,
+    available, registered, damaged,
+    command:available.find(s=>s.uid===st?.commandUid)||null,
     orbitalStarportLevel: st?.orbitalStarportLevel || 0,
     facilities: fac,
     counts, cargoCapacity,
@@ -586,7 +608,7 @@ const escortSpecs = {
 
 function deployEscort(sb, ship, index, count) {
   const bp = STARSHIP_BLUEPRINTS[ship?.blueprintId];
-  if (!bp || sb.allies.some(a => a.shipId && a.shipId === ship.uid)) return;
+  if (!bp || !Fleet.integrity(ship,bp.hull) || sb.allies.some(a => a.shipId && a.shipId === ship.uid)) return;
   const ang = index * Math.PI * 2 / Math.max(1, count);
   const dist = 85 + (index % 3) * 34;
   const [kind, turn, range, baseFireCd, spd, payload] = escortSpecs[bp.id];
@@ -601,6 +623,7 @@ function deployEscort(sb, ship, index, count) {
     dmg: Math.max(1, Math.round(bp.dps * baseFireCd * (sb.dmgScale || 1))),
     customName: ship.name, customColor: bp.color, isPlayerBuiltShip: true,
   });
+  Fleet.readyEscort(sb,ship,sb.allies.at(-1));
 }
 
 const WRECK_LOOT = [
@@ -712,6 +735,7 @@ export function initSpaceZoneArena(game, sb, options = {}) {
   if (!game || !sb) return;
   const zoneId = options?.spaceZoneId || sb.targetNode?.spaceZoneId || null;
   const summary = options.fleet || getFleetSummary(game);
+  sb.passenger=!!options.fromCoopInvite;
   sb.postSupport=Front.onlineSupport(ensureStarportState(game));
   if (sb.flagship && !sb.bodyFlight) {
     sb.flagship.maxHp += summary.totalHullBonus;
@@ -719,8 +743,10 @@ export function initSpaceZoneArena(game, sb, options = {}) {
     sb.flagship.maxShield += summary.totalShieldBonus;
     sb.flagship.shield = sb.flagship.maxShield;
   }
-  if (!sb.bodyFlight && Array.isArray(sb.allies)) {
-    summary.fleet.forEach((ship, index) => deployEscort(sb, ship, index, summary.fleet.length));
+  if (!sb.bodyFlight && !sb.passenger && Array.isArray(sb.allies)) {
+    Fleet.takeCommand(sb,summary.command);
+    const escorts=(summary.available || summary.fleet).filter(ship=>ship!==summary.command);
+    escorts.forEach((ship,index)=>deployEscort(sb,ship,index,escorts.length));
   }
 
   if (!zoneId || !SPACE_ZONES[zoneId]) return;
@@ -833,7 +859,7 @@ export function checkSpaceZoneProjectileHit(game, sb, proj) {
   const ast=Front.firstCollision(proj,sb.asteroids);
   if (!ast) return false;
   const i=sb.asteroids.indexOf(ast);
-  ast.hp -= proj.dmg || 28;
+  ast.hp -= (proj.dmg || 28)*(proj.art==='drill'?1.8:1);
   ast.hitFlash = 0.14;
   if (ast.hp <= 0) {
     sb.asteroids.splice(i, 1);
@@ -889,7 +915,7 @@ export function updateSpaceZoneObjects(game, sb, dt, damageFlagship) {
     for (let i = (sb.orePickups || []).length - 1; i >= 0; i--) {
       const pk = sb.orePickups[i];
       const d = Math.hypot(f.x - pk.x, f.y - pk.y);
-      if (d < (sb.miningMult > 1 ? 440 : 280)) {
+      if (d < (f.helm?.id==='mining_barge'?640:sb.miningMult > 1 ? 440 : 280)) {
         const pull = Math.min(d, 360 * dt);
         pk.x += ((f.x - pk.x) / Math.max(1, d)) * pull;
         pk.y += ((f.y - pk.y) / Math.max(1, d)) * pull;
@@ -1197,6 +1223,107 @@ export function renderSpaceZoneObjects(ctx, sb, game) {
 // [M] 星图与地表干船坞共用的【天地一体化星港与四大深空实景航区总控台】 UI
 // =========================================================================
 // 在星图的真实航线选择处调用。首航战绩和建设条件来自同一本船坞账册。
+// 复用星图底部的详勘栏，装配预览、主舰和护航舰共用像素坐标。
+export function mountFleetDesk(game,summary,uid,panel) {
+  const {info,act,pick,zone}=panel, st=ensureStarportState(game);
+  const ship=summary.fleet.find(s=>s.uid===uid) || summary.damaged[0] || summary.command || summary.fleet[0];
+  if (!ship) return;
+  const hp=Fleet.integrity(ship), assigned=summary.command===ship, spec=Fleet.HELMS[ship.blueprintId];
+  function add(host,tag,cls,label) {
+    const el=document.createElement(tag);
+    el.className=cls;
+    if (label) el.textContent=label;
+    host.appendChild(el);
+    return el;
+  }
+  function button(host,label,cls,click,title,disabled=false) {
+    const el=add(host,'button',cls,label);
+    el.type='button';
+    el.title=title;
+    el.disabled=disabled;
+    el.addEventListener('click',click);
+    return el;
+  }
+  function apply(action) {
+    const outcome=refitShip(game,ship.uid,action);
+    if (!outcome.ok) game.toast?.(outcome.reason==='need_yard'?'接通地面造船厂或建成轨道星港。':'请核对机库与仓储余量。','warn');
+    pick('fleet_refit',ship.uid);
+  }
+  function quote(action) {
+    const result=Fleet.serviceQuote(ship,action,st,summary.facilities);
+    const cost=result.cost || {};
+    const ready=!result.reason && Object.entries(cost).every(([id,n])=>
+      (id==='credits' ? game.inv?.credits : storedUnits(game,id))>=n);
+    const parts=Object.entries(cost).map(([id,n])=>({id,n,name:ITEMS[id]?.name||id}));
+    return {...result,ready,parts,text:formatCostShort(cost,ITEMS)};
+  }
+  const icon=add(info,'canvas','fleet-hull');
+  icon.width=192;icon.height=114;
+  const ctx=icon.getContext('2d');
+  ctx.save();
+  ctx.translate(96,57);
+  drawFittedHull(ctx,ship.blueprintId,ship.mount,hp/ship.hull,154);
+  ctx.restore();
+  const profile=add(info,'div','fleet-identity');
+  const line=add(profile,'div','fleet-helm');
+  const select=add(line,'select','');
+  select.title='查看各舰的装配与战损';
+  select.setAttribute('aria-label','选择舰艇');
+  for(const vessel of summary.fleet) {
+    const status=vessel===summary.command?'旗舰':!Fleet.integrity(vessel)?'待修':'护航';
+    const option=add(select,'option','',vessel.name+' · '+status);
+    option.value=vessel.uid;
+  }
+  select.value=ship.uid;
+  select.addEventListener('change',()=>pick('fleet_refit',select.value));
+  add(line,'b',hp<ship.hull?'worn':'',hp+'/'+ship.hull).title='舰体完整度 · 战损带回母港，护盾每次出航重充';
+  const bar=add(profile,'div','fleet-gauge');
+  add(bar,'i','').style.width=(hp/ship.hull*100)+'%';
+  const caption=add(profile,'div','fleet-manual');
+  add(caption,'strong','',spec.fire+' · ');
+  add(caption,'span','',spec.hint);
+  const modules=add(info,'div','fleet-sockets');
+  const small={boost:'推进 +15%',screen:'减伤 30%',relay:'追击双弹'};
+  for(const [id,mod] of Object.entries(Fleet.MODULES)) {
+    const active=ship.mount===id, q=quote(id), needs=q.reason==='need_yard';
+    const hint=mod.hint+(active?' 再点卸下。':q.owned?' 已有，可免费换装。':' 制作消耗仓储 '+q.text+'。')+
+      (needs?' 需要通电的造船厂或轨道星港。':'')+' 每舰一席，替换保留旧件。';
+    const tab=button(modules,'','fleet-fitting',()=>apply(id),hint,!q.ready);
+    tab.setAttribute('aria-pressed',String(active));
+    const top=add(tab,'div','fleet-socket-name');
+    const art=add(top,'canvas','');
+    const source=fleetSprite(id);
+    art.width=source.width;art.height=source.height;
+    art.getContext('2d').drawImage(source,0,0);
+    add(top,'b','',mod.name);
+    add(tab,'span','',small[id]);
+    const row=add(tab,'div','fleet-recipe');
+    if (q.owned) row.textContent=active?'已装 · 卸下':'换装';
+    else if (needs) row.textContent='需船坞或星港';
+    else for(const {id:material,n,name} of q.parts) {
+      const need=add(row,'span',storedUnits(game,material)<n?'short':'');
+      need.title=name+' · '+storedUnits(game,material)+' / '+n;
+      const sprite=game.sprites?.items?.[material];
+      if (sprite) {
+        const pic=add(need,'canvas','');
+        pic.width=pic.height=32;
+        pic.getContext('2d').drawImage(sprite,0,0,32,32);
+      }
+      add(need,'b','',(sprite?'':name.slice(0,1))+n);
+    }
+  }
+  button(act,assigned?'改回原旗舰':'挂帅驾驶','btn-primary btn-sm',()=>apply('command'),
+    '本舰成为出航时的可操控旗舰，原编队保留。受损舰会以现有完整度出航。',!hp);
+  button(act,'选航线','btn-secondary btn-sm',()=>pick('space_zone',zone||'asteroid_belt'),'返回星图选线，设置保留');
+  if (hp<ship.hull) {
+    const q=quote('repair'), c=quote('contract'), free=st.yardCredit;
+    button(act,'修 · 铁'+q.cost.iron+' 铜'+q.cost.copper,'btn-secondary btn-sm',()=>apply('repair'),
+      q.text+'。取用仓储，有运转中的船坞或轨道星港时节省材料。',!q.ready);
+    button(act,free?'用缴获工位':'委修 '+c.cost.credits+' 币','btn-secondary btn-sm',
+      ()=>apply(free?'redeem':'contract'),free?'消耗上次接管据点获得的免费检修机会。':'委托商港修理，消耗灵石币。',!free && !c.ready);
+  } else add(act,'span','fleet-ok',st.yardCredit?'舰体完好 · 余一次免费检修':'舰体完好 · 每舰一件');
+}
+
 function mountFrontWorkshop(game,host) {
   const line=document.createElement('div');
   line.className='sb-front-picker';
@@ -1237,7 +1364,9 @@ function mountFrontWorkshop(game,host) {
     const rec=ledger[selected], def=Front.FRONTS[selected];
     const title=document.createElement('div');
     title.style.color=def.color;
-    title.textContent=def.name+(rec.wins?' · 胜 '+rec.wins+' 次':' · 首战')+' · '+(rec.owned?def.aid:def.hazard);
+    title.textContent=def.name+(rec.wins?' · 胜 '+rec.wins+' 次':' · 首战')+' · '+(rec.owned?def.aid:def.hazard)+
+      (rec.wins?' · 复战锁舰雷':'');
+    if (rec.wins) title.title='离开锁舰雷的红圈，或击破它反击敌舰并补充 16% 护盾。';
     const notes=document.createElement('div');
     notes.className='sb-front-detail';
     notes.appendChild(title);
@@ -1470,9 +1599,12 @@ function packFleet(raw) {
     used.add(uid);
     seq = Math.max(seq, Number(uid.slice(5)) + 1);
     const name = origin === 'salvaged' ? '古仙舟遗舰·青鸾' : bp.name.split('级')[0] + '#' + uid.slice(5) + '号舰';
-    fleet.push({ uid, blueprintId: bp.id, name, classTitle: bp.name, origin, hull: bp.hull, shield: bp.shield, dps: bp.dps });
+    fleet.push({ uid, blueprintId: bp.id, name, classTitle: bp.name, origin, hull: bp.hull, shield: bp.shield, dps: bp.dps,
+      ...Fleet.loadService(saved,bp.hull) });
   }
   return {
+    commandUid:fleet.find(s=>s.uid===raw.commandUid && s.integrity>0)?.uid||null,
+    yardCredit:raw.yardCredit===true,
     v: 1, fleet, nextShipSeq: seq, orbitalStarportLevel: Math.min(3, int(raw.orbitalStarportLevel)),
     activeDrydockBlueprint: fleet.at(-1)?.blueprintId || 'swift_corvette',
     recoveredCorvette: !!raw.recoveredCorvette || fleet.some(s => s.origin === 'salvaged'),

@@ -5,6 +5,9 @@ import { accessibleUnits } from './coreOverhaul.js';
 import { getCharacterMapSprite, getCharacterPortraitDataUrl } from './characterAppearance.js';
 import * as Campaign from './siegeCampaign.js';
 import * as Town from './cityStewardship.js';
+import * as Industry from './cityIndustry.js';
+import * as Watch from './cityWatch.js';
+import { isTileBlocked } from './world.js';
 
 const citizens = new Map();
 const publicVisitors = [
@@ -75,11 +78,53 @@ function facing(x,y) {
   return Math.abs(x) > Math.abs(y) ? x < 0 ? 'west' : 'east' : y < 0 ? 'north' : 'south';
 }
 
+// One short delivery route per household per visit. Use the real doors,
+ // bridges and remaining walls, never interpolate across a closed tile.
+const deliveries=new WeakMap();
+export function deliveryPath(world,index) {
+  const id=world.operation.id;
+  const routes=deliveries.get(world) || [];
+  if(routes[index]) return routes[index];
+  const [,,,x,y]=households[id][index];
+  const site=Town.CITIES[id].districts[index];
+  const queue=[[x,y,-1]], seen=new Set([y*44+x]);
+  for(let i=0;i<queue.length;i++) {
+    const [a,b]=queue[i];
+    if(a===site.x-1 && b===site.y+1) {
+      const path=[];
+      for(let j=i;j>=0;j=queue[j][2]) path.push(queue[j].slice(0,2));
+      routes[index]=path.reverse();
+      deliveries.set(world,routes);
+      return routes[index];
+    }
+    for (const [u,v] of [[a+1,b],[a-1,b],[a,b+1],[a,b-1]]) {
+      const n=44*v+u;
+      if(!world.tiles[v]?.[u] || seen.has(n) || isTileBlocked(world,u,v)) continue;
+      seen.add(n);
+      queue.push([u,v,i]);
+    }
+  }
+  return [];
+}
+
+function deliveryPose(route,clock) {
+  if (route.length<2) return null;
+  const n=route.length-1;
+  const cycle=clock*1.73%(2*n+5);
+  const returning=cycle>=n+2.5;
+  const steps=Math.min(n,returning?cycle-n-2.5:cycle);
+  const i=Math.min(n-1,Math.floor(steps)),p=steps-i;
+  const [a,b]=route[returning?n-i:i], [x,y]=route[returning?n-i-1:i+1];
+  return {x:a+p*(x-a),y:b+p*(y-b),dir:steps===n?'south':facing(x-a,y-b),
+    frame:steps===n?0:Math.floor(clock*7.5)%4,returning};
+}
+
 export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
   const id = world.operation.id;
   const city = Town.CITIES[id];
   if (!row || !city) return;
   const o = row.office;
+  const batch=row.industry;
   if (row.mode !== 'annex') {
     if (row.mode === 'raze') {
       for (const site of city.districts) stamp('town_ruin',site.x,site.y);
@@ -104,12 +149,13 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
   for (const [i,site] of city.districts.entries()) {
     const live = o.active === (1 << i);
     const built = o.built & (1 << i);
+    const job=batch?.kind===i+1 ? Industry.current(id,row) : null;
     const image = built ? 'town_' + site.art + '_' + (live ? frame : 0) : 'town_frame';
     stamp('quarter_smallShade',site.x+0.1,site.y+0.12,0.85);
     stamp(image,site.x,site.y,built && !live ? 0.76 : 1);
     if (live) {
       stamp('pennant',site.x+1,site.y);
-      const product = i ? city.product[0] : Campaign.CITIES[id].supply[0];
+      const product = job?.product[0] || (i ? city.product[0] : Campaign.CITIES[id].supply[0]);
       const token = bank.items?.[product];
       if (token) {
         const x = Math.round((site.x+1.48)*TILE_SIZE-8);
@@ -119,8 +165,18 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
       }
     }
     if (built) {
-      const pos = walk(clock + i*2,site.x-1,site.y+1,2);
-      drawPerson(ctx,bank,resident(id,i+3),pos,live ? (i ? city.product[0] : Campaign.CITIES[id].supply[0]) : null);
+      if (batch?.homes && i===0) {
+        stamp('quarter_pots',site.x-1.2,site.y+.28);
+        stamp('town_lamp',site.x-1.5,site.y-.18);
+      }
+      if (job || i===1 && batch?.aid) {
+        const dx=site.x+1.15,dy=site.y+1.05;
+        stamp('quarter_smallShade',dx+.12,dy+.09,.9);
+        stamp('company_'+id,dx,dy);
+        if(job?.delivered) stamp('coffer',site.x+1.7,site.y+1.52);
+      }
+      const pos = walk(clock + i*2,site.x-1,site.y+1,job?1:2);
+      drawPerson(ctx,bank,resident(id,i+3),pos,live ? job?.product[0] || (i ? city.product[0] : Campaign.CITIES[id].supply[0]) : null);
     }
   }
   if (o.started && !Town.repairNeeded(world,row)) {
@@ -134,8 +190,11 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
   }
   for(const [i,home] of households[id].entries()) {
     const [,,,u,v,length] = home;
-    const pos = walk(clock + i*3.7,u,v,length);
-    drawPerson(ctx,bank,resident(id,7+i),pos);
+    const job=batch?.kind===i+1 ? Industry.current(id,row) : null;
+    const route=job && deliveryPath(world,i);
+    const pose=route && deliveryPose(route,clock);
+    const goods=job && (pose?.returning ? job.product[0] : Object.keys(job.cost)[0]);
+    drawPerson(ctx,bank,resident(id,7+i),pose || walk(clock + i*3.7,u,v,length),goods);
   }
   const [x,y] = Town.MEETING;
   const dx = game.player.x / TILE_SIZE - x - 0.5, dy = game.player.y / TILE_SIZE - y - 0.5;
@@ -214,10 +273,16 @@ export function panelStamp(game, sw, row) {
   const o = row.office;
   const site = Town.CITIES[sw.operation.id].districts[sw.cityPreview];
   const here = byMeeting(game), day = Campaign.timeDay(game);
-  const cost = site ? site.cost : here && Town.due(row,day) ? Town.requestGoods(sw,row) : null;
-  const wallet = cost && Object.keys(cost).map(key => [game.inv?.[key],game.coreOverhaul?.pocket?.[key]]);
-  return [day,o.seq,o.extra,o.reserve,sw.cityPreview,sw.cityTarget?.index,sw.cityTarget?.kind,
-    here,site && nearDistrict(game,site),wallet].join('.');
+  const job=site && Industry.plan(sw.operation.id,row,sw.cityPreview);
+  const cost = site ? o.active===sw.cityPreview+1 && job ? job.cost : site.cost
+    : here && Town.due(row,day) ? Town.requestGoods(sw,row) : null;
+  const atHall=sw.cityTarget?.kind==='hall' && Watch.available(row);
+  const hall=atHall && Watch.HALLS[sw.operation.id];
+  const supplies=atHall ? Object.assign({},...Object.values(Watch.COSTS)) : cost;
+  const wallet = supplies && Object.keys(supplies).map(key => [game.inv?.[key],game.coreOverhaul?.pocket?.[key]]);
+  return [day,o.seq,o.extra,o.reserve,row.industry?.steps,row.industry?.aid,sw.cityPreview,sw.cityTarget?.index,sw.cityTarget?.kind,
+    here,site && nearDistrict(game,site),hall && nearDistrict(game,hall),wallet,
+    row.hall?.packet,row.hall?.shifts,row.hall?.bonus,!!sw.patrol].join('.');
 }
 
 function appointment(game, world, row, host, day) {
@@ -235,7 +300,41 @@ function appointment(game, world, row, host, day) {
   summary.appendChild(button('city-back','返回','收起筹建预览',() => redraw(game,world)));
   panel.appendChild(summary);
   const product = plan.index ? town.product : Campaign.CITIES[id].supply;
-  panel.appendChild(el('div','city-flavor','日税 ' + plan.tax + ' · 日产 ' + Campaign.stockText(...product)));
+  const output=plan.active && Industry.working(row) ? '常产暂停' : '日产 '+Campaign.stockText(...product);
+  panel.appendChild(el('div','city-flavor','日税 ' + plan.tax + ' · ' + output));
+  if (plan.active) {
+    const job=Industry.plan(id,row,plan.index);
+    if (job) {
+      const household=households[id][plan.index];
+      const header=el('div','city-voice');
+      thumbnail(header,game.sprites?.props?.['siege_company_'+id],'city-site');
+      const words=el('div','city-words');
+      words.appendChild(el('b','',household[0]+' · '+job.summary));
+      words.appendChild(el('span','city-flavor',job.cargo+' · '+job.next));
+      header.appendChild(words);
+      panel.appendChild(header);
+      if (plan.index) panel.appendChild(el('small','city-hint',Industry.WORKS[id].effect+'，每战限一次。'));
+      if (!job.funded) {
+        panel.appendChild(el('div','city-hint','停常产三日，'+(plan.index?'全税供军。':'交半税给工户。')));
+        panel.appendChild(costChips(game,job.cost));
+      } else if (!job.delivered) {
+        panel.appendChild(el('div','city-hint','暂停常产中 · 交货后可调坊。'));
+        return panel;
+      }
+      if(!host || !here) {
+        panel.appendChild(el('small','city-hint',host?'到本坊面交。':'由房主面交。'));
+      } else {
+        const text=job.delivered?'领货 · '+job.cargo:'交料开工 · 三日';
+        const order=button('btn-primary btn-sm city-contract',text,job.delivered?job.next:Town.materialList(job.cost),()=>{
+          if(game.worlds.siege!==world) return;
+          Campaign.order(game,id,plan.index,seq,day,job.delivered?'claim':'order');
+          game._renderSiegeVictoryBanner?.();
+        });
+        panel.appendChild(order);
+      }
+      return panel;
+    }
+  }
   if (plan.cost) panel.appendChild(costChips(game,plan.cost));
   const reason = plan.reason ? Campaign.messages[plan.reason] : !host ? '由房主派工。'
     : !here ? '循路标到工地确认。' : '';
@@ -301,11 +400,13 @@ function districtTabs(game,world,row) {
   const o = row.office;
   for (let i=0; i<2; i++) {
     const plan = Town.districtPlan(id,row,i,day);
-    const mode = plan.active ? '当值' : plan.built ? '换班' : '筹建';
+    const mode = plan.active ? Industry.ready(row)?'取货':Industry.working(row)?'赶工':'接单' : plan.built ? '换班' : '筹建';
     const site = plan.site;
     const product = i ? Town.CITIES[id].product : Campaign.CITIES[id].supply;
-    const title = [site.name,'日税 ' + plan.tax + ' 币','日产 ' + Campaign.stockText(...product),
-      plan.cost ? Town.materialList(plan.cost) : '免费调班，原货保留'].join('\n');
+    const work=plan.active && Industry.current(id,row);
+    const title = [site.name,'日税 ' + plan.tax + ' 币',
+      work ? work.summary+' · '+work.cargo : '日产 ' + Campaign.stockText(...product),
+      plan.cost ? Town.materialList(plan.cost) : plan.active ? '到坊面交' : '免费调班，原货保留'].join('\n');
     const btn = button('city-fork' + (plan.active ? ' working' : ''),'',title, () => {
       if (o.helped) redraw(game,world,'district',i);
     });
@@ -330,6 +431,11 @@ export function addTownPanel(game, world, row, hostEl) {
   head.appendChild(el('b','',Town.stageText(o) + ' · ' + o.helped + ' 桩'));
   head.appendChild(el('span','',o.extra ? '加产 ' + o.extra + ' 班' : '日税 ' + Town.dailyTax(row) + ' 币'));
   panel.appendChild(head);
+  if(Watch.available(row) && world.cityTarget?.kind==='hall') {
+    panel.appendChild(hallDetails(game,world,row,host,day));
+    hostEl.appendChild(panel);
+    return;
+  }
   const preview = appointment(game,world,row,host,day);
   if (preview) {
     panel.appendChild(preview);
@@ -359,6 +465,7 @@ export function addTownPanel(game, world, row, hostEl) {
     panel.appendChild(el('div','city-hint',message + ' · 第 ' + Town.nextRequestDay(row) + ' 日有新托付'));
   }
   if (o.helped) panel.appendChild(districtTabs(game,world,row));
+  if(Watch.available(row)) panel.appendChild(hallButton(game,world,row,day));
   hostEl.appendChild(panel);
 }
 
@@ -378,15 +485,92 @@ export function addTownCard(game, sh, row, info, actions, makeButton, rerender) 
     const other = o.active === 1 ? 1 : 0;
     const next = Town.districtPlan(id,row,other,day);
     const activeName = o.active ? town.districts[o.active-1].name : '待选址';
-    const tip = next.cost ? ' · ' + next.site.name + '需 ' + Town.materialList(next.cost) : ' · 两坊可换班';
-    note.appendChild(el('div','city-hint',activeName + tip));
+    const job=Industry.current(id,row);
+    const tip = job?' · '+job.summary:next.cost ? ' · ' + next.site.name + '需 ' + Town.materialList(next.cost) : ' · 两坊可换班';
+    const batch=row.industry;
+    const aid=batch?.aid?' · '+Industry.WORKS[id].aid+' ×'+batch.aid:'';
+    note.appendChild(el('div','city-hint',activeName + tip+aid));
   }
+  if(Watch.available(row)) note.appendChild(el('div','city-hint',
+    Watch.serviceName(id,row.hall)+' · '+Watch.status(id,row.hall,day)));
   info.appendChild(note);
   if (row.level !== 2 || o.helped < 3 || o.built !== 3 || !hasSimulationAuthority(game) || game.activeLayer !== 'surface') return;
   const alt = o.active === 1 ? 1 : 0, seq = o.seq;
   const plan = Town.districtPlan(id,row,alt,day);
   const product = alt ? town.product : Campaign.CITIES[id].supply;
-  actions.appendChild(makeButton(plan.reason ? '今日已调班' : '调至' + plan.site.name,'btn-secondary',() => {
+  actions.appendChild(makeButton(plan.reason ? plan.reason==='in_progress'?'工单未交':'今日已调班' : '调至' + plan.site.name,'btn-secondary',() => {
     if (Campaign.assign(game,id,alt,seq,day,true).ok) rerender();
   },{ disabled: !!plan.reason, title:'日税 ' + plan.tax + ' · 日产 ' + Campaign.stockText(...product) + ' · 旧货保留' }));
+}
+
+function hallButton(game,w,row,day) {
+  const p=row.hall,id=w.operation.id;
+  const btn=button('city-offer city-hall-tab','','在城内指路，靠近后可办理',()=>redraw(game,w,'hall',0));
+  const label=Watch.serviceName(id,p);
+  const preview=p.active?'hall_'+id+'_'+p.active:'town_frame';
+  thumbnail(btn,game.sprites?.props?.['siege_'+preview],'city-lantern');
+  btn.appendChild(el('b','',label));
+  btn.appendChild(el('small','city-hint',Watch.status(id,p,day)));
+  return btn;
+}
+
+function hallDetails(game,w,row,host,day) {
+  const id=w.operation.id,p=row.hall,seq=row.office.seq;
+  const site=Watch.HALLS[id],here=nearDistrict(game,site);
+  const box=el('div','city-district-plan');
+  const header=el('div','city-plan-head');
+  header.appendChild(el('b','',Watch.serviceName(id,p)));
+  header.appendChild(button('city-back','返回街区','查看两坊与托付',()=>redraw(game,w)));
+  box.appendChild(header);
+  const push=(action,label,title,style='btn-primary btn-sm')=>{
+    const choice=button(style+' city-hall-'+action,label,title,()=>{
+      if(game.worlds.siege!==w) return;
+      Campaign.hall(game,id,seq,day,action);
+      game._renderSiegeVictoryBanner?.();
+    });
+    choice.disabled=!host||!here;
+    return choice;
+  };
+  if(!host || !here) box.appendChild(el('small','city-hint',host?'跟随标记到公地面交。':'由房主安排公所，护送时可同行。'));
+  if(p.active===Watch.CIVIL) {
+    const title=Campaign.stockText(...site.packet);
+    box.appendChild(el('div','city-plan-head',Watch.status(id,p,day)+' · '+title));
+    box.appendChild(el('div','city-hint',Industry.working(row)?'赶工期间暂停筹办。':
+      p.packet===Watch.CAP?'满仓，已恢复全税。':'每个常产日留下两成税，三日备齐一份。'));
+    if(p.packet) {
+      const actions=el('div','siege-city-choices');
+      actions.appendChild(push('packet','领一份行装',title));
+      if(Watch.canRush(row)) actions.appendChild(push('rush','用一份赶工','当值工单缩短一天，每单一次','btn-secondary btn-sm'));
+      box.appendChild(actions);
+    }
+  } else if(p.active===Watch.WATCH) {
+    const ready=Watch.ready(p,day);
+    box.appendChild(el('b','city-flavor',Watch.status(id,p,day)));
+    if(p.bonus) box.appendChild(el('small','city-hint','守备增税四分之一，余 '+p.bonus+' 个常产日。'));
+    if(ready) {
+      box.appendChild(el('small','city-hint',Campaign.stockText(...site.prize)+' · 90 币，无损加倍币。中途离城即撤单，五日后再接。'));
+      box.appendChild(costChips(game,Watch.COSTS.patrol));
+      const buttons=el('div','siege-city-choices');
+      buttons.appendChild(push('patrol','领队出发','五格车甲，两次鸣锣。'));
+      if(row.industry?.aid) buttons.appendChild(push('reinforce','调援令出发','另耗本城一次调援，车甲加二，多鸣锣一次。','btn-secondary btn-sm'));
+      box.appendChild(buttons);
+    }
+  }
+  for(const [action,kind] of [['civil',Watch.CIVIL],['ward',Watch.WATCH]]) {
+    const plan=Watch.proposal(row,action,day);
+    if(!plan) continue;
+    const civil=kind===Watch.CIVIL;
+    const text=(p.built&kind?'改回':p.active?'改建':'建')+(civil?site.civil:site.ward);
+    const note=civil?'两成税换行装或加快工期':'护送成功增税五日，另收军资';
+    const choice=push(action,'',text+' · '+Town.materialList(plan.cost),'city-fork');
+    thumbnail(choice,game.sprites?.props?.['siege_hall_'+id+'_'+kind],'city-site');
+    const phrase=el('div','city-words');
+    phrase.appendChild(el('b','',text));
+    phrase.appendChild(el('small','city-hint',note));
+    phrase.appendChild(costChips(game,plan.cost));
+    choice.appendChild(phrase);
+    box.appendChild(choice);
+  }
+  box.appendChild(el('small','city-hint',p.active?'换用保留原物资，启用当日不可改建。':'两处共用一块公地，每日可换一次。'));
+  return box;
 }

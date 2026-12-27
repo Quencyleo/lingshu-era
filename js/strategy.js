@@ -1,4 +1,7 @@
-import { hasSimulationAuthority } from './coreRegistry.js';
+import { joinSortie, recallStrays } from './rout.js';
+import { isDailyWildEnemy } from './entities.js';
+import { hasSimulationAuthority, registerNetCommand, dispatchNetCommand } from './coreRegistry.js';
+import { accessibleUnits, storedUnits, isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
 import { operatingSite } from './frontierSites.js';
 import { collectTribute } from './siegeCampaign.js';
 // 战略与经济引擎：节气昼夜、青云灵市、宗门科技与国策、天道奇遇导演、九州外交与诸天星域朝贡、废墟周期刷新、任务系统
@@ -1031,7 +1034,7 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
       if (!pt) continue;
       const kind = plan.kinds[i];
       const en = createEnemy(kind, pt.x, pt.y, scale);
-      en.aggro = true;
+      joinSortie(game,en);
       game.enemies.surface.push(en);
       spawnedCount++;
     }
@@ -1049,6 +1052,7 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
 }
 
 function onNewDay(game) {
+  recallStrays(game,isDailyWildEnemy);
   // 每3天轮换节气/季节
   if ((game.day - 1) % 3 === 0) {
     game.seasonIdx = (game.seasonIdx + 1) % SEASONS.length;
@@ -4027,6 +4031,33 @@ function updateEscortContract(game) {
   }
 }
 
+// 奇遇由房主裁决。支付用同一批次账本，离仓时只交行囊里的米。
+const grainChoices={undead_extortion:{rice:3,credits:70},beast_migration:{rice:4}};
+function grainChoiceReason(g,id) {
+  if (!hasSimulationAuthority(g)) return '仅房主可交粮。';
+  const cost=grainChoices[id];
+  if (!cost || !g.player || !g.worlds?.surface || (g.activeLayer && g.activeLayer!=='surface')) return '回到地表再交粮。';
+  if (id==='undead_extortion' && !g.settlements?.some(s=>s.id==='baigu' && s.faction!=='player')) return '此地已无勒索使团。';
+  if (cost.credits && !(g.inv?.credits>=cost.credits)) return '灵币不足。';
+  return accessibleUnits(g,'rice')<cost.rice ? '需要灵稻 '+cost.rice+' 份，靠近仓库可动用仓粮。' : '';
+}
+registerNetCommand('story:grain', {
+  domain:'economy', allowGuest:false,
+  validate:(_g,p)=>typeof p?.id==='string' && Object.hasOwn(grainChoices,p.id),
+  executeHost(g,p,ctx) {
+    if (ctx?.isRemoteGuest || !hasSimulationAuthority(g)) return {ok:false,reason:'host_only'};
+    if (!Object.hasOwn(grainChoices,p.id) || grainChoiceReason(g,p.id)) return {ok:false,reason:'unavailable'};
+    const cost=grainChoices[p.id];
+    const fromBag=g.coreOverhaul ? Math.max(0,cost.rice-(isPlayerNearStorage(g).ok?storedUnits(g,'rice'):0)) : 0;
+    const result=FarmEconomy.exchangeStock({inv:g.inv,day:g.day,farmEconomy:FarmEconomy.ensureEconomyState(g)},cost);
+    if (!result.ok) return result;
+    if (fromBag) g.coreOverhaul.pocket.rice-=fromBag;
+    if (g.coreOverhaul) reconcilePocketAndStorage(g);
+    g.syncBackpack?.();
+    return {ok:true};
+  },
+},{source:'strategy'});
+
 // 天道奇遇事件库 (24大原创古今交融奇遇，其中 2 大诸天危机需破界升维后触发)
 export const STORY_EVENTS = [
   {
@@ -4283,7 +4314,7 @@ export const STORY_EVENTS = [
     id: 'undead_extortion',
     badge: '魔道来犯',
     title: '白骨尸教使者勒索“阴间保护费”',
-    desc: '几名裹着破烂防化服的尸煞坛邪修在山门外架起高音喇叭嚣张喊话：“速交 80 灵币与灵米孝敬尸祖，不然今夜就驱尸踩平你们的破传送带！”',
+    desc: '几名裹着破烂防化服的尸煞坛邪修在山门外架起高音喇叭嚣张喊话：“速交 70 灵币与 3 份灵稻孝敬尸祖，不然今夜就驱尸踩平你们的破传送带！”',
     choices: [
       {
         label: '“魔道妖人也敢撒野？全军随我剁了他们！”（刷出 4 名敌寇迎战，+90 修为，白骨坛关系 -15）',
@@ -4314,13 +4345,12 @@ export const STORY_EVENTS = [
         },
       },
       {
-        label: '暂避锋芒破财消灾（若足够则交 70 灵币与 3 灵稻，白骨尸煞坛关系 +28 换取安宁）',
+        label: '暂避锋芒（交 70 灵币与 3 灵稻，白骨尸煞坛关系 +28）',
+        unavailable:g=>grainChoiceReason(g,'undead_extortion'),
         run: (g) => {
-          const paid = Math.min(g.inv.credits || 0, 70);
-          g.inv.credits = (g.inv.credits || 0) - paid;
-          if ((g.inv.rice || 0) >= 3) g.inv.rice -= 3;
+          if (!dispatchNetCommand(g,'story:grain',{id:'undead_extortion'}).ok) return;
           adjustSettlementRelation(g, 'baigu', 28);
-          g.addLog(`暂且破财消灾（支付 ${paid} 灵币），白骨尸煞坛态度大幅缓和。`, 'good');
+          g.addLog('交出 70 灵币和 3 份灵稻，白骨尸煞坛使者撤离山门。', 'good');
         },
       },
     ],
@@ -4371,8 +4401,9 @@ export const STORY_EVENTS = [
     choices: [
       {
         label: '抛洒灵稻果蔬亲近兽群，直接收服一只神兽！（消耗 4 灵稻，立即获 1 只已驯服山海灵兽）',
+        unavailable:g=>grainChoiceReason(g,'beast_migration'),
         run: (g) => {
-          if ((g.inv.rice || 0) >= 4) g.inv.rice -= 4;
+          if (!dispatchNetCommand(g,'story:grain',{id:'beast_migration'}).ok) return;
           const pool = ['spirit_stag', 'armored_ox', 'thunder_tiger', 'azure_phoenix'];
           const spId = pool[Math.floor(Math.random() * pool.length)];
           const w = g.worlds.surface;

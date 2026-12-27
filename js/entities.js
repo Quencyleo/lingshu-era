@@ -1,3 +1,6 @@
+import { turnForHome } from './rout.js';
+import { stackGroundGoods, shareBurst } from './stockyard.js';
+import * as Forestry from './forestry.js';
 import { siteAt, restoreAt } from './frontierSites.js';
 import { isCavernChest, operateCavernChest, registerCavernTrials } from './cavernTrials.js';
 // 实体系统：掌门修仙与生存(潜行/篝火温暖)、门人自治AI(修缮/等级/顿悟/青云游商)、山海灵兽契约与灵脉共鸣、旧世尸潮、镇界妖王二阶段、城防与亲征攻城战
@@ -8,7 +11,7 @@ import {
 } from './config.js';
 import {
   CHUNK_SIZE, isTileBlocked, hasMountainRock, clearMountainRock, findReachableSpawn,
-  regrowWildNature, getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
+  getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
   forEachLoadedTile, forEachBuildingTile, forEachTilledTile, ensureChunk,
   getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures,
   SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
@@ -46,6 +49,7 @@ import * as Ranching from './ranching.js';
 import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Duel from './duel.js';
+import { tickRealm, onRealmCounter, onRealmImpact } from './duelRealm.js';
 import { titanIsFighting, terrainMoveActive } from './titanTerritory.js';
 import { isTempered, weaponSeal } from './duelForge.js';
 import { recordInvitationWin } from './duelTrials.js';
@@ -62,6 +66,7 @@ import {
 import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import { trainingCycle } from './cultivationPath.js';
+import { carries } from './hillSigils.js';
 import { registerModuleState } from './saveMigrator.js';
 import {
   executeArsenalWeaponAttack,
@@ -73,6 +78,7 @@ import * as CombatAnim from './combatAnim.js';
 
 bindArsenalCombatAnims(EQUIPMENT?.weapons);
 registerCavernTrials(spawnLootBurst);
+Forestry.wireForestry(mineResourceTile,spawnLootBurst);
 
 const MAX_MOVE_STEPS = 16;
 const MAX_TRACE_TILES = 256;
@@ -168,14 +174,19 @@ export function updateFallingTrees(game, dt) {
     ft.progress = Math.max(0, Math.min(1, 1 - ft.life / maxL));
     const fallPhase = Math.min(1, ft.progress / 0.72);
     const targetAng = Number.isFinite(ft.targetAngle) ? ft.targetAngle : (1.48 * (ft.dir || 1));
-    ft.angle = targetAng * (fallPhase * fallPhase);
+    const rebound=fallPhase<1 ? 0 : Math.sin((ft.progress-.72)/.28*Math.PI)*.055;
+    ft.angle = targetAng * (fallPhase*fallPhase-rebound);
     if (fallPhase >= 1 && !ft.impactDone) {
       ft.impactDone = true;
-      const tipX = ft.x + (ft.dir || 1) * 26;
+      const tipX = ft.x + (ft.dir || 1) * (ft.old?58:47);
       const tipY = ft.y + 4;
       game.spawnParticles?.(tipX, tipY, ft.leafColor || '#4b6c4f', 10, { gravity: 180, vyBias: -95, flutter: true });
       game.spawnParticles?.(tipX, tipY + 2, '#c69c6d', 4, { gravity: 240, vyBias: -60 });
-      game.addScreenShake?.(1.4);
+      if (!ft.layer || ft.layer===game.activeLayer) {
+        game.addScreenShake?.(ft.old?2:1.3);
+        if (game.player && Math.hypot(ft.x-game.player.x,ft.y-game.player.y)<238)
+          game.audio?.play?.('chop',{pitch:ft.type==='bamboo'?.83:.65});
+      }
     }
     ft.alpha = ft.progress > 0.72 ? Math.max(0, 1 - (ft.progress - 0.72) / 0.28) : 1;
     if (ft.life <= 0) {
@@ -1854,14 +1865,18 @@ export function spawnLootBurst(game, x, y, drops, opts = null) {
         visualOnly,
         layer,
       };
-      game.lootDrops.push(drop);
-      spawned.push(drop);
+      const stack = game.lootDrops.length >= MAX_LOOT_DROPS && shareBurst(game.lootDrops,drop);
+      if (!stack) game.lootDrops.push(drop);
+      spawned.push(stack || drop);
       orbIdx += 1;
     }
   }
 
   // 高密度爆落时同地同物合堆，不把远处掉落或满包溢出变成免费仓储。
-  if (game.lootDrops.length > MAX_LOOT_DROPS) compactGroundGoods(game);
+  if (game.lootDrops.length > MAX_LOOT_DROPS && !game._groundPileCd) {
+    stackGroundGoods(game);
+    game._groundPileCd = 6;
+  }
 
   if (spawned.length > 0 && !opts?.silent) {
     game.audio?.play?.('loot_pop');
@@ -1878,30 +1893,7 @@ function releaseCarriedGoods(game, d) {
   }
 }
 
-function compactGroundGoods(game) {
-  const list = game.lootDrops;
-  const groups = new Map();
-  let keep = 0;
-  for (const d of list) {
-    if (!d || d.visualOnly || d.settled || d.collected) continue;
-    if (d.magnetizing || (d._claimedBy && d._claimUntil > d.age)) {
-      list[keep++] = d;
-      continue;
-    }
-    const key = [d.layer, d.riftId, d.itemId, d.harvest?.quality, d.harvest?.harvestedDay, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE)].join('/');
-    const match = groups.get(key);
-    if (!match || !Number.isSafeInteger(match.qty + d.qty)) {
-      groups.set(key, d);
-      list[keep++] = d;
-    } else {
-      match.qty += d.qty;
-      match.pickupDelay = Math.max(match.pickupDelay || 0, (match.age || 0) + Math.max(0, (d.pickupDelay || 0) - (d.age || 0)));
-    }
-  }
-  list.length = keep;
-}
-
-// 临时战场解散时，战利品随队伍落在归程点，仍按行囊余量拾取。
+// 战斗结算把无人拾走的物资留在返程地点。
 export function returnGroundCargo(game, home, layer, belongsToRun) {
   if (!Number.isFinite(home?.x) || !Number.isFinite(home?.y)) return 0;
   let n = 0;
@@ -1930,7 +1922,7 @@ registerModuleState('ground_goods', {
       const pos = battlefield ? (game.preSiegePos || game.player) : d;
       if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) continue;
       piles.push([d.itemId, d.qty, Math.round(pos.x), Math.round(pos.y), battlefield ? (game.preSiegePos?.layer || 'surface') : d.layer || 'surface',
-        Math.max(0, (d.pickupDelay || 0) - (d.age || 0)), d.fromHarvest ? 1 : 0, d.riftId || null, d.harvest?.quality || null, d.harvest?.harvestedDay || null]);
+        Math.max(0, (d.pickupDelay || 0) - (d.age || 0)), d.fromHarvest ? 1 : 0, d.riftId || null, d.harvest?.quality || null, d.harvest?.harvestedDay || null, ...(d.timber || d.felledLog ? [1] : [])]);
     }
     return { piles };
   },
@@ -1939,7 +1931,7 @@ registerModuleState('ground_goods', {
     if (!Array.isArray(state?.piles)) return;
     for (const row of state.piles) {
       if (!Array.isArray(row)) continue;
-      const [id, qty, x, y, layer, delay, harvest, run, quality, harvestedDay] = row;
+      const [id, qty, x, y, layer, delay, harvest, run, quality, harvestedDay, log] = row;
       const cropBatch = Object.hasOwn(CROPS, id) && ['normal', 'silver', 'gold'].includes(quality) &&
         Number.isSafeInteger(harvestedDay) && harvestedDay > 0 && harvestedDay <= (game.day || 1)
         ? { quality, harvestedDay } : null;
@@ -1948,7 +1940,7 @@ registerModuleState('ground_goods', {
           !['surface', 'cavern', 'cavern_z2', 'cavern_z3'].includes(layer)) continue;
       const item = CFG.ITEMS[id] || EQUIPMENT.weapons[id];
       game.lootDrops.push({ id: nextId('loot'), itemId: id, name: item.name, icon: item.name[0], qty, x, y,
-        ...classifyLootRarity(id), harvest: cropBatch, layer, riftId: typeof run === 'string' ? run.slice(0, 96) : null, fromHarvest: !!harvest, age: 0, maxAge: 180, trail: [],
+        ...classifyLootRarity(id), ...(id==='wood' && log===1 && harvest ? {felledLog:true} : {}), harvest: cropBatch, layer, riftId: typeof run === 'string' ? run.slice(0, 96) : null, fromHarvest: !!harvest, age: 0, maxAge: 180, trail: [],
         pickupDelay: Math.max(0, Math.min(3, Number(delay) || 0)), z: 0, vz: 0, vx: 0, vy: 0,
         magnetizing: false, settled: false, visualOnly: false });
     }
@@ -1962,6 +1954,7 @@ export function updateLootDrops(game, dt) {
     return 0;
   }
   game._lastLootDropTickSim = simNow;
+  if (game._groundPileCd > 0) game._groundPileCd = Math.max(0,game._groundPileCd-dt);
 
   if ((game._lootComboTimer || 0) > 0) {
     game._lootComboTimer = Math.max(0, game._lootComboTimer - dt);
@@ -1988,6 +1981,8 @@ export function updateLootDrops(game, dt) {
     }
 
     d.age = (d.age || 0) + dt;
+    // 倒地前物料已记入地面存档，但不提前弹出树干。
+    if (d.timber && d.age<.62) continue;
     const distToPlayer = p ? Math.hypot(p.x - d.x, p.y - d.y) : Infinity;
     if (d.magnetizing && (distToPlayer > effMagnetRadius * 1.6 || !(p?.hp > 0))) {
       d.magnetizing = false;
@@ -2323,7 +2318,7 @@ export function isDailyWildEnemy(en, game = null) {
   if (!en || typeof en !== 'object') return false;
   // 月潮只放行有事件标记的敌军；野兽不会因异象无端越过护山界。
   if (
-    en.isRaid ||
+    en.isRaid || en.sortieEnd ||
     en.waveTag ||
     en.passSiegeId ||
     en._passSiegeTag ||
@@ -2651,6 +2646,9 @@ export function getPlayerStats(game) {
   if (weapon.type === 'melee' && hasDaoSkillFlag(p, 'sword_intent')) dmg *= 1.18;
   if ((weapon.type === 'ranged' || weapon.type === 'magic') && hasDaoSkillFlag(p, 'spirit_aim')) dmg *= 1.22;
   // 九州六大势力永久征服加成：玄天剑城【玄天剑意】近战/飞剑+20%，赤炎重工堡【赤炎重工补给】枪械/重炮+25%！
+  if (carries(game,2) && weapon.type === 'melee' && p.qi < p.maxQi*.3) dmg *= 1.3;
+  if (carries(game,6) && game._dipperEcho > 0 && (weapon.type === 'ranged' || weapon.type === 'magic')) dmg *= 1.2;
+  if (carries(game,7) && p.maxQi > 0 && p.qi >= p.maxQi) dmg *= 1.4;
   const armyBonus = getArmyUpgradeBonus(game);
   const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
   const ngMods = typeof getNgPlusModifiers === 'function' ? getNgPlusModifiers(game) : null;
@@ -2758,7 +2756,7 @@ export function getPlayerStats(game) {
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
-    dashCdMult: relic?.dashCdMult ?? 1, mineBonus: relic?.mineBonus ?? 0,
+    dashCdMult: (relic?.dashCdMult ?? 1) * (carries(game,3) ? .75 : 1), mineBonus: relic?.mineBonus ?? 0,
     qiRegen: 4.2 + Math.max(relic?.qiRegen || 0, fusionMods.qiRegenBonus || 0) + (regBuffMods.qiRegenBonus || 0),
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
@@ -2808,7 +2806,53 @@ export function isNearLitCampfire(game, x, y, radius = 135) {
   return false;
 }
 
-// v3.3.0 金丹期+ (realm >= 4) 主动御剑凌波切换：踩剑提速 + 越水越低障 + 仅耗 4 灵气/秒，蓝空自动平稳落剑！
+// 记住刚飞过的安全地面。耗尽灵气时优先在附近降落，避免深山中关掉御剑后被卡住。
+const lastSafeGround = new WeakMap();
+function canLand(world, tx, ty, walkWater) {
+  const t = getTile(world, tx, ty, false);
+  if (!t || t.ground === 'void_space') return false;
+  return !isTileBlocked(world, tx, ty, false, false, false) ||
+    (walkWater && t.ground === 'water' && !hasMountainRock(t) && !t.building && !t.megaFootprint);
+}
+function rememberGround(game, walkWater) {
+  const p = game.player, world = game.getCurrentWorld?.();
+  if (!world) return;
+  const tx = Math.floor(p.x / TILE_SIZE), ty = Math.floor(p.y / TILE_SIZE);
+  const prev = lastSafeGround.get(p);
+  if (prev?.world === world && prev.tx === tx && prev.ty === ty) return;
+  if (canLand(world, tx, ty, walkWater)) lastSafeGround.set(p, {world, tx, ty});
+}
+function landAtNearest(game, forced) {
+  const p = game.player, world = game.getCurrentWorld?.();
+  if (!world) return true;
+  const tx = Math.floor(p.x / TILE_SIZE), ty = Math.floor(p.y / TILE_SIZE);
+  const walkWater = RealmPowers.canPlayerWalkOnWater(game);
+  if (canLand(world, tx, ty, walkWater)) return true;
+  function search(cx, cy, radius) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
+    let best = Infinity, dest = null;
+    for (let y = cy-radius; y <= cy+radius; y++) {
+      for (let x = cx-radius; x <= cx+radius; x++) {
+        const px = (x+0.5)*TILE_SIZE, py = (y+0.5)*TILE_SIZE;
+        const d = (p.x-px)**2 + (p.y-py)**2;
+        if (d >= best || !canLand(world,x,y,walkWater)) continue;
+        dest = {x:px, y:py};
+        best = d;
+      }
+    }
+    if (!dest) return false;
+    p.x = dest.x;
+    p.y = dest.y;
+    return true;
+  }
+  if (search(tx, ty, 8)) return true;
+  if (!forced) return false;
+  // 读旧档可能没有本次飞行的落脚记录。只查已载入地块，不生成远处区块。
+  const prev = lastSafeGround.get(p);
+  return search(tx,ty,24) || (prev?.world === world && search(prev.tx,prev.ty,2)) ||
+    search(world.spawnX,world.spawnY,8);
+}
+
 export function toggleSwordFlight(game, forceState = null, opts = {}) {
   const p = game?.player;
   if (!game || !p) return { ok: false, active: false, reason: 'no_player' };
@@ -2839,6 +2883,7 @@ export function toggleSwordFlight(game, forceState = null, opts = {}) {
     }
     if (p.mountId) p.mountId = null;
     p.stealth = false;
+    rememberGround(game, RealmPowers.canPlayerWalkOnWater(game));
     p.swordFlight = true;
     p.swordFlightHeight = 1.0;
     if (!opts.silent) {
@@ -2850,37 +2895,14 @@ export function toggleSwordFlight(game, forceState = null, opts = {}) {
     return { ok: true, active: true, reason: 'enabled' };
   }
 
-  // 平稳落剑：若落点正位于山岩/高墙/水面之上，向外扩大 8 格平滑滑落至最近安全平地！
   const wasActive = !!p.swordFlight;
+  if (wasActive && !landAtNearest(game, !!opts.autoLand)) {
+    if (!opts.silent && !opts.autoLand) game.toast?.('脚下无处落剑，移到山崖边缘再收剑。', 'warn');
+    return { ok: false, active: true, reason: 'no_landing' };
+  }
+  lastSafeGround.delete(p);
   p.swordFlight = false;
   p.swordFlightHeight = 0;
-  const world = game.getCurrentWorld?.();
-  if (world) {
-    const curTx = Math.floor(p.x / TILE_SIZE);
-    const curTy = Math.floor(p.y / TILE_SIZE);
-    const curT = getTile(world, curTx, curTy, false);
-    const blockedOnLand = isTileBlocked(world, curTx, curTy, false, false)
-      && !(curT && curT.ground === 'water' && !hasMountainRock(curT) && !curT.building);
-    if (blockedOnLand) {
-      let landed = false;
-      for (let rad = 1; rad <= 8 && !landed; rad++) {
-        for (let dy = -rad; dy <= rad && !landed; dy++) {
-          for (let dx = -rad; dx <= rad && !landed; dx++) {
-            const ntx = curTx + dx, nty = curTy + dy;
-            const nt = getTile(world, ntx, nty, false);
-            if (!nt) continue;
-            const okTile = !isTileBlocked(world, ntx, nty, false, false)
-              || (nt.ground === 'water' && !hasMountainRock(nt) && !nt.building);
-            if (okTile) {
-              p.x = ntx * TILE_SIZE + 16;
-              p.y = nty * TILE_SIZE + 16;
-              landed = true;
-            }
-          }
-        }
-      }
-    }
-  }
   if (wasActive && !opts.silent) {
     game.spawnParticles?.(p.x, p.y + 8, '#bae6fd', 8, { gravity: 150, vyBias: -45 });
     if (opts.autoLand) {
@@ -3166,6 +3188,7 @@ export function updatePlayer(game, dt) {
   // 推进经 CoreRegistry.registerBuff 注册的主角动态状态增益计时
   tickEntityBuffs(game, p, dt);
   Duel.tickDuel(game,dt);
+  tickRealm(game,dt);
 
   const stats = getPlayerStats(game);
   p.maxHp = stats.maxHp;
@@ -3182,11 +3205,14 @@ export function updatePlayer(game, dt) {
     game.healArrayWindow = Math.max(0, game.healArrayWindow - dt);
   }
 
+  // 持续输入时保留当前帧越过攻击冷却的余量，不能用闲置时间储存连发。
+  const overflow = p.atkCd > 0 ? Math.max(0, dt - p.atkCd) : 0;
   p.atkCd = Math.max(0, p.atkCd - dt);
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.invuln = Math.max(0, p.invuln - dt);
   p.beastSkillCd = Math.max(0, (p.beastSkillCd || 0) - dt);
-  p.scrollCd = Math.max(0, (p.scrollCd || 0) - dt);
+  p.scrollCd = Math.max(0, (p.scrollCd || 0) - dt * (carries(game,5) && p.hp < p.maxHp*.5 ? 1.5 : 1));
+  if (game._dipperEcho > 0) game._dipperEcho = Math.max(0,game._dipperEcho - dt);
   p._oathSwordCd = Math.max(0, (p._oathSwordCd || 0) - dt);
   p._oathResonancePulseCd = Math.max(0, (p._oathResonancePulseCd || 0) - dt);
 
@@ -3199,7 +3225,7 @@ export function updatePlayer(game, dt) {
       const bx = Number.isFinite(p.attackBufferX) ? p.attackBufferX : (p.x + Math.cos(p.facing || 0) * 80);
       const by = Number.isFinite(p.attackBufferY) ? p.attackBufferY : (p.y + Math.sin(p.facing || 0) * 80);
       p.attackBuffer = 0;
-      playerAttack(game, bx, by);
+      if (playerAttack(game, bx, by) && overflow > 0) p.atkCd = Math.max(0.001, p.atkCd - overflow);
     }
   }
   // v3.2.0 连斩狂热计时与金青灵焰拖尾
@@ -3346,7 +3372,7 @@ export function updatePlayer(game, dt) {
       toggleSwordFlight(game, false, { silent: true });
     } else {
       if (flightPriv.qiPerSec > 0) {
-        p.qi = Math.max(0, (Number(p.qi) || 0) - flightPriv.qiPerSec * dt);
+        p.qi = Math.max(0, (Number(p.qi) || 0) - flightPriv.qiPerSec * dt * (carries(game,4) ? .5 : 1));
       }
       p.swordFlightHeight = 1.0;
       if (flightPriv.qiPerSec > 0 && p.qi <= 0) {
@@ -3355,6 +3381,7 @@ export function updatePlayer(game, dt) {
     }
   }
   const isSwordFlying = !!p.swordFlight && !p.downed;
+  if (isSwordFlying) rememberGround(game, canWalkWater);
 
   // 受击轻击退平滑衰减
   if ((p.kbVx || p.kbVy) && !p.seatedAtPalace) {
@@ -3395,7 +3422,7 @@ export function updatePlayer(game, dt) {
     let hitWall = false;
     for (let s = 0; s < subSteps; s++) {
       const bx = p.x, by = p.y;
-      moveEntity(curWorld, p, sdx, sdy, stats.flying, false, canWalkWater);
+      moveEntity(curWorld, p, sdx, sdy, stats.flying, false, canWalkWater, isSwordFlying);
       if (Math.hypot(p.x - bx, p.y - by) < 0.25 && stepDist > 0.5) {
         hitWall = true;
         break;
@@ -3470,8 +3497,12 @@ export function updatePlayer(game, dt) {
         const pxSide = -my;
         const pySide = mx;
         if (fTile?.ground === 'water') {
-          game.spawnParticles?.(p.x + pxSide * 10 - mx * 6, p.y + pySide * 10 - my * 6 + 6, '#f8fafc', 2, { gravity: 150, vyBias: -55, size: 2 });
-          game.spawnParticles?.(p.x - pxSide * 10 - mx * 6, p.y - pySide * 10 - my * 6 + 6, '#bae6fd', 2, { gravity: 150, vyBias: -55, size: 2 });
+          p._sprayStride = (p._sprayStride || 0) + moved;
+          if (p._sprayStride >= 12) {
+            p._sprayStride %= 12;
+            game.spawnParticles?.(p.x + pxSide * 10 - mx * 6, p.y + pySide * 10 - my * 6 + 6, '#f8fafc', 2, { gravity: 150, vyBias: -55, size: 2 });
+            game.spawnParticles?.(p.x - pxSide * 10 - mx * 6, p.y - pySide * 10 - my * 6 + 6, '#bae6fd', 2, { gravity: 150, vyBias: -55, size: 2 });
+          }
         } else if (Math.random() < dt * 16) {
           game.spawnParticles?.(p.x - mx * 8, p.y - my * 8 + 8, '#38f9d7', 1, { gravity: 60, vyBias: -25, size: 2 });
         }
@@ -3479,7 +3510,7 @@ export function updatePlayer(game, dt) {
 
       // 真实声波脚步传播：高速奔跑或开启外骨骼肌腱周期发出轻声波，潜行/潜行消音器压制至无声！
       p._stepWaveCd = Math.max(0, (p._stepWaveCd || 0) - dt);
-      if (!p.stealth && !stats.flying && moved > 0.3 && p._stepWaveCd <= 0) {
+      if (!p.stealth && !stats.flying && !isSwordFlying && moved > 0.3 && p._stepWaveCd <= 0) {
         p._stepWaveCd = 0.85;
         const stepRadius = Math.round((fTile?.ground === 'ruin_floor' ? 165 : 105) * (stats.anatomyMods?.noiseMult || 1.0));
         if (stepRadius >= 80) {
@@ -3488,7 +3519,7 @@ export function updatePlayer(game, dt) {
       }
 
       // 步入废墟活态交互：非潜行状态奔跑闯入室内废墟地砖会惊醒沉睡的室内魔尸！
-      if (game.activeLayer === 'surface' && fTile?.ground === 'ruin_floor' && !p.stealth && moved > 0.2) {
+      if (game.activeLayer === 'surface' && fTile?.ground === 'ruin_floor' && !p.stealth && !stats.flying && !isSwordFlying && moved > 0.2) {
         let wokeAny = false;
         for (const en of (game.enemies?.surface || [])) {
           if (en.hp > 0 && !en.aggro && (en.typeId === 'zombie' || en.typeId === 'runner_zombie') && Math.hypot(en.x - p.x, en.y - p.y) <= 260) {
@@ -3507,7 +3538,7 @@ export function updatePlayer(game, dt) {
       }
 
       // 步行于雪原、冬季户外雪地或湿润耕地/雨中草地时，每隔 ~16px 留下渐隐脚印（最多保留 60 枚）
-      if (!stats.flying && moved > 0.05) {
+      if (!stats.flying && !isSwordFlying && moved > 0.05) {
         p._fpStride = (p._fpStride || 0) + moved;
         if (p._fpStride >= 16) {
           p._fpStride %= 16;
@@ -3548,7 +3579,7 @@ export function updatePlayer(game, dt) {
   const aMods = stats.anatomyMods || Anatomy.getAnatomyModifiers(game);
   if (!p.downed) {
     const hungerBefore = p.hunger;
-    p.hunger = Math.max(0, p.hunger - dt * 0.52 * (aMods.hungerRateMult || 1.0));
+    p.hunger = Math.max(0, p.hunger - dt * 0.52 * (aMods.hungerRateMult || 1.0) * (carries(game,0) ? .75 : 1));
     // 仅在越过饥饿线时提示，不替掌门动用库存，也不抢战斗输入。
     if (hungerBefore > 25 && p.hunger <= 25) {
       const hint = game.inv?.spirit_meal >= 1 ? '可用灵米仙膳' : game.inv?.rice >= 1 ? '灵稻亦可充饥' : '请及时寻粮';
@@ -3602,6 +3633,9 @@ export function updatePlayer(game, dt) {
   // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率 + 四柱聚灵大阵 (1.5×) + 五象融合圣器
   if (!isSwordFlying) {
   let qiRegen = stats.qiRegen;
+  if (carries(game,1) && playerMovedOnFoot && !p.mountId && !drivingVehicleEarly) {
+    p.qi = Math.min(p.maxQi,p.qi + 3*dt);
+  }
     if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
     if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
     if (activeSpiritArray) qiRegen *= 1.5;
@@ -3938,12 +3972,18 @@ export function playerAttack(game, worldX, worldY) {
   alertNearbyPeacefulBeasts(game, p.x, p.y, w.noise ? Math.round(w.noise * 2.5) : 32, 'weapon');
 
   const volleyStart = game.projectiles?.length || 0;
+  let firstHit = null;
+  const strike = (g, en, n, color, x, y, opts) => {
+    const before = en.hp;
+    damageEnemy(g,en,n,color,x,y,{...opts, directStrike:true});
+    if (!firstHit && !en.speciesId && en.hp < before) firstHit = en;
+  };
   let rigStrikeTriggered = false;
   if (w.pattern && executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle, {
     seal: weaponSeal(game,w.id),
     targets: playerTargets(game),
     rollCrit,
-    damageEnemy: (g,en,n,color,x,y,opts) => damageEnemy(g,en,n,color,x,y,{ ...opts, directStrike:true }),
+    damageEnemy: strike,
     moveEntity,
     pierceSiegeMult,
     affixSnap: Array.from(affixes),
@@ -3971,7 +4011,7 @@ export function playerAttack(game, worldX, worldY) {
       }
       if (CFG.weaponHasTrait(w.id, 'shatter_rock') && game.activeLayer === 'surface') {
         const rt = findMeleeMountainRockTarget(game.getCurrentWorld(), p, worldX, worldY, angle);
-        if (rt?.rock) mineMountainRock(game, rt, Math.max(28, Math.round(stats.dmg * 0.95)), true);
+        if (rt?.rock && hasSimulationAuthority(game)) mineMountainRock(game, rt, Math.max(28, Math.round(stats.dmg * 0.95)), true);
       }
       if (game.activeLayer === 'siege') {
         damageHostileBuildingNear(game, p.x + Math.cos(angle) * 40, p.y + Math.sin(angle) * 40, Math.round(stats.dmg * 1.3 * pierceSiegeMult));
@@ -4002,7 +4042,7 @@ export function playerAttack(game, worldX, worldY) {
     // 挥剑重心微步前压：让每一剑都带有踏步发力的厚重实体打击感（端坐/冲刺中不叠加）
     if (!p.seatedAtPalace && (p.dashTimer || 0) <= 0) {
       const stepLunge = isFinisher ? 9 : 4;
-      moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * stepLunge, Math.sin(angle) * stepLunge, stats.flying, false, RealmPowers.canPlayerWalkOnWater(game));
+      moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * stepLunge, Math.sin(angle) * stepLunge, stats.flying, false, RealmPowers.canPlayerWalkOnWater(game), stats.swordFlight);
     }
 
     game.audio.play(isFinisher ? 'dash' : 'sword');
@@ -4034,8 +4074,8 @@ export function playerAttack(game, worldX, worldY) {
           const cr = rollCrit();
           const finalDmg = Math.round(stats.dmg * comboMult * sneakMult * cr.mult);
           const col = cr.hitCrit ? '#f59e0b' : (isFinisher ? '#e9c46a' : (sneakMult > 1 ? '#c084fc' : (w.id === 'flame_blade' ? '#fb923c' : '#fde047')));
-          damageEnemy(game, en, finalDmg, col, p.x, p.y, {
-            fromPlayer:true, directStrike:true, pressure:isFinisher ? 'finisher' : null,
+          strike(game, en, finalDmg, col, p.x, p.y, {
+            fromPlayer:true, pressure:isFinisher ? 'finisher' : null,
             isCrit:cr.hitCrit || isFinisher || sneakMult > 1, isHeavy:isFinisher,
             holdPosition:isFinisher && w.id==='flame_blade',
           });
@@ -4062,7 +4102,7 @@ export function playerAttack(game, worldX, worldY) {
     const canShatterRock = CFG.weaponHasTrait(w.id, 'shatter_rock');
     if (canShatterRock && !meleeHitEnemy && game.activeLayer === 'surface') {
       const rt = findMeleeMountainRockTarget(game.getCurrentWorld(), p, worldX, worldY, angle);
-      if (rt?.rock) mineMountainRock(game, rt, Math.max(28, Math.round(stats.dmg * 0.95)), true);
+      if (rt?.rock && hasSimulationAuthority(game)) mineMountainRock(game, rt, Math.max(28, Math.round(stats.dmg * 0.95)), true);
     }
     // 攻城战时近战也能砍敌方城门、城墙、箭楼与敌方军营
     if (game.activeLayer === 'siege') {
@@ -4082,7 +4122,7 @@ export function playerAttack(game, worldX, worldY) {
       triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
     }
     // v3.2.2/v3.2.3 #19 境界质变重斩破地形：连击第 3 段重斩联动裂岩/震地/断江，严格遵守农田/桥梁/关隘/主殿受保护格守卫
-    if (isFinisher && canShatterRock) {
+    if (isFinisher && canShatterRock && hasSimulationAuthority(game)) {
       const breakX = p.x + Math.cos(angle) * Math.min(w.range || 52, 48);
       const breakY = p.y + Math.sin(angle) * Math.min(w.range || 52, 48);
       const curW = game.getCurrentWorld?.();
@@ -4140,7 +4180,7 @@ export function playerAttack(game, worldX, worldY) {
       damageHostileBuildingsInRadius(game, tx, ty, radius, Math.round(stats.dmg * siegeMult));
     }
     const curWOrb = game.getCurrentWorld?.();
-    if (CFG.weaponHasTrait(w.id, 'shatter_rock') && curWOrb &&
+    if (CFG.weaponHasTrait(w.id, 'shatter_rock') && curWOrb && hasSimulationAuthority(game) &&
         !isTileProtectedFromDestruction(curWOrb, Math.floor(tx / TILE_SIZE), Math.floor(ty / TILE_SIZE))) {
       RealmPowers.onPlayerAttackWorldBreak(game, tx, ty, angle, Math.round(stats.dmg), true);
     }
@@ -4163,7 +4203,7 @@ export function playerAttack(game, worldX, worldY) {
         const perp = Math.abs(rx * Math.sin(angle) - ry * Math.cos(angle));
         if (perp <= (en.isBoss ? 34 : 24)) {
           const cr = rollCrit();
-          damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', p.x, p.y, { fromPlayer:true, directStrike:true, isHeavy:true, isCrit:cr.hitCrit });
+          strike(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', p.x, p.y, { fromPlayer:true, isHeavy:true, isCrit:cr.hitCrit });
           hits += 1;
         }
       }
@@ -4269,10 +4309,10 @@ export function playerAttack(game, worldX, worldY) {
     });
   }
 
-  // v4.0.0 境界左键招式觉醒：每突破 1 重境界，左键普通攻击永久叠加 1 道可见实机招式（剑气波/双翼刃/落雷/碎岩罡/追踪飞剑/紫霄雷链/量子星爆）
+  // 武器与附加弹道生成完毕后，再按战斗节奏选择一式境界招数。
   Duel.tagVolley(game,volleyStart);
   if (typeof LivingWorld.triggerRealmLeftClickEvolutions === 'function') {
-    LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg);
+    LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg, {weapon:w, volleyStart, firstHit});
   }
   //  血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
   if (game._oathResonanceReady && (p._oathResonancePulseCd || 0) <= 0) {
@@ -4458,7 +4498,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
   }
 
   Anatomy.recordQiStress(game, Math.round((def.qiCost || 28) * 0.14), 'scroll');
-  if (scrollId !== 'scroll_heal_array') {
+  if (scrollId !== 'scroll_heal_array' && hasSimulationAuthority(game)) {
     const sbX = Number.isFinite(worldX) ? worldX : (p.x + Math.cos(angle) * 72);
     const sbY = Number.isFinite(worldY) ? worldY : (p.y + Math.sin(angle) * 72);
     RealmPowers.onPlayerAttackWorldBreak(game, sbX, sbY, angle, baseDmg, true);
@@ -4751,6 +4791,7 @@ export function playerQiDash(game, worldX, worldY) {
   const DASH_DURATION = 0.12;
   const DASH_SPEED = Math.round(950 * (stats.anatomyMods?.dashDistMult || 1.0));
   p.dashTimer = DASH_DURATION;
+  if (carries(game,6)) game._dipperEcho = 2;
   p.dashDuration = DASH_DURATION;
   p.dashVx = Math.cos(angle) * DASH_SPEED;
   p.dashVy = Math.sin(angle) * DASH_SPEED;
@@ -5580,14 +5621,7 @@ export function updateDisciples(game, dt) {
 
   // 同步更新地表友善【青云游商】巡游状态，并每日触发野外林木与灵草自然再生
   updateMerchants(game, dt);
-  if (game.worlds?.surface && typeof game.day === 'number') {
-    if (game._lastNatureRegrowDay === undefined) {
-      game._lastNatureRegrowDay = game.day;
-    } else if (game.day > game._lastNatureRegrowDay) {
-      game._lastNatureRegrowDay = game.day;
-      regrowWildNature(game.worlds.surface);
-    }
-  }
+  if (game.worlds?.surface && typeof game.day==='number') Forestry.advanceForest(game);
 
   // 计算房屋上限提升心情（使用 60FPS 建筑空间索引，零全图扫描！）
   let houseCap = 2;
@@ -5924,13 +5958,6 @@ export function updateDisciples(game, dt) {
       continue;
     }
 
-    // 1b. v6.0.0 搬运门人自动拾取玩家满包留地的物理原木/矿石归入宗门仓库！
-    if (!d.drafted && !d.moveTarget && !order && d.role !== 'soldier' &&
-        !d._aiTask?.zoneTask && CoreOverhaul.tryDiscipleHaulGroundDrop(game, d, dt, stepToDuty)) {
-      d.state = d.stateText || '搬运归仓';
-      continue;
-    }
-
     // 2. 战团跟随/指定移动命令
     if (d.moveTarget) {
       d.state = '赶往指令点';
@@ -5991,12 +6018,12 @@ export function updateDisciples(game, dt) {
         if (zt.action === 'construct') return Boolean(t.building?.blueprint);
         if (zt.action === 'repair') return Boolean(t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp);
         if (zt.action === 'clean') return (Number(t.filth) || 0) > 0;
-        if (zt.action === 'harvest') return Boolean(t.crop && t.crop.growth >= t.crop.maxGrowth);
-        if (zt.action === 'water') return Boolean(t.crop && !t.watered && !t.draining);
+        if (zt.action === 'harvest') return Farming.harvestFits(game,t);
+        if (zt.action === 'water') return Farming.needsIrrigation(t);
         if (zt.action === 'plant') return !!Farming.discipleSeed(game, t, zt.cropId, true)
           && ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')?.cropId === zt.cropId;
         if (zt.action === 'mine_rock') return hasMountainRock(t);
-        if (zt.action === 'mine_ore' || zt.action === 'chop_tree') return Boolean(t.resource && !t.building);
+        if (zt.action === 'mine_ore' || zt.action === 'chop_tree') return Boolean(t.resource && !t.building && Forestry.canLog(game,t,true));
         return false;
       }
       if (task.kind === 'rescue') {
@@ -6015,11 +6042,11 @@ export function updateDisciples(game, dt) {
         case 'repair':
           return prios.build > 0 && t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp;
         case 'farm':
-          return prios.farm > 0 && (
-            (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
-            (t.tilled && !t.watered && !t.draining && t.crop) ||
+          return prios.farm > 0 && !Farming.trainingPlot(game,t) && (
+            Farming.harvestFits(game,t) ||
+            Farming.needsIrrigation(t) ||
             (t.tilled && !t.crop && !ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')
-              && Farming.discipleSeed(game, t, 'rice'))
+              && Farming.discipleSeed(game,t,Farming.householdCrop(game)))
           );
         case 'research':
           return (d.colonyWorkPriorities?.research ?? prios.craft) > 0 &&
@@ -6028,7 +6055,7 @@ export function updateDisciples(game, dt) {
         case 'mine':
           return prios.mine > 0 && (!!t.rock || !!t.resource) && !t.building;
         case 'chop':
-          return prios.chop > 0 && !!t.resource && !t.building;
+          return prios.chop > 0 && !!t.resource && !t.building && Forestry.canLog(game,t);
         case 'dummy':
           return prios.guard > 0 && t.building?.id === 'training_dummy' && !t.building.blueprint;
         case 'campfire':
@@ -6122,13 +6149,13 @@ export function updateDisciples(game, dt) {
         const inOutskirts = (t) => (t.x-world.spawnX)**2 + (t.y-world.spawnY)**2 <= 18**2;
         // (d) 通用灵田农耕 (farm — 尊重排水行 draining 与原子预定锁)
         if (prios.farm > 0) {
-          const farmTile = findNearestTilledTask(world, d.x, d.y, 18, (t) =>
-            inOutskirts(t) && !isDutyDeferred(game,world,d,t) &&
+          const farmTile = findNearestTilledTask(world, d.x, d.y, 36, (t) =>
+            inOutskirts(t) && !Farming.trainingPlot(game,t) && !isDutyDeferred(game,world,d,t) &&
             !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('farm', t.x, t.y)) && (
-              (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
-              (t.tilled && !t.watered && !t.draining && t.crop) ||
+              Farming.harvestFits(game,t) ||
+              Farming.needsIrrigation(t) ||
               (t.tilled && !t.crop && !ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')
-              && Farming.discipleSeed(game, t, 'rice'))
+              && Farming.discipleSeed(game,t,Farming.householdCrop(game)))
             )
           );
           if (farmTile) candidates.push({ jobKey: 'farm', kind: 'farm', tx: farmTile.x, ty: farmTile.y });
@@ -6198,7 +6225,7 @@ export function updateDisciples(game, dt) {
         if (canStore && prios.chop > 0) {
           const chopTile = findWorkTile(world, d.x, d.y, 16, (t) =>
             Boolean(t.resource && !t.building && !t.rock && (FELLABLE_TREE_TYPES.has(t.resource.type) || t.resource.forage) &&
-              inOutskirts(t) && freeForDuty('chop',t))
+              inOutskirts(t) && Forestry.canLog(game,t) && freeForDuty('chop',t))
           );
           if (chopTile) candidates.push({ jobKey: 'chop', kind: 'chop', tx: chopTile.x, ty: chopTile.y });
         }
@@ -6241,6 +6268,14 @@ export function updateDisciples(game, dt) {
     }
 
     const curTask = d._aiTask;
+    // 已在手的货物走上面的送仓分支。新拾取只能在更优先的农活、救护和明确划区之外开工。
+    const beforePickup=curTask?.kind==='farm' && prios.farm>0 && prios.farm<=prios.haul;
+    if (!beforePickup && curTask?.kind!=='med' && curTask?.kind!=='rescue' &&
+        !d.drafted && !d.moveTarget && !order && d.role!=='soldier' && !curTask?.zoneTask &&
+        CoreOverhaul.tryDiscipleHaulGroundDrop(game,d,dt,stepToDuty)) {
+      d.state=d.stateText||'搬运归仓';
+      continue;
+    }
     if (curTask?.kind === 'zone' && curTask.zoneTask) {
       const zt = curTask.zoneTask;
       if (zt.action === 'haul_to_stockpile') {
@@ -6342,9 +6377,8 @@ export function updateDisciples(game, dt) {
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
               if (zt.action === 'harvest' && zTile.crop && zTile.crop.growth >= zTile.crop.maxGrowth) {
-                harvestCropTile(game, zTile, d.id || 'disciple');
-                gainDiscipleXp(game, d, 8);
-              } else if (zt.action === 'water' && zTile.crop && !zTile.draining) {
+                if (harvestCropTile(game,zTile,d.id||'disciple')) gainDiscipleXp(game,d,8);
+              } else if (zt.action === 'water' && Farming.needsIrrigation(zTile)) {
                 zTile.watered = true;
                 zTile.moisture = Math.max(Number(zTile.moisture) || 0, 0.85);
                 markTileDirty(world, zTile);
@@ -6480,12 +6514,11 @@ export function updateDisciples(game, dt) {
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
           if (farmTile.crop && farmTile.crop.growth >= farmTile.crop.maxGrowth) {
-            harvestCropTile(game, farmTile, d.id || 'disciple');
-            syncCropIndexForTile(world, farmTile);
-            gainDiscipleXp(game, d, 8);
+            if (harvestCropTile(game,farmTile,d.id||'disciple')) gainDiscipleXp(game,d,8);
           } else if (farmTile.tilled && !farmTile.crop) {
-            if (Farming.sowByDisciple(game, farmTile, 'rice')) gainDiscipleXp(game, d, 5);
-          } else if (!farmTile.draining) {
+            if (!ColonyZones.getZoneAtTile(game,farmTile.x,farmTile.y,'growing') &&
+                Farming.sowByDisciple(game,farmTile,Farming.householdCrop(game))) gainDiscipleXp(game,d,5);
+          } else if (Farming.needsIrrigation(farmTile)) {
             farmTile.watered = true;
             farmTile.moisture = Math.max(Number(farmTile.moisture) || 0, 0.85);
             markTileDirty(world, farmTile);
@@ -8412,6 +8445,10 @@ export function updateCombatAndEnemies(game, dt) {
       continue;
     }
     if (isSurfaceSafeLayer && en.isOffworldSentinel && guardProbeSite(game, en, dt, moveEntity)) continue;
+    if (isSurfaceSafeLayer && turnForHome(game,en,safeCtr)) {
+      moveEntity(world,en,en.vx*dt,en.vy*dt,false,true);
+      continue;
+    }
     const wildGuarded = isSurfaceSafeLayer && isDailyWildEnemy(en, game);
     let distCorePx = Infinity;
     const territorial = isSurfaceSafeLayer && isTerritorialBoss(en);
@@ -8975,6 +9012,7 @@ export function updateCombatAndEnemies(game, dt) {
         const healthBefore=en.hp;
         damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
           fromPlayer: pr.from === 'player',
+          isChain: !!pr.realmBlade,
           projectile: pr,
           fromAlly: pr.from === 'ally' || !!pr.sourceVehicleId,
           townGuard: !!pr.townGuard,
@@ -8987,6 +9025,7 @@ export function updateCombatAndEnemies(game, dt) {
           weaponId:pr.weaponId,
           affixSnap: pr.affixSnap,
         });
+        if (en.hp < healthBefore && pr.from === 'player') onRealmImpact(game,pr,en,damageEnemy);
         if (pr.art && en.hp<healthBefore) Duel.onTechniqueHit(game,pr,en,enemies,damageEnemy);
         if (pr.pierce > 0) (pr.enemyHits ??= new Set()).add(en);
         if (pr.move && pr.from === 'player' && onFieldHit(game, pr, en, enemies, triggerSplashExplosion)) {
@@ -9181,6 +9220,7 @@ export function updateCombatAndEnemies(game, dt) {
   }
 
   // 最后一发弹丸可能正好拆掉军营。攻克后绝不强制瞬移传回！开启要塞大门与宝库，交由玩家自由搜刮并择定收编/拆毁/班师！
+  if (game.activeLayer === 'siege' && world?.victoryClaimed && world.patrol) SiegeCampaign.tickPatrol(game,world,dt,createFactionSiegeUnit);
   if (game.activeLayer === 'siege' && !world?.victoryClaimed && (world?.operation || enemies.length === 0)) {
     if (world?.operation) SiegeCampaign.tickCampaign(game, dt);
     const capture = tryCaptureSiege(game);
@@ -10112,6 +10152,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     } catch (_) {}
   }
   const isKill = enemy.hp <= 0;
+  if (riposte) onRealmCounter(game, enemy, Math.round(finalDmg / 1.6), damageEnemy);
   const isHeavyHit = !!(riposte || opts?.isCrit || opts?.isHeavy || isArmorBreak || finalDmg >= 75 || isKill);
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
@@ -10533,7 +10574,27 @@ export function fireVehicleTurretShot(game, vehicle, target, spec = null) {
   return { ok: true, projectile: proj };
 }
 
-export function harvestCropTile(game, tile, actorId = 'player') {
+// 收获修为只属于亲手动镰的人。客机在成功回执中执行一次，门人与无人机没有此奖励。
+export function awardHandHarvest(game,tile,isInfused) {
+  if (!game?.player || !tile) return;
+  const harvestRelic = getCosmicRelicModifiers(game);
+  // 灵田 × 电网 × 修仙联动：通电青玉灵泉滋养的灵植收获时直灌 +14 修为与 +10 灵气！
+  const baseCult = isInfused ? 14 : 6;
+  const festHarvestMult = game.festivalBuff?.cultMult || game.festivalBuffs?.cultMult || (game.festivalActive ? 1.5 : 1.0);
+  const ngHarvestCult = (typeof getNgPlusModifiers === 'function' && getNgPlusModifiers(game)?.active) ? (getNgPlusModifiers(game).cultMult || 1.0) : 1.0;
+  const mwHarvestCult = (typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game)?.cultMult : 1.0) || 1.0;
+  const cultBonus = Math.round(baseCult * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0) * (harvestRelic?.cultMult || 1.0) * festHarvestMult * ngHarvestCult * mwHarvestCult);
+  if (game.player) {
+    game.player.cult = (game.player.cult || 0) + cultBonus;
+    if (isInfused) {
+      game.player.qi = Math.min(game.player.maxQi, game.player.qi + 10);
+      game.spawnParticles?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, '#38f9d7', 6);
+      game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
+    }
+  }
+}
+
+export function harvestCropTile(game, tile, actorId = 'player', detail = false) {
   if (!game || !tile || !tile.crop) return false;
   const cropId = tile.crop.id;
   const cdef = CROPS[cropId];
@@ -10552,26 +10613,12 @@ export function harvestCropTile(game, tile, actorId = 'player') {
   const qty = hRes.quantity;
   const quality = hRes.quality || 'normal';
   const qualTag = quality === 'gold' ? ' · 金星' : (quality === 'silver' ? ' · 银星' : '');
-  const harvestRelic = getCosmicRelicModifiers(game);
-  // 灵田 × 电网 × 修仙联动：通电青玉灵泉滋养的灵植收获时直灌 +14 修为与 +10 灵气！
-  const baseCult = isInfused ? 14 : 6;
-  const festHarvestMult = game.festivalBuff?.cultMult || game.festivalBuffs?.cultMult || (game.festivalActive ? 1.5 : 1.0);
-  const ngHarvestCult = (typeof getNgPlusModifiers === 'function' && getNgPlusModifiers(game)?.active) ? (getNgPlusModifiers(game).cultMult || 1.0) : 1.0;
-  const mwHarvestCult = (typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game)?.cultMult : 1.0) || 1.0;
-  const cultBonus = Math.round(baseCult * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0) * (harvestRelic?.cultMult || 1.0) * festHarvestMult * ngHarvestCult * mwHarvestCult);
-  if (game.player) {
-    game.player.cult += cultBonus;
-    if (isInfused) {
-      game.player.qi = Math.min(game.player.maxQi, game.player.qi + 10);
-      game.spawnParticles?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, '#38f9d7', 6);
-      game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
-    }
-  }
+  if (actorId==='player') awardHandHarvest(game,tile,isInfused);
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
   game.effects?.push?.({ type: 'crop_pop', x: wx, y: wy, item: cdef.yieldItem, life: 0.45, maxLife: 0.45 });
   game.spawnParticles?.(wx, wy, quality === 'gold' ? '#fde047' : '#e9c46a', 7, { gravity: 150, vyBias: -90, flutter: true });
-  game.triggerPlayerAction?.('harvest', wx, wy);
+  if (actorId==='player') game.triggerPlayerAction?.('harvest',wx,wy);
   game.spawnFloat?.(wx, tile.y * TILE_SIZE, `+${qty} ${cdef.name}${qualTag}`, quality === 'gold' ? '#fde047' : '#69db7c');
   game.audio?.play?.('harvest');
   spawnLootBurst(game, wx, wy, [[cdef.yieldItem, qty]], hRes.ground
@@ -10582,7 +10629,7 @@ export function harvestCropTile(game, tile, actorId = 'player') {
     markTileDirty(surfW, tile);
     syncCropIndexForTile(surfW, tile);
   }
-  return true;
+  return detail ? hRes : true;
 }
 
 export function forageResourceTile(game, tile) {
@@ -11030,11 +11077,18 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
 
   const isTree = FELLABLE_TREE_TYPES.has(t) || !!res.forage;
   const isFellableTree = FELLABLE_TREE_TYPES.has(t);
+  if (isFellableTree && (!hasSimulationAuthority(game) || !Number.isFinite(res.hp) || res.hp<=0 ||
+      (!byPlayer && !Forestry.canLog(game,tile,!!worker?.activeZoneTask)))) return false;
+  const remote=!!(isFellableTree && sweep?.remote);
+  const old=isFellableTree && Forestry.isOldTree(game,tile);
+  const forestWorld=isFellableTree && game.worlds?.surface && getTile(game.worlds.surface,tile.x,tile.y,false)===tile ?
+    game.worlds.surface : null;
   const pastoralMineMult = isTree ? 1 : playerMiningMultiplier(game);
-  const mealWorkMult = byPlayer ? CoreOverhaul.getWorkSpeedMultiplier(game) : 1.0;
-  const effResDmg = byPlayer
+  const mealWorkMult = byPlayer && !remote ? CoreOverhaul.getWorkSpeedMultiplier(game) : 1.0;
+  const effectivePower = byPlayer
     ? Math.max(10, Math.round((Number(dmg) || 22) * SandboxFusion.getToolPowerMultiplier(game, isTree ? 'tool_axe' : 'tool_pick') * pastoralMineMult * mealWorkMult))
     : dmg;
+  const effResDmg=old ? Math.max(1,Math.round(effectivePower*.72)) : effectivePower;
   const maxResHp = Math.max(1, Number(res.maxHp) || (isTree ? 50 : 60));
   const isFinalHit = (res.hp - effResDmg) <= 0;
   res.hp -= effResDmg;
@@ -11042,15 +11096,15 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
   res.hitFlash = 0.12;
 
   const wx = tile.x * TILE_SIZE + 16, wy = tile.y * TILE_SIZE + 16;
-  const slashDir = (byPlayer && game.player)
-    ? (Math.sign(wx - game.player.x) || Math.sign(Math.cos(game.player.facing || 0)) || 1)
-    : 1;
+  const actor=remote?sweep:byPlayer?game.player:worker;
+  const slashDir=actor ? Math.sign(wx-actor.x) || Math.sign(Math.cos(actor.facing||0)) || 1 : 1;
+  if (isFellableTree) tile._cutFace=slashDir;
   const resDepleted = Math.max(0, Math.min(1, 1 - Math.max(0, res.hp) / maxResHp));
 
   if (isTree) {
     tile._chopShake = 0.24;
     tile._swayAngle = Number.isFinite(tile._swayAngle) ? tile._swayAngle : 0;
-    tile._swayVel = Math.max(-7.5, Math.min(7.5, (Number(tile._swayVel) || 0) + slashDir * 5.2));
+    tile._swayVel = Math.max(-7.5, Math.min(7.5, (Number(tile._swayVel) || 0) + slashDir*(old?1.45:t==='bamboo'?2.5:1.9)));
     if (!(game._swayingTiles instanceof Set)) game._swayingTiles = new Set();
     game._swayingTiles.add(tile);
   }
@@ -11072,7 +11126,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
   if (!edge && isTree && isFinalHit) {
     game.spawnParticles(wx, wy, '#c69c6d', 5, { gravity: 260, vyBias: -110 });
   }
-  if (byPlayer && !edge) {
+  if (byPlayer && !edge && !remote) {
     game.triggerPlayerAction?.(isTree ? 'chop' : 'mine', wx, wy);
     game.addScreenShake?.(isFinalHit ? 3.5 : 1.6);
     const sfxKey = res.forage ? 'harvest' : (isFellableTree ? 'chop' : 'mine');
@@ -11089,22 +11143,23 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       game.fallingTrees.push({
         x: wx,
         y: wy + TILE_SIZE / 2,
-        layer: game.activeLayer,
+        layer: forestWorld?'surface':game.activeLayer,
         tx: tile.x,
         ty: tile.y,
+        old,
         type: t,
         dir: slashDir,
         angle: 0,
         targetAngle: 1.48 * slashDir,
         progress: 0,
-        life: 0.72,
-        maxLife: 0.72,
+        life: .86,
+        maxLife: .86,
         alpha: 1,
         impactDone: false,
         leafColor: t === 'bamboo' ? '#69db7c' : '#4b6c4f',
       });
       if (game.fallingTrees.length > 24) game.fallingTrees.shift();
-      if (byPlayer) setHitStop(game, 0.024);
+      if (byPlayer && !remote) setHitStop(game, 0.024);
     }
     const gather = (id, qty) => {
       if (!game.coreOverhaul) { game.addItem(id, qty); return; }
@@ -11160,24 +11215,21 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       }
       tile.resource = null;
     } else if (FELLABLE_TREE_TYPES.has(t)) {
-      const woodQty = (t === 'pine' || t === 'oak' || t === 'spirit_tree' || t === 'blossom_tree' || t === 'frost_pine') ? 6 : 4;
-      const tapId = CFG.SEASONAL_FORAGE_POOL?.tree_tap?.[t]?.id;
-      const gotTap = tapId && Object.hasOwn(CFG.ITEMS || {}, tapId) && Math.random() < 0.28;
-      if (byPlayer) {
-        // v6.0.0 真实物理伐木掉落：原木倒地后留出可见的停顿 再磁吸进兜（行囊满则留在地面等归仓/门人搬运！）
-        const treeLoot = gotTap ? [['wood', woodQty], [tapId, 1]] : [['wood', woodQty]];
-        spawnLootBurst(game, wx, wy, treeLoot, { visualOnly: false, fromHarvest: true, pickupDelay: 1.85, maxAge: 180 });
-        if (sweep) {
-          sweep.add('wood', woodQty);
-          if (gotTap) sweep.add(tapId, 1);
-        }
-        SandboxFusion.onToolActionSuccess(game, 'tool_axe', 'wood', wx, wy);
+      const woodQty = (t==='pine' || t==='oak' && maxResHp>94 || t==='spirit_tree' || t==='blossom_tree' || t==='frost_pine') ? 6 : 4;
+      const tapId = Forestry.treeProduct(t)?.id;
+      const gotTap = tapId && Object.hasOwn(CFG.ITEMS || {}, tapId) && Math.random() < .28;
+      const goods = gotTap ? [['wood',woodQty],[tapId,1]] : [['wood',woodQty]];
+      tile.resource=null;
+      if (forestWorld) {
+        Forestry.felled(game,tile,t);
+        Forestry.scatterTimber(game,tile,goods,slashDir,worker);
       } else {
-        gather('wood', woodQty);
-        if (gotTap) gather(tapId, 1);
+        for (const [id,n] of goods) gather(id,n);
       }
-      tile.resource = null;
-    } else if (t === 'stone') {
+      if (byPlayer && !remote) SandboxFusion.onToolActionSuccess(game,'tool_axe','wood',wx,wy,forestWorld ? extra=>{
+        Forestry.scatterTimber(game,tile,[[extra,1]],slashDir);
+      } : null);
+    } else if (t === 'stone') {    } else if (t === 'stone') {
       const geodeDrop = rollMiningGeodeDrop(game, tile, 'stone');
       if (byPlayer) {
         const stoneLoot = geodeDrop ? [['stone', 4], [geodeDrop, 1]] : [['stone', 4]];
@@ -11228,9 +11280,15 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       // 未注册的未知资源类型严禁塞入背包，直接安全清理节点
       tile.resource = null;
     }
-    markTileDirty(game.getCurrentWorld(), tile);
-    if (!tile.resource) Ranching.onPenTerrainCleared(game, game.getCurrentWorld(), tile);
+    const changedWorld=forestWorld||game.getCurrentWorld();
+    markTileDirty(changedWorld,tile);
+    if (!tile.resource) Ranching.onPenTerrainCleared(game,changedWorld,tile);
+    if (forestWorld) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
     return true;
+  }
+  if (forestWorld) {
+    markTileDirty(forestWorld,tile);
+    game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
   }
   return false;
 }
@@ -11597,7 +11655,7 @@ function stepToward(world, ent, tx, ty, step, flying = false) {
   moveEntity(world, ent, Math.cos(ang) * step, Math.sin(ang) * step, flying);
 }
 
-// MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；金丹期+ canWalkOnWater=true 踏波而行；v3.3.0 swordFlight=true 凌空越水越低障，仍严撞山岩与高墙！）
+// MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；金丹期+ canWalkOnWater=true 踏波而行；御剑可越过山墙、水面与建筑，不能跨入虚空）
 export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false, canWalkOnWater = false, swordFlight = false) {
   if (!world || !ent || !Number.isFinite(ent.x) || !Number.isFinite(ent.y) ||
       !Number.isFinite(dx) || !Number.isFinite(dy)) return;

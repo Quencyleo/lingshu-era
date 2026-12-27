@@ -4,7 +4,7 @@ import * as Port from '../js/starportIndustry.js';
 import * as Ops from '../js/spaceOperations.js';
 import * as Save from '../js/saveMigrator.js';
 import * as Front from '../js/spaceFront.js';
-import {drawing,element,pilot,launch,key,frames,seeded,convoy,mine,yard,port,start,home} from './spaceFixture.mjs';
+import {aim,fight,drawing,element,pilot,launch,key,frames,seeded,convoy,mine,yard,port,start,home} from './spaceFixture.mjs';
 
 const line='blockade_fleet';
 function postFlight(g,id='mirror',body=false) {
@@ -12,34 +12,6 @@ function postFlight(g,id='mirror',body=false) {
   const sb=launch(g,line,body?'body_transcend':'fleet');
   assert.equal(sb.front.id,id);
   return sb;
-}
-const aim=(sb,target)=>{
-  sb._mouseViaHandler=true;
-  sb.mouseScreenX=target.x-sb.camera.x+640;
-  sb.mouseScreenY=target.y-sb.camera.y+360;
-  sb.mouseDown=true;
-};
-function fight(g,sb,tactic,fps=60) {
-  const front=sb.front,p=front.stations[0],f=sb.flagship;
-  if (tactic==='take' && p.status==='hostile') key(g);
-  for(let i=0; i<fps*140 && g.spaceBattle && !sb.victorySeq && !sb.defeatSeq; i++){
-    if(tactic==='take' && !front.approach && p.status==='hostile' && !front.capturing) key(g);
-    if (f.shield<f.maxShield*0.25) key(g,'KeyR');
-    if (tactic==='guard') {
-      if (!f.qCd && i>24) key(g,'KeyQ');
-      if (!f.eCd && i>12) key(g,'KeyE');
-      if (!f.fCd && i>8) key(g,'KeyF');
-    }
-    const pod=front.pods.find(p=>p.hp>0 && p.kind==='siege');
-    const target=p.status==='hostile' && tactic==='smash'?p:pod || sb.boss;
-    aim(sb,target);
-    Space.updateSpaceBattle(g,1/fps);
-    if(i%143===0) Space.renderSpaceBattle(drawing,g.canvas,g);
-  }
-  assert(sb.victorySeq && !sb.defeatSeq,front.id+' · '+tactic+' · '+fps);
-  assert.equal(sb.boss.hp,0);
-  assert(key(g,'Escape'));
-  assert(!g.spaceBattle);
 }
 function allOnline(st) {
   for(const k of Front.GATES) st.posts[k]={wins:1,owned:true,online:true};
@@ -243,9 +215,20 @@ seeded(6,()=>{
 });
 console.log('[PASS] Independent body flight, aim guided triad, sword interception and dash release');
 
-seeded(103,()=>{
-  const host=pilot(),wing=pilot();
+for (const mode of ['body','fleet','command']) seeded(103,()=>{
+  const body=mode==='body';
+  const host=pilot(body ? {realm:6,ships:false} : {}),wing=pilot();
   const messages=[];
+  let localShip;
+  if (mode==='command') {
+    for (const g of [host,wing]) {
+      const st=Port.ensureStarportState(g),ship=st.fleet[0];
+      st.orbitalStarportLevel=1;
+      assert(Port.refitShip(g,ship.uid,'command').ok);
+      assert(Port.refitShip(g,ship.uid,'screen').ok);
+      localShip=ship;
+    }
+  }
   function connect(g,id) {
     g.multiplayer={connected:true,isHost:id==='lead',playerId:id,hostId:'lead',roomCode:'outer',
       broadcastAction(game,kind,payload) {
@@ -257,7 +240,8 @@ seeded(103,()=>{
   connect(wing,'peer');
   const receive=(g,m)=>Space.handleCoopSpaceMessage(g,m.kind,m);
   const latest=kind=>messages.filter(m=>m.kind===kind).at(-1);
-  const sb=postFlight(host,'forge');
+  wing.multiplayer.remotePlayersById={lead:{id:'lead',appearance:{seed:7781}}};
+  const sb=postFlight(host,'forge',body);
   assert(receive(wing,latest('space_invite')));
   const joined=Space.joinCoopSpaceBattle(wing,wing.multiplayer.pendingSpaceInvite);
   assert(joined.ok);
@@ -268,6 +252,16 @@ seeded(103,()=>{
   assert(!joined.sb.front);
   assert(receive(wing,snapshot));
   assert.equal(joined.sb.front.id,'forge');
+  assert.equal(joined.sb.coop.hostFlagship.bodyFlight,body);
+  assert.equal(joined.sb.coop.hostFlagship.bodyActor,body ? wing.multiplayer.remotePlayersById.lead : null);
+  assert(!joined.sb.bodyFlight);
+  assert(!joined.sb.flagship.helm && !joined.sb.allies.some(a=>a.shipId),'guests do not launch their own fleet');
+  if (localShip) {
+    assert.equal(joined.sb.coop.hostFlagship.helm.id,'swift_corvette');
+    assert.equal(joined.sb.coop.hostFlagship.helm.mount,'screen');
+    joined.sb.flagship.hp=1;
+  }
+  Space.renderSpaceBattle(drawing,wing.canvas,wing);
   assert(!Front.syncFront(joined.sb,[1,0,0,0,0,0,0,[[NaN]],[]]));
   assert(!Front.controlPost(wing));
   const p=sb.front.stations[0],target=joined.sb.front.stations[0];
@@ -300,6 +294,10 @@ seeded(103,()=>{
   const current=wing.inv.credits;
   assert(!receive(wing,win));
   assert.equal(wing.inv.credits,current);
+  if (localShip) {
+    assert.equal(localShip.integrity,localShip.hull);
+    assert(!wing.starportIndustry.yardCredit);
+  }
 });
 console.log('[PASS] Joined gunner input, authoritative post damage, final snapshot and participant-only one-time reward');
 

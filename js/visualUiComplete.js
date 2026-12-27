@@ -1,3 +1,4 @@
+import { showPackPlans } from './fieldPack.js';
 // 《灵枢纪元：万象宗门》全面天工星盘图形化 UI 终章模块 (visualUiComplete.js)
 // 彻底统一剩余全部弹窗页签为「天工星盘 · 灵韵圆徽 · 底部检视舱」视觉体系：
 //   1. [E] 有限随身储物袋 (16/24/34/48 实体凹槽) & 宗门箱柜总仓 (物理箱柜容量 + 搬运门人联动)
@@ -168,10 +169,17 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   const whc = CoreOverhaul.getWarehouseCapacity(g);
 
   if (!ui._vcVaultFilter) ui._vcVaultFilter = 'all';
-  if (ui._vcShowEquipStrip === undefined) ui._vcShowEquipStrip = (tab === 'warehouse');
-  else if (tab === 'warehouse') ui._vcShowEquipStrip = true;
+  if (ui._vcEquipTab !== tab) {
+    ui._vcEquipTab = tab;
+    ui._vcShowEquipStrip = tab === 'warehouse';
+    ui._vcInvSelected = null;
+  }
 
   const nearStorage = CoreOverhaul.isPlayerNearStorage(g);
+  const distanceLabel = nearStorage.ok ? '仓库已连接' : nearStorage.remote ? '机港可收货' :
+    nearStorage.distTiles !== null ? '距仓 '+nearStorage.distTiles+' 格' : '行囊随身';
+  const acceptDeposit = nearStorage.ok || nearStorage.remote;
+  const showPlans=()=>{ui._vcInvSelected=null;ui._invSwapSourceIdx=null;ui.renderModal?.();};
   const transferBetweenPocketAndWarehouse = (itemId, direction, qty, quiet = false) => {
     const res = CoreRegistry.dispatchNetCommand(g, 'pouch:move', { itemId, direction, qty });
     if (!res.ok) {
@@ -220,7 +228,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   };
 
   const shell = document.createElement('div');
-  shell.className = 'v6-constellation-shell';
+  shell.className = 'v6-constellation-shell ls-field-pack';
 
   // ── A. 顶部天工星盘总控栏 ──
   const lubSec = Math.round(stCo?.lubricantTimer || 0);
@@ -229,12 +237,13 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   topBar.innerHTML = `
     <div class="v6-astro-era-pill">
       <span class="v6-astro-orb"></span>
-      <span>${nearStorage.remote ? '须弥远程取用' : nearStorage.ok ? '仓库已连接' : '远征中 · 仅可使用行囊'} · 灵币 <b class="mono">${getCredits(g).toLocaleString()}</b></span>
+      <span>${distanceLabel} · 灵币 <b class="mono">${getCredits(g).toLocaleString()}</b></span>
       <button type="button" class="btn-secondary btn-sm" id="vcToggleEquipStrip" style="padding:1px 8px;font-size:10.5px;">
         ${ui._vcShowEquipStrip ? '收起穿戴栏' : '掌门穿戴栏'}
       </button>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+      <button type="button" class="btn-secondary btn-sm" id="vcPackingList">整备单</button>
       <button type="button" class="btn-secondary btn-sm" id="vcLubricantBtn" title="消耗工业灵植/树脂/灵炭提炼机械灵油，全宗自动化产线速度 +30%">
         ${lubSec > 0 ? `机械灵油 +30% (${lubSec}s)` : '提炼灵油'}
       </button>
@@ -266,6 +275,11 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     g.syncBackpack?.();
     ui.renderModal?.();
   });
+  topBar.querySelector('#vcPackingList').addEventListener('click',showPlans);
+  const deposit=topBar.querySelector('#vcQuickDepositBtn');
+  deposit.disabled=!acceptDeposit;
+  deposit.textContent=nearStorage.remote?'机港寄回':'余料归仓';
+  if (!acceptDeposit) deposit.title='营地、箱子或仓库 7 格内可以归仓';
   shell.appendChild(topBar);
 
   // ── B. 同步 1–0 快捷栏星轨槽 (支持点选、互换、拖拽行囊物资直装) ──
@@ -316,17 +330,25 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     }
   }
 
-  // 默认选中检视对象
-  if (!ui._vcInvSelected) {
-    if (pocketItems.length > 0) {
-      ui._vcInvSelected = { source: 'pouch', type: 'item', id: pocketItems[0].id };
-    } else if (storedItems.length > 0) {
-      ui._vcInvSelected = { source: 'warehouse', type: 'item', id: storedItems[0].id };
-    } else if (bp[g.activeHotbar || 0]) {
-      const s0 = bp[g.activeHotbar || 0];
-      ui._vcInvSelected = { source: 'hotbar', hbIdx: g.activeHotbar || 0, type: s0.type, id: s0.id };
-    }
+  function keyboardItem(node,label) {
+    node.tabIndex=0;
+    node.setAttribute('role','button');
+    node.setAttribute('aria-label',label);
+    node.addEventListener('keydown',ev=>{
+      if (ev.key==='Enter' || ev.key===' ') {
+        ev.preventDefault();ev.stopPropagation();node.click();
+      }
+    });
   }
+  function inspect(target,selection) {
+    ui._vcInvSelected=selection;
+    for(const el of shell.querySelectorAll('.selected')) el.classList.remove('selected');
+    target.classList.add('selected');
+    g.audio?.play?.('click');
+    renderDock();
+    dock.scrollTop=0;
+  }
+
 
   for (let i = 0; i < 10; i++) {
     const entry = bp[i] || null;
@@ -379,6 +401,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         equipItemToHotbar('item', itemDrag, i);
       }
     });
+    if (entry) keyboardItem(slotEl,info?.name || entry.id);
     slotEl.addEventListener('click', () => {
       if (Number.isInteger(ui._invSwapSourceIdx) && ui._invSwapSourceIdx !== i) {
         g.swapBackpackSlots?.(ui._invSwapSourceIdx, i);
@@ -389,9 +412,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         return;
       }
       if (!entry) return;
-      ui._vcInvSelected = { source: 'hotbar', hbIdx: i, type: entry.type, id: entry.id };
-      g.audio?.play?.('click');
-      ui.renderModal?.();
+      inspect(slotEl,{ source:'hotbar', hbIdx:i, type:entry.type, id:entry.id });
     });
     slotEl.addEventListener('dblclick', () => {
       if (!entry) return;
@@ -408,7 +429,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   const splitGrid = document.createElement('div');
   splitGrid.className = 'vc-split-vault-grid';
 
-  // --- 左殿：随身储物袋（有限物理槽位 16 / 24 / 34 / 48 格） ---
+  // --- 左殿：随身储物袋（有限物理槽位 16 / 24 / 30 / 36 格） ---
   const leftPanel = document.createElement('div');
   leftPanel.className = 'vc-vault-panel pouch-panel';
 
@@ -439,8 +460,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       </svg>
       <div class="vc-vault-title-block">
         <div class="vc-vault-title">
-          <span>随身储物袋 · ${esc(ui, pu.pouchDef.name)}</span>
-          <span class="v6-dock-era-tag">${pu.maxSlots} 格上限</span>
+          <span>${esc(ui, pu.pouchDef.name)}</span>
         </div>
         <div class="vc-vault-sub">
           已占 <b class="mono" style="color:${pouchCol}">${pu.usedSlots} / ${pu.maxSlots}</b> 格 · 负重 <b class="mono">${pu.usedUnits} / ${pu.maxUnits}</b> 件
@@ -456,7 +476,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     upBtn.className = 'vc-pouch-upgrade-orb';
     const upIcon = pxUrl(g, 'beast_leather') || pxUrl(g, 'spirit_stone');
     upBtn.title = `升级为【${nextP.name}】（扩容至 ${nextP.maxSlots} 格 / ${nextP.maxUnits} 负重）\n所需材料：${nextCostTip}`;
-    upBtn.innerHTML = `${upIcon ? `<img src="${upIcon}" alt="" draggable="false" />` : '<span>◆</span>'}<span>扩容储物袋 → ${nextP.maxSlots}格</span>`;
+    upBtn.innerHTML = `${upIcon ? `<img src="${upIcon}" alt="" draggable="false" />` : '<span>◆</span>'}<span>扩容至 ${nextP.maxSlots}格</span>`;
     if (!canUpPouch && !g._devGodMode) upBtn.style.opacity = '0.8';
     upBtn.addEventListener('click', () => {
       CoreRegistry.dispatchNetCommand(g, 'pouch:upgrade', {});
@@ -464,18 +484,20 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     });
     upHost.appendChild(upBtn);
   } else {
-    upHost.innerHTML = '<span class="v6-unlock-pill ok">太虚须弥圆满 · 全图远程归仓</span>';
+    upHost.textContent=nearStorage.remote?'须弥戒 · 寄回':'须弥戒';
+    upHost.title='地表有通电机港时，可在任意地点寄回物资。取用仍需到仓旁。';
   }
   leftPanel.appendChild(leftHead);
 
   if (nextP) {
     const upCostRow = document.createElement('div');
+    upCostRow.className='ls-pack-cost';
     upCostRow.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:10.5px;color:#94a3b8;';
-    upCostRow.innerHTML = `<span>下阶【${esc(ui, nextP.name)}】耗材：</span>${costPillsHtml(ui, g, upgradeCost)}`;
+    upCostRow.innerHTML = `<span>${esc(ui, nextP.name)}</span>${costPillsHtml(ui, g, upgradeCost)}`;
     leftPanel.appendChild(upCostRow);
   }
 
-  // 渲染严格等于 pouchDef.maxSlots (16 / 24 / 34 / 48) 的物理凹槽网格！
+  // 渲染严格等于 pouchDef.maxSlots (16 / 24 / 30 / 36) 的物理凹槽网格！
   const pouchGrid = document.createElement('div');
   pouchGrid.className = 'vc-pouch-slot-grid';
   for (let idx = 0; idx < pu.maxSlots; idx++) {
@@ -486,6 +508,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       const u = pxUrl(g, item.id);
       cell.className = `vc-pouch-socket filled cat-${item.cat} ${isSelected ? 'selected' : ''}`;
       cell.draggable = true;
+      keyboardItem(cell,item.def.name+'，随身 '+item.qty);
       cell.title = `${item.def.name}（随身携带 ×${item.qty}）\n双击存入宗门仓 · 拖拽至上方 1-0 装入快捷栏`;
       cell.innerHTML = `
         <span class="vc-socket-idx">${idx + 1}</span>
@@ -498,9 +521,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         ev.dataTransfer.setData(POUCH_DRAG_MIME, item.id);
       });
       cell.addEventListener('click', () => {
-        ui._vcInvSelected = { source: 'pouch', type: 'item', id: item.id };
-        g.audio?.play?.('click');
-        ui.renderModal?.();
+        inspect(cell,{ source:'pouch', type:'item', id:item.id });
       });
       cell.addEventListener('dblclick', () => {
         transferBetweenPocketAndWarehouse(item.id, 'to_warehouse', item.qty);
@@ -571,7 +592,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
 
   const whRatio = Math.min(1, whc.usedUnits / Math.max(1, whc.maxUnits));
   const whCol = whc.isFull ? '#ef4444' : (whc.ratio >= 0.8 ? '#f59e0b' : '#38bdf8');
-  const builtStorageCount = (whc.chests || 0) + (whc.collectors || 0) + (whc.warehouses || 0);
+  const machineCount = g.logisticsDrones?.length || 0;
   const haulerCount = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.drafted && d.role !== 'soldier').length;
   const chestUrl = pxUrl(g, 'storage_chest');
   const collUrl = pxUrl(g, 'collector');
@@ -589,8 +610,8 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       </svg>
       <div class="vc-vault-title-block">
         <div class="vc-vault-title">
-          <span>宗门箱柜总仓</span>
-          <span class="v6-dock-era-tag">总仓容 已存 ${whc.usedUnits} / ${whc.maxUnits}</span>
+          <span>宗门仓库</span>
+          <span class="v6-dock-era-tag">${whc.usedUnits} / ${whc.maxUnits}</span>
         </div>
         <div class="vc-storage-blds-row">
           <span class="vc-storage-pill ${whc.chests > 0 ? 'active' : ''}">${chestUrl ? `<img src="${chestUrl}" alt="" />` : ''}木储物箱 ×${whc.chests}</span>
@@ -605,27 +626,22 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   `;
   rightPanel.appendChild(rightHead);
 
-  // 未建任何储物箱或仓容将满时：醒目图形化营造扩容横幅！
-  if (builtStorageCount === 0 || whc.ratio >= 0.85) {
-    const banner = document.createElement('div');
-    banner.className = `vc-wh-banner ${whc.isFull ? 'full-warn' : ''}`;
-    banner.innerHTML = `
-      <div class="vc-wh-banner-left">
-        ${chestUrl ? `<img src="${chestUrl}" alt="" draggable="false" />` : '<span>◆</span>'}
-        <div>
-          <b style="color:#fef08a;">${builtStorageCount === 0 ? '尚未营造实体储物箱（当前仅靠营地基础暂存 260 容）' : `宗门仓储即将满溢 (${whc.usedUnits}/${whc.maxUnits})`}</b>
-          <div style="color:#cbd5e1;font-size:10.5px;">随身袋满载后新掉落物资将留于地面，营造【原木储物箱】可扩容 +340/座并由门人自动搬运归仓！</div>
-        </div>
-      </div>
-      <button type="button" class="btn-primary btn-gold btn-sm" id="vcGoBuildChestBtn">去营造【木储物箱】扩容宗门物流</button>
-    `;
-    banner.querySelector('#vcGoBuildChestBtn')?.addEventListener('click', () => {
-      ui.openModal?.('build', 'factory');
-    });
-    rightPanel.appendChild(banner);
+  const expand=document.createElement('button');
+  expand.type='button';
+  expand.id='vcGoBuildChestBtn';
+  expand.className='btn-secondary btn-sm ls-expand-chest';
+  expand.title='建造原木储物箱，仓容增加 340。当前可存 '+Math.max(0,whc.maxUnits-whc.usedUnits)+' 件';
+  expand.textContent=whc.isFull?'仓满 · 扩建':'建箱 +340';
+  expand.onclick=()=>{ui.openModal?.('build','basic');};
+  rightHead.append(expand);
+  if (machineCount) {
+    const lane=document.createElement('span');
+    lane.className='vc-storage-pill active';
+    lane.textContent='灵机 '+g.logisticsDrones.filter(d=>d.state!=='idle').length+'/'+machineCount;
+    lane.title='忙碌架数 / 总数，回收地面散货 '+(stCo.stats?.recoveredCargo||0)+' 件';
+    rightHead.querySelector('.vc-storage-blds-row').append(lane);
   }
 
-  // 分类筛选胶囊 + 搜索框
   const filterBar = document.createElement('div');
   filterBar.className = 'vc-filter-pill-bar';
   const pillsWrap = document.createElement('div');
@@ -687,7 +703,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   const renderDock = () => {
     const sel = ui._vcInvSelected;
     if (!sel || !sel.id) {
-      dock.innerHTML = '<div class="v6-empty-hint">点击上方快捷栏、左侧随身储物袋或右侧宗门总仓中的任意物品，即可检视用途、装入快捷栏或调拨存取</div>';
+      showPackPlans(ui,dock,pxUrl);
       return;
     }
 
@@ -916,12 +932,31 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
 
     // 随身储物袋 <-> 宗门箱柜总仓 双向调拨按钮
     if (!isCurr) {
-      if (pQty > 0) {
-        addBtn(`存入宗门仓 (${pQty})`, 'btn-primary', () => transferBetweenPocketAndWarehouse(id, 'to_warehouse', pQty));
-      }
-      if (sQty > 0) {
-        const takeStep = Math.min(sQty, 10);
-        addBtn(`取出至随身袋 (×${takeStep})`, 'btn-secondary', () => transferBetweenPocketAndWarehouse(id, 'to_pocket', takeStep));
+      const store=sel.source!=='warehouse' && pQty>0 || !sQty;
+      const limit=store?pQty:sQty;
+      if (limit>0) {
+        const ctrl=document.createElement('div');
+        ctrl.className='ls-qty';
+        const n=document.createElement('input');
+        n.type='number';n.min=1;n.max=limit;n.step=1;
+        n.value=store?limit:Math.min(limit,10);
+        n.setAttribute('aria-label','调拨数量');
+        const bound=()=>Math.max(1,Math.min(limit,Math.floor(n.valueAsNumber || 1)));
+        n.onchange=()=>{n.value=bound();};
+        const option=(text,fn)=>{
+          const el=document.createElement('button');
+          el.type='button';el.textContent=text;el.onclick=fn;ctrl.append(el);
+          return el;
+        };
+        option('−',()=>{n.value=Math.max(1,bound()-1);});
+        ctrl.append(n);
+        option('+',()=>{n.value=Math.min(limit,bound()+1);});
+        option('半',()=>{n.value=Math.max(1,Math.floor(limit/2));});
+        option('全',()=>{n.value=limit;});
+        const move=option(store?'归仓':'装袋',()=>transferBetweenPocketAndWarehouse(id,store?'to_warehouse':'to_pocket',bound()));
+        move.disabled=store?!acceptDeposit:!nearStorage.ok;
+        if(move.disabled)move.title='请到仓库旁调拨';
+        btnHost.prepend(ctrl);
       }
     }
   };
@@ -949,6 +984,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       const node = document.createElement('div');
       node.className = `v6-vault-orb ${it.isCurrency ? 'done' : 'ready'} ${isSel ? 'selected' : ''}`;
       node.draggable = !it.isCurrency;
+      keyboardItem(node,it.def.name+'，仓内 '+it.qty);
       node.title = `${it.def.name}（宗门仓存 ×${it.qty}）${it.isCurrency ? '' : '\n双击或拖拽至左侧装入随身储物袋'}`;
       node.innerHTML = `
         <div class="v6-star-medallion" style="width:50px;height:50px;">
@@ -968,9 +1004,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         });
       }
       node.addEventListener('click', () => {
-        ui._vcInvSelected = { source: 'warehouse', type: 'item', id: it.id };
-        g.audio?.play?.('click');
-        ui.renderModal?.();
+        inspect(node,{ source:'warehouse', type:'item', id:it.id });
       });
       whStage.appendChild(node);
     }

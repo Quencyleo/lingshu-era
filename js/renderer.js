@@ -1,9 +1,11 @@
+import { drawHills } from './hillArt.js';
 import { titanPose } from './titanArt.js';
 import { riverEdgeMask, bridgeEdgeMask } from './waterwayArt.js';
 import { drawOutlands } from './vergeArt.js';
 import { drawFieldText } from './fieldSignals.js';
-import { drawArsenalGrip, drawFieldShot, drawDuelCue } from './armoryArt.js';
-import { drawSiegeLandmarks } from './siegeView.js';
+import { drawArsenalGrip, drawFieldShot, drawDuelCue, drawFlightBlade, drawFormGauge } from './armoryArt.js';
+import { formReadout } from './duelRealm.js';
+import { drawSiegeLandmarks, siegeDefenseSprite } from './siegeView.js';
 import { drawCavernTrials } from './cavernArt.js';
 import { isCavernChest } from './cavernTrials.js';
 import { tramOf, tramMoving } from './mineTram.js';
@@ -14,13 +16,14 @@ import { megastructurePowerRatio, visibleMegastructures } from './megastructures
 import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
+import { isOldTree, cupState, undergrowth } from './forestry.js';
 import { districtPaving } from './districtArt.js';
 import { groundPattern } from './meadowArt.js';
 import { animalPose, animalLift, recentPrints } from './wildlifeArt.js';
 import { encounterStride } from './encounterArt.js';
 import { trail } from './wildlife.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
-import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
+import { TILE_SIZE, FELLABLE_TREE_TYPES, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { showsBossBar } from './entities.js';
 import { drawLandmarks } from './landmarks.js';
@@ -36,6 +39,7 @@ import * as RealmPowersMod from './realmPowers.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as CharAppearance from './characterAppearance.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { warehouseCounts } from './coreOverhaul.js';
 import * as CombatAnim from './combatAnim.js';
 import { getToolSweepOffsets, getToolTier, resolveHarvestTarget, TOOL_REACH, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
@@ -1396,7 +1400,8 @@ export class PixelRenderer {
     // v3.5.0 权威供电冻结：工业断电或低于 25% 门槛时传送带动画彻底静止（绝不断电空转！）
     // 累计行程以格计，直段及弯轨分别按履片节距换算帧。
     const beltDistance = poweredIndustry ? elapsed * 1.65 * beltPowerState.industryRatio : 0;
-    const windFrame4 = Math.floor(elapsed * 7) % 4;
+    const clock = ((game.day || 1) - 1) * 96 + (game.timeOfDay || 0) * 4;
+    const windFrame = Math.floor(clock * 10) % 12;
     const powerRatio = game.power?.ratio ?? 1;
     const poweredOn = powerRatio >= 0.25;
     const a11y = game.a11y || {};
@@ -1997,6 +2002,11 @@ export class PixelRenderer {
           }
         }
 
+        if (world===game.worlds?.surface && game.forestry && !tile.resource && !selfRock) {
+          const stage=undergrowth(game,tile);
+          const prop=stage && this.sprites.props['woodland_'+stage];
+          if (prop) ctx.drawImage(prop,px+16-prop.drawW/2,py+32-prop.drawH,prop.drawW,prop.drawH);
+        }
         // 资源点（灵竹、古松、浆果灵草、矿脉与脉动原灵矿 + 接地接触阴影与日照方向影；跳过山体占位绝不重影！）
         if (tile.resource && !selfRock && !tile.resource.isMountainRock && tile.resource.type !== 'mountain_rock') {
           const res = tile.resource;
@@ -2008,7 +2018,7 @@ export class PixelRenderer {
           const seam = world.layerType === 'cavern' && strata(this.sprites.props,rType,world,tx,ty,tHash,fetchTile);
           const rSpr = seam || (rType === 'spirit_ore'
             ? (this.sprites.props[`spirit_ore_${animFrame4}`] || this.sprites.props.spirit_ore)
-            : (treeSprite(this.sprites.props, rType, tx, ty) || (isShroom ? this.sprites.props.wild_shroom : null)));
+            : (treeSprite(this.sprites.props,rType,tx,ty,game.seasonIdx,isOldTree(game,tile)) || (isShroom ? this.sprites.props.wild_shroom : null)));
 
           if (rType === 'spirit_ore') {
             const pulse = Math.sin(elapsed * 2.2 + tx + ty);
@@ -2112,7 +2122,7 @@ export class PixelRenderer {
             ctx.fillStyle = isShroom ? '#fef08a' : (rType === 'wild_herb' ? '#38f9d7' : '#fda4af');
             ctx.fillRect(px + 13, py + 5, 2, 2);
           }
-          if (tile.resource.hp < tile.resource.maxHp && !(rType === 'bamboo' || rType === 'pine' || rType === 'tree' || rType === 'spirit_tree')) {
+          if (tile.resource.hp < tile.resource.maxHp && !FELLABLE_TREE_TYPES.has(rType)) {
             this._drawHpBar(ctx, px + 4, py - 4, 24, tile.resource.hp / tile.resource.maxHp, '#e9c46a');
           }
           // 矿脉接近枯竭时才闪烁角标，井下小矿不沿用地表警戒线。
@@ -2290,7 +2300,7 @@ export class PixelRenderer {
               bSpr ||= this.sprites.buildings[b.id + '_' + frame] || this.sprites.buildings[b.id];
             } else if (b.id === 'wind_gen') {
               bSpr = (b.dormant && this.sprites.buildings.wind_gen_dormant) ||
-                this.sprites.buildings[`wind_gen_${b.dormant ? 0 : windFrame4}`] || this.sprites.buildings.wind_gen;
+                this.sprites.buildings[`wind_gen_${b.dormant ? 0 : windFrame}`] || this.sprites.buildings.wind_gen;
             } else if (b.id === 'tesla_turret') {
               const f = poweredOn ? animFrame4 : 0;
               bSpr = this.sprites.buildings[`tesla_turret_${f}`] || this.sprites.buildings.tesla_turret;
@@ -2302,8 +2312,21 @@ export class PixelRenderer {
             } else if (workshop) {
               bSpr = machineSprite(this.sprites.buildings, b, elapsed, inProduction, lowFx);
             } else if (b.id === 'drone_hub') {
-              const f = poweredOn ? animFrame2 : 0;
-              bSpr = this.sprites.buildings[`drone_hub_${f}`] || this.sprites.buildings.drone_hub;
+              const f = poweredOn && !b.dormant && b.opStatus !== 'no_power' ? Math.floor(clock*8) % 8 : 'dormant';
+              bSpr = this.sprites.buildings['drone_hub_'+f] || this.sprites.buildings.drone_hub;
+            } else if (b.id === 'research_bench') {
+              const f = game.research?.activeTechId && !b.dormant ? [0,1,2,3,2,1][Math.floor(clock*6) % 6] : 0;
+              bSpr = this.sprites.buildings['research_bench_'+f] || this.sprites.buildings.research_bench;
+            } else if ((b.id === 'storage_chest' || b.id === 'grand_warehouse') && !b.townOwned && !b.hostile) {
+              if (this._shelvesGame !== game || this._shelvesStock !== game.coreOverhaul ||
+                  Math.abs(elapsed - this._shelvesTime) > 0.28) {
+                const {ratio} = warehouseCounts(game);
+                this._shelvesGame = game;
+                this._shelvesStock = game.coreOverhaul;
+                this._shelvesTime = elapsed;
+                this._shelvesFill = Math.min(4,Math.max(0,Math.ceil(ratio * 4)));
+              }
+              bSpr = this.sprites.buildings[b.id+'_'+this._shelvesFill] || this.sprites.buildings[b.id];
             } else if (b.id === 'med_bed') {
               bSpr = this.sprites.buildings[`med_bed_${animFrame2}`] || this.sprites.buildings.med_bed;
             } else if (b.id === 'auto_door') {
@@ -2411,6 +2434,7 @@ export class PixelRenderer {
             }
 
             // 太初宗门大殿：登座统筹时的璀璨宗主金辉光环（兼容 3×3 真多格与老存档 1×1！）
+            if (world.operation) bSpr = siegeDefenseSprite(world,tile,this.sprites) || bSpr;
             const isPalace = b.id === 'sect_palace' || b.id === 'palace';
             const isLegacy1x1Palace = isPalace && !isMultiTile;
             const seatedHere = isPalace && !!game.player?.seatedAtPalace;
@@ -3297,6 +3321,7 @@ export class PixelRenderer {
 
     drawables.sort((a, b) => a.y - b.y);
 
+    if (game.hillSigils?.target) drawHills(ctx,game,this.sprites);
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'tall_prop') this._drawTallProp(ctx, game, item, elapsed, lowFx);
@@ -3685,6 +3710,7 @@ export class PixelRenderer {
       ctx.save();
       ctx.setTransform(eff, 0, 0, eff, worldTx, worldTy);
       drawBearing(ctx, game);
+      if (game.hillSigils?.target) drawHills(ctx,game,this.sprites,true);
       ctx.restore();
     }
 
@@ -3845,6 +3871,13 @@ export class PixelRenderer {
 
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰；遇顶中门人头像条自动下移至 y=78 避让！）
     drawFieldText(ctx, game, this, W, H, stripCanvasEmoji);
+    if (p?.realm > 0 && !p.downed && game.controlMode === 'rpg' && game.mouse &&
+        !game.hasBlockingModal && !game.ui?.currentModal && !game.ui?.radialWheelOpen && !game.activeEvent &&
+        !game.npcDialogueOpen && !game.buildSelection && !game.activeZoneTool && !game.boxSelect &&
+        !game.fishing?.active && !game.fishingMini?.active && !p.inVehicleId && !game._gunnerVehiclePeer &&
+        game.getActiveSlot?.()?.type === 'weapon') {
+      drawFormGauge(ctx,this.sprites,formReadout(game),game.mouse.x,game.mouse.y,W,H);
+    }
     this._renderBossHealthBar(ctx, currentEnemies, W, dt, elapsed, game);
 
     // 6.2 v3.2 右中/右上霸气像素连斩计数器（带弹性缩放与渐隐能量条，0 遮挡！）
@@ -4505,7 +4538,7 @@ export class PixelRenderer {
       if (canopyAlpha < 1) ctx.globalAlpha = canopyAlpha;
       if (shaking) {
         ctx.translate(px + 16, py + TILE_SIZE);
-        ctx.rotate(Math.max(-0.52, Math.min(0.52, osc * 0.12 + physSway)));
+        ctx.rotate(Math.max(-0.52, Math.min(0.52, osc * 0.055 + physSway)));
         ctx.translate(-(px + 16), -(py + TILE_SIZE));
         ctx.drawImage(rSpr, dx + Math.round(osc * 2), dy, w, h);
         if (flashing) {
@@ -4549,6 +4582,21 @@ export class PixelRenderer {
       ctx.drawImage(rSpr, dx, dy, w, h);
     }
 
+    if (FELLABLE_TREE_TYPES.has(rType)) {
+      const props=this.sprites.props;
+      if (rSpr._emissiveCanvas && !shaking && Math.abs(physSway)<.004)
+        this._enqueueEmissive?.(rSpr,dx,dy,w,h,canopyAlpha);
+      if (res.hp<res.maxHp) {
+        const stage=Math.min(2,Math.floor((1-res.hp/res.maxHp)*3));
+        const left=tile._cutFace!==-1;
+        const scar=props['woodland_cut_'+(left?'left_':'right_')+('abc'[stage])];
+        if (scar) ctx.drawImage(scar,px+16+(left?-1:1)*(2-stage)-scar.drawW/2,py+14,scar.drawW,scar.drawH);
+      }
+      const status=cupState(game,tile);
+      const cup=status && props['woodland_cup_'+status];
+      if (cup) ctx.drawImage(cup,px+6,py+4,cup.drawW,cup.drawH);
+      return;
+    }
     if (res.hp < res.maxHp) {
       this._drawHpBar(ctx, px + 4, Math.min(py - 4, dy + 4), 24, res.hp / res.maxHp, '#e9c46a');
     }
@@ -5166,24 +5214,9 @@ export class PixelRenderer {
       const angle = Number.isFinite(ft.angle) ? ft.angle : (dir * prog * prog * 1.48); // 0° -> 85° 重力加速倾倒！
       const fadeA = prog > 0.76 ? Math.max(0, (1 - prog) / 0.24) : 1;
       const rType = ft.type || ft.kind || ft.resourceType || 'pine';
-      const spr = treeSprite(this.sprites.props, rType, ft.tx ?? Math.floor(fx / TILE_SIZE), ft.ty ?? Math.floor((fy - 8) / TILE_SIZE)) || this.sprites.props?.pine;
+      const spr = treeSprite(this.sprites.props,rType,ft.tx??Math.floor(fx/TILE_SIZE),ft.ty??Math.floor((fy-8)/TILE_SIZE),game.seasonIdx,ft.old) || this.sprites.props?.pine;
 
-      // 1) 树根残桩 / 切口竹桩（倾倒瞬间保留新鲜木心/竹节断面）
-      ctx.globalAlpha = fadeA * 0.92;
-      if (rType === 'bamboo') {
-        for (const ox of [-5, 0, 5]) {
-          ctx.fillStyle = '#1b4735';
-          ctx.fillRect(Math.floor(fx + ox - 1), Math.floor(fy - 5), 3, 5);
-          ctx.fillStyle = '#e4e8b5';
-          ctx.fillRect(Math.floor(fx + ox - 1), Math.floor(fy - 5), 3, 2);
-        }
-      } else {
-        ctx.fillStyle = '#3b2214';
-        ctx.fillRect(Math.floor(fx - 5), Math.floor(fy - 5), 10, 5);
-        ctx.fillStyle = '#d1a36b';
-        ctx.fillRect(Math.floor(fx - 4), Math.floor(fy - 5), 8, 2);
-      }
-
+      // 残桩由地表林地画一次。已改铺地板、田地的旧址不再叠画假树桩。
       // 2) 随倾倒拉长的地面倒影
       if (!lowFx) {
         const shLen = 14 + prog * 24;
@@ -5206,7 +5239,7 @@ export class PixelRenderer {
 
       // 4) 倾倒过程抖落 5 枚飘舞像素绿叶 + 触地扬尘
       if (!lowFx) {
-        const isBam = rType === 'bamboo';
+        const leaf=this.sprites.props.woodland_leaf, chip=this.sprites.props.woodland_chip;
         for (let k = 0; k < 5; k++) {
           const lp = Math.max(0, Math.min(1, prog * 1.25 - k * 0.08));
           if (lp <= 0) continue;
@@ -5214,15 +5247,15 @@ export class PixelRenderer {
           const lx = fx + dir * (6 + lp * 22 + k * 3.5) + swayL;
           const ly = fy - 24 * (1 - lp * 0.85) + Math.sin(lp * Math.PI) * -6 + k * 2.5;
           ctx.globalAlpha = fadeA * (1 - lp * 0.55);
-          ctx.fillStyle = k % 2 === 0 ? (isBam ? '#6a9e6d' : '#4a7a52') : '#88b57d';
-          ctx.fillRect(Math.floor(lx), Math.floor(ly), 3, 2);
+          if (leaf) ctx.drawImage(leaf,Math.round(lx),Math.round(ly),leaf.drawW,leaf.drawH);
         }
         if (prog > 0.72) {
           const dustP = (prog - 0.72) / 0.28;
           ctx.globalAlpha = (1 - dustP) * 0.55;
-          ctx.fillStyle = '#d6d0be';
-          ctx.fillRect(Math.floor(fx + dir * 24 - 6 * dustP), Math.floor(fy - 3 - dustP * 5), 5, 3);
-          ctx.fillRect(Math.floor(fx + dir * 18 + 5 * dustP), Math.floor(fy - 2 - dustP * 4), 4, 2);
+          if (chip) for (let n=0;n<3;n++) {
+            ctx.drawImage(chip,Math.round(fx+dir*(23+10*n+dustP*(6+n*5))),
+              Math.round(fy-5-(n+1)*Math.sin(dustP*Math.PI)*5),chip.drawW,chip.drawH);
+          }
         }
       }
     }
@@ -5486,7 +5519,7 @@ export class PixelRenderer {
     const canWalkWater = typeof RealmPowersMod.canPlayerWalkOnWater === 'function'
       ? RealmPowersMod.canPlayerWalkOnWater(game)
       : rawRealm >= 4;
-    const isSwordFlight = !p.downed && !mount && !!p.swordFlight;
+    const isSwordFlight = !p.downed && !mount && rawRealm >= 4 && p.swordFlight === true;
     const isWaterWalking = !p.downed && !mount && !isSwordFlight && canWalkWater && pTile?.ground === 'water';
     const sovState = typeof RealmPowersMod.getSovereignAuraState === 'function'
       ? RealmPowersMod.getSovereignAuraState(game)
@@ -5549,24 +5582,7 @@ export class PixelRenderer {
       if (!this._a11y?.lowFx) {
         this._drawGlowTex(ctx, 'jadeCyan', p.x, swY, 24, 0.28);
       }
-      ctx.save();
-      ctx.translate(Math.floor(p.x), Math.floor(swY));
-      ctx.rotate(swAng);
-      // 剑身暗墨轮廓 + 青玉剑刃 + 银白剑脊 + 鎏金护手剑柄
-      ctx.fillStyle = '#09141c';
-      ctx.fillRect(-15, -3, 30, 6);
-      ctx.fillRect(15, -2, 3, 4);
-      ctx.fillStyle = '#38e8cb';
-      ctx.fillRect(-10, -2, 24, 4);
-      ctx.fillRect(14, -1, 3, 2);
-      ctx.fillStyle = '#e8fdf9';
-      ctx.fillRect(-8, -1, 22, 2);
-      ctx.fillStyle = '#e6c36a';
-      ctx.fillRect(-11, -4, 3, 8);
-      ctx.fillRect(-15, -1, 4, 2);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-16, -2, 2, 4);
-      ctx.restore();
+      drawFlightBlade(ctx, this.sprites, p, p.x, swY, swAng);
     } else if (isWaterWalking) {
       const lowFx = !!this._a11y?.lowFx;
       const wPh1 = (elapsed * 1.15) % 1;
@@ -5824,8 +5840,9 @@ export class PixelRenderer {
     }
 
     // 御剑术 / 量子诛仙剑：身周悬浮旋转飞剑阵（绘制在角色后侧半圈）
-    if (weaponDef.type === 'magic' && !p.downed) {
-      this._drawOrbitingFlyingSwords(ctx, p, weaponDef, elapsed);
+    const hasOrbit = weaponDef.id === 'flying_sword' || weaponDef.id === 'quantum_saber';
+    if (hasOrbit && !p.downed) {
+      this._drawOrbitingFlyingSwords(ctx, p, weaponDef, elapsed, isSwordFlight);
     }
 
     // v3.3.0 活体世界 #4：筑基蓄力挥剑【青莲气环】 (player.chargeRatio > 0.15)
@@ -5862,9 +5879,9 @@ export class PixelRenderer {
     const pDir = (pRig.active && pRig.facingDir)
       ? pRig.facingDir
       : (p.facingDir || CombatAnim.angleToCardinalDir(faceAng, 'south'));
-    const walkFrame = isMoving ? (Math.floor(walkAnim * 2.4) & 3) : 0;
+    const walkFrame = isMoving && !isSwordFlight ? (Math.floor(walkAnim * 2.4) & 3) : 0;
     const isToolAction = !isDowned && act && (act.kind === 'mine' || act.kind === 'chop' || act.kind === 'hoe' || act.kind === 'plant' || act.kind === 'water' || act.kind === 'harvest');
-    const hasDynamicHandEquip = !isDowned && (isToolAction || weaponDef.type === 'melee' || weaponDef.type === 'ranged');
+    const hasDynamicHandEquip = !isDowned && (isToolAction || hasOrbit || this._hasHeldGrip(weaponDef));
     const charPlayerSpr = CharAppearance.getCharacterMapSprite(p, walkFrame, {
       isPlayer: true,
       dir: pDir,
@@ -5882,7 +5899,7 @@ export class PixelRenderer {
     const drawPx = p.x + leanX + hitJoltX + (pRig.offsetX || 0);
     const drawPy = p.y + leanY + (pRig.offsetY || 0);
     const weaponOffsetY = offsetY + leanY - (ph > 48 ? 4 : 0);
-    const showHeldWeapon = !isDowned && !isToolAction && (weaponDef.type === 'melee' || weaponDef.type === 'ranged');
+    const showHeldWeapon = hasDynamicHandEquip && !hasOrbit && !isToolAction;
     const drawWeaponBehind = showHeldWeapon && pDir === 'north' && !(p.atkCd > 0);
 
     // 面北待机/背身行走时，佩剑/法器先绘制于背影后方，避免贴在后脑/后背之上穿帮
@@ -6079,7 +6096,7 @@ export class PixelRenderer {
     ctx.save();
     ctx.translate(Math.round((p.x + leanX + anchorDx) * 2) * 0.5, Math.round((p.y + offsetY + anchorDy) * 2) * 0.5);
 
-    if (drawArsenalGrip(ctx, this.sprites, wDef, ang, atkRatio, p.comboCount || 0, elapsed)) {
+    if (drawArsenalGrip(ctx, this.sprites, wDef, ang, atkRatio, p.comboCount || 0, elapsed, anchorDx)) {
       ctx.restore();
       return;
     }
@@ -6332,29 +6349,26 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  _drawOrbitingFlyingSwords(ctx, p, wDef, elapsed) {
-    const isQuantum = wDef.id === 'quantum_saber';
-    const bladeCol = isQuantum ? '#c084fc' : '#38f9d7';
-    const coreCol  = isQuantum ? '#f5d0fe' : '#ffffff';
-    const attacking = p.atkCd > 0;
+  _hasHeldGrip(w) {
+    return !!w && (w.type === 'melee' || w.type === 'ranged' || !!(w.pattern && this.sprites?.items?.[w.id]?._grip));
+  }
 
-    for (let i = 0; i < 3; i++) {
-      const orbit = elapsed * 2.6 + (i * Math.PI * 2) / 3;
-      const sx = p.x + Math.cos(orbit) * 20;
-      const sy = p.y - 6 + Math.sin(orbit) * 11;
-      const dir = attacking ? (p.facing || 0) : (orbit + Math.PI / 2);
-
+  _drawOrbitingFlyingSwords(ctx, p, wDef, elapsed, flying) {
+    const single = wDef.id === 'quantum_saber';
+    const blade = this.sprites.items?.[single ? 'quantum_saber' : 'forge_wing'];
+    if (!blade) return;
+    const attack = p.atkCd > 0 || p.swingTimer > 0;
+    const count = single ? 1 : 3;
+    const size = single ? 26 : 20;
+    const lift = flying ? -10 + Math.sin(elapsed * 5.2) * 2.2 : 0;
+    for (let i = 0; i < count; i++) {
+      const orbit = elapsed * 2.6 + i * 2 * Math.PI / count;
+      const dir = attack ? (p.facing || 0) : orbit + Math.PI * 0.5;
       ctx.save();
-      ctx.translate(Math.floor(sx), Math.floor(sy));
-      ctx.rotate(dir);
-      ctx.fillStyle = '#090e16';
-      ctx.fillRect(-7, -3, 15, 5);
-      ctx.fillStyle = '#e9c46a';
-      ctx.fillRect(-6, -2, 3, 3);
-      ctx.fillStyle = bladeCol;
-      ctx.fillRect(-3, -2, 10, 3);
-      ctx.fillStyle = coreCol;
-      ctx.fillRect(-2, -1, 8, 1);
+      ctx.translate(Math.round(p.x + Math.cos(orbit) * 21), Math.round(p.y - 6 + lift + Math.sin(orbit) * 11));
+      ctx.rotate(dir + Math.PI / 4);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(blade, -size / 2, -size / 2, size, size);
       ctx.restore();
     }
   }
@@ -9965,7 +9979,7 @@ export class PixelRenderer {
 
   // ===== 灵能物流无人机编队（高空巡航 + 尾迹 + 12×12 搬运道具图标）=====
   _renderLogisticsDrones(ctx, game, elapsed, lightSources) {
-    const dFrame = Math.floor(elapsed * 12) % 2;
+    const dFrame = Math.floor(elapsed * 12) % 4;
     const dSpr = this.sprites.units[`drone_${dFrame}`] || this.sprites.units.drone;
     if (!dSpr) return;
 
@@ -9996,11 +10010,11 @@ export class PixelRenderer {
       // 携载物品（12×12 迷你像素图标 + 牵引青光丝，兼容 carryItem / carrying / item）
       const cargo = dr.carryItem || dr.carrying || dr.item || dr.cargo || null;
       if (cargo) {
-        ctx.fillStyle = 'rgba(56, 249, 215, 0.45)';
-        ctx.fillRect(Math.floor(dx - 1), Math.floor(dy + 6), 2, 5);
+        const sling = this.sprites.units.drone_sling;
+        if (sling) ctx.drawImage(sling,Math.floor(dx - 10),Math.floor(dy + 5),20,18);
         const iSpr = this.sprites.items[cargo] || this.sprites.items.iron_ore;
         if (iSpr) {
-          ctx.drawImage(iSpr, Math.floor(dx - 6), Math.floor(dy + 8), 12, 12);
+          ctx.drawImage(iSpr, Math.floor(dx - 7), Math.floor(dy + 7), 14, 14);
         }
         if ((dr.carryCount || 1) > 1) {
           ctx.fillStyle = '#090e16';
@@ -10013,7 +10027,7 @@ export class PixelRenderer {
       }
 
       // 无人机本体 (16×16 -> 18×18)
-      ctx.drawImage(dSpr, Math.floor(dx - 9), Math.floor(dy - 9), 18, 18);
+      ctx.drawImage(dSpr, Math.floor(dx - 15), Math.floor(dy - 10), 30, 19);
       lightSources.push({ x: dx, y: dy, r: 44, color: 'rgba(56,249,215,0.14)' });
     }
     ctx.restore();
@@ -13716,7 +13730,9 @@ export class PixelRenderer {
           const iy=y-Math.round(t<1?arc:lowFx?0:Math.sin(elapsed*4+angle));
           this._drawPixelShadow(ctx,x,y+3,14,4);
           const sprite=this.sprites.getItemSprite?.(drop.itemId) || this.sprites.items?.[drop.itemId] || this.sprites.items?.field_logistics;
-          if (sprite)ctx.drawImage(sprite,x-9,iy-16,18,18);
+          const log=drop.itemId==='wood' && this.sprites.props?.woodland_log_c;
+          if (log) ctx.drawImage(log,x-log.drawW/2,iy-log.drawH+2,log.drawW,log.drawH);
+          else if (sprite)ctx.drawImage(sprite,x-9,iy-16,18,18);
           if (drop.qty>1) {
             ctx.font='bold 9px monospace';
             ctx.textAlign='right';
@@ -13789,11 +13805,13 @@ export class PixelRenderer {
       if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
       if (dr.layer && dr.layer !== curLayer) continue;
 
+      if (dr.timber && dr.age<.62) continue;
+      const timber=dr.itemId==='wood' && (dr.timber || dr.felledLog) && this.sprites.props?.['woodland_log_'+(dr.qty>2?'c':dr.qty===2?'b':'a')];
       const rar = dr.rarity || dr.tier || 'common';
       const st = RARITY_STYLES[rar] || RARITY_STYLES.common;
       const col = dr.color || st.col;
       const z = Math.max(0, Number.isFinite(dr.z) ? dr.z : (Number.isFinite(dr.height) ? dr.height : 0));
-      const hover = z <= 0.5 ? Math.sin(elapsed * 5.2 + i * 1.3) * 2.2 : 0;
+      const hover = !timber && z <= 0.5 ? Math.sin(elapsed * 5.2 + i * 1.3) * 2.2 : 0;
       const ix = Math.floor(dr.x);
       const iy = Math.floor(dr.y - z - hover);
       const isMag = !!(dr.magnetizing || dr.pulling || dr.attracted);
@@ -13805,7 +13823,7 @@ export class PixelRenderer {
 
       // 稀有度冲天光柱（非普通品落地后闪耀，一眼辨识神兵/稀珍爆装！）
       const beamH = Number.isFinite(dr.pillarHeight) ? dr.pillarHeight : st.beamH;
-      if (!lowFx && beamH >= 16 && !isMag) {
+      if (!timber && !lowFx && beamH >= 16 && !isMag) {
         const pulse = 0.72 + 0.28 * Math.sin(elapsed * 4.5 + i);
         const bw = Math.max(6, st.beamW || 8);
         const bg = ctx.createLinearGradient(ix, dr.y + 2, ix, dr.y - beamH);
@@ -13860,7 +13878,7 @@ export class PixelRenderer {
       const loose = spr?.isHarvestIcon === true;
       const iconSz = isCarcassDrop || loose ? 20 : (dr.fromHarvest ? 18 : 16);
       const halfSz = iconSz >> 1;
-      if (dr.fromHarvest && !isMag && z <= 0.5) {
+      if (!timber && dr.fromHarvest && !isMag && z <= 0.5) {
         const ringAlpha = 0.24 + 0.12 * Math.sin(elapsed * 4.2 + i);
         ctx.strokeStyle = `rgba(233, 196, 106, ${ringAlpha.toFixed(3)})`;
         ctx.lineWidth = 1;
@@ -13869,11 +13887,13 @@ export class PixelRenderer {
         ctx.stroke();
       }
       // 新收获物已有选择性描边，保留落地投影与光柱，让实际轮廓透出。
-      if (!loose) {
+      if (!timber && !loose) {
         ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : (dr.fromHarvest ? 'rgba(18, 22, 28, 0.28)' : `rgba(${st.rgb}, 0.32)`);
         ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       }
-      if (spr) {
+      if (timber) {
+        ctx.drawImage(timber,ix-timber.drawW/2,iy-timber.drawH+4,timber.drawW,timber.drawH);
+      } else if (spr) {
         ctx.drawImage(spr, ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       } else {
         ctx.fillStyle = '#090e16'; ctx.fillRect(ix - 5, iy - 11, 10, 10);
@@ -13915,14 +13935,17 @@ export class PixelRenderer {
     const rpDir = (rRig.active && rRig.facingDir)
       ? rRig.facingDir
       : (rp.facingDir || CombatAnim.angleToCardinalDir(facing, 'south'));
-    const walkFrame = moving ? (Math.floor(walkPhase * 1.1) & 3) : 0;
-    const weaponDef = (rp.weapon && EQUIPMENT[rp.weapon]) ? EQUIPMENT[rp.weapon] : null;
-    const hasWeapon = !isDowned && Boolean(weaponDef && (weaponDef.type === 'melee' || weaponDef.type === 'ranged'));
+    const flying = rp.swordFlight === true && rp.realm >= 4 && !rp.vehicle && !isDowned;
+    const lift = flying ? -10 + Math.sin(elapsed * 5.2) * 2.2 : 0;
+    const walkFrame = moving && !flying ? (Math.floor(walkPhase * 1.1) & 3) : 0;
+    const weaponDef = Object.hasOwn(EQUIPMENT.weapons, rp.weapon) ? EQUIPMENT.weapons[rp.weapon] : null;
+    const hasOrbit = !isDowned && (weaponDef?.id === 'flying_sword' || weaponDef?.id === 'quantum_saber');
+    const hasWeapon = !isDowned && !hasOrbit && this._hasHeldGrip(weaponDef);
 
     const charSpr = CharAppearance.getCharacterMapSprite(rp, walkFrame, {
       isPlayer: true,
       dir: rpDir,
-      ...(hasWeapon ? { weaponKind: 'none' } : {}),
+      ...(hasWeapon || hasOrbit ? { weaponKind: 'none' } : {}),
     });
     const dirFallbackSpr = !charSpr ? this.sprites.getDirectionalUnitSprite?.('player', rpDir) : null;
     const spr = charSpr || dirFallbackSpr || this.sprites.units.player || this.sprites.units.disciple;
@@ -13942,7 +13965,7 @@ export class PixelRenderer {
         const ptCharSpr = CharAppearance.getCharacterMapSprite(rp, 0, {
           isPlayer: true,
           dir: ptDir,
-          ...(hasWeapon ? { weaponKind: 'none' } : {}),
+          ...(hasWeapon || hasOrbit ? { weaponKind: 'none' } : {}),
         });
         const ptDirFallback = !ptCharSpr ? this.sprites.getDirectionalUnitSprite?.('player', ptDir) : null;
         const ptSpr = ptCharSpr || ptDirFallback || spr;
@@ -13952,7 +13975,7 @@ export class PixelRenderer {
         const ptHalfW = Math.round(ptW * 0.5);
         const ptFootPad = ptH > 36 ? 3 : 0;
         ctx.save();
-        ctx.translate(snapWorldCoord(dtPt.x, ptSpr), snapWorldCoord(dtPt.y + 10, ptSpr));
+        ctx.translate(snapWorldCoord(dtPt.x, ptSpr), snapWorldCoord(dtPt.y + 10 + lift, ptSpr));
         if (!ptIs4Dir) ctx.scale(faceLeft ? -1 : 1, 1);
         this._drawHitFlashSprite(ctx, ptSpr, -ptHalfW, -ptH + ptFootPad, ptW, ptH, auraCol, a);
         ctx.restore();
@@ -13971,7 +13994,12 @@ export class PixelRenderer {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    const offsetY = -24 + bob + (rp.sneaking ? 2 : 0);
+    if (flying) {
+      const angle = moving ? Math.atan2(rp.vy || 0, rp.vx || 0) : (faceLeft ? Math.PI : 0);
+      drawFlightBlade(ctx, this.sprites, rp, rp.x, rp.y + 12 + lift, angle);
+    }
+    if (hasOrbit) this._drawOrbitingFlyingSwords(ctx, rp, weaponDef, elapsed, flying);
+    const offsetY = -24 + (flying ? lift : bob) + (rp.sneaking ? 2 : 0);
     const drawRx = rp.x + (rRig.offsetX || 0);
     const drawRy = rp.y + (rRig.offsetY || 0);
     const drawY = Math.floor(drawRy + offsetY);
@@ -14067,7 +14095,7 @@ export class PixelRenderer {
       const a0 = sAng - 1.05 + frac * 0.7;
       const a1 = sAng + 0.95;
       ctx.save();
-      ctx.translate(Math.floor(rp.x), Math.floor(rp.y - 4));
+      ctx.translate(Math.floor(rp.x), Math.floor(rp.y - 4 + lift));
       ctx.strokeStyle = auraCol;
       ctx.lineWidth = 7;
       ctx.globalAlpha = (1 - frac) * 0.45;

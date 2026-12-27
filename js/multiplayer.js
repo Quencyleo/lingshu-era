@@ -570,7 +570,7 @@ function upsertRemotePlayer(mp, p) {
       weapon: typeof p.weapon === 'string' ? p.weapon : 'sword',
       armor: typeof p.armor === 'string' ? p.armor : null,
       relic: typeof p.relic === 'string' ? p.relic : null,
-      swordFlight: !!p.swordFlight,
+      swordFlight: p.swordFlight === true && p.realm >= 4 && !p.downed && !p.vehicle,
       vehicle: p.vehicle || null,
       sneaking: !!p.sneaking,
       dashing: !!p.dashing,
@@ -687,7 +687,7 @@ function upsertRemotePlayer(mp, p) {
     if (typeof p.weapon === 'string') rp.weapon = p.weapon;
     if (p.armor !== undefined) rp.armor = typeof p.armor === 'string' ? p.armor : null;
     if (p.relic !== undefined) rp.relic = typeof p.relic === 'string' ? p.relic : null;
-    if (p.swordFlight !== undefined) rp.swordFlight = !!p.swordFlight;
+    if (p.swordFlight !== undefined) rp.swordFlight = p.swordFlight === true;
     if (typeof p.realmRunId === 'string') rp.realmRunId = p.realmRunId;
     if (typeof p.realmNodeId === 'string') rp.realmNodeId = p.realmNodeId;
     rp.vehicle = p.vehicle || null;
@@ -699,6 +699,7 @@ function upsertRemotePlayer(mp, p) {
         rp.reviveProgress = 0;
       }
     }
+    if (rp.downed || rp.vehicle || rp.realm < 4) rp.swordFlight = false;
     if (Number.isFinite(Number(p.downedTimer))) {
       rp.downedTimer = rp.downed ? Math.max(0, Number(p.downedTimer)) : 0;
     }
@@ -2615,6 +2616,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       if (!verifyActionWorldIdentity(game, mp, payload)) return;
       if (rp) {
         rp.downed = payload.downed !== false;
+        if (rp.downed) rp.swordFlight = false;
         rp.downedTimer = rp.downed ? Math.max(0, Number(payload.downedTimer ?? 25)) : 0;
         rp.reviveProgress = 0;
         if (rp.downed) rp.anim = 'downed';
@@ -3558,7 +3560,8 @@ export function updateMultiplayer(game, rawDt = 0.016) {
       }
     }
 
-    const sig = `${x},${y},${facing},${facingDir},${anim},${layer},${hp},${weapon},${dashing ? 1 : 0},${downed ? 1 : 0},${comboCount},${strikeSeq},${hurtSeq},${activeVeh?.id || ''},${gunnerVehicleId || ''}`;
+    const swordFlight = p.swordFlight === true && p.realm >= 4 && !downed && !activeVeh && !inSpace && !inRealm;
+    const sig = `${x},${y},${facing},${facingDir},${anim},${layer},${hp},${weapon},${p.realm},${swordFlight ? 1 : 0},${dashing ? 1 : 0},${downed ? 1 : 0},${comboCount},${strikeSeq},${hurtSeq},${activeVeh?.id || ''},${gunnerVehicleId || ''}`;
     if (apChanged || sig !== mp._lastSentSig || mp._idleAcc >= IDLE_HEARTBEAT_INTERVAL) {
       mp._lastSentSig = sig;
       mp._idleAcc = 0;
@@ -3578,7 +3581,7 @@ export function updateMultiplayer(game, rawDt = 0.016) {
         weapon,
         armor: p.armor || null,
         relic: p.relic || null,
-        swordFlight: !!p.swordFlight,
+        swordFlight,
         sneaking,
         dashing,
         downed,

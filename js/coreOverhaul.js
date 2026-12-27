@@ -1,7 +1,8 @@
+import { tickSigils } from './hillSigils.js';
 // 《灵枢纪元》v6.0.0 Milestone 1 —— 核心循环重铸引擎
 // 1) 十小时指数修仙曲线 + 四维破境门槛（灵气/丹药/核心/宗门基建）+ 刷低阶怪衰减
 // 2) 金丹御剑穿山越海（越山岩/水面/城墙）+ 化神肉身横渡虚空（零耗气/直赴轨道）
-// 3) 真实个人行囊格位与负重上限（16→24→34→48格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
+// 3) 真实个人行囊格位与负重上限（16→24→30→36格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
 // 4) 作物四大刚需用途矩阵（灵膳修炼倍率 / 炼丹破境灵草 / 工业灵油润滑 / 茶酒士气商贸）
 
 import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
@@ -193,14 +194,14 @@ export const POUCH_TIERS = Object.freeze([
     desc: '以兽皮与灵丝缝制的初阶储物袋，扩容至 24 格 / 480 件负重。',
   }),
   Object.freeze({
-    tier: 2, id: 'pouch_qiankun', name: '玄纹乾坤囊', maxSlots: 34, maxUnits: 1200,
+    tier: 2, id: 'pouch_qiankun', name: '玄纹乾坤囊', maxSlots: 30, maxUnits: 640,
     cost: Object.freeze({ iron: 16, leather: 12, spirit_stone: 14 }),
-    desc: '铭刻缩地阵纹的乾坤法囊，扩容至 34 格 / 1,200 件负重。',
+    desc: '铭刻缩地阵纹的乾坤法囊，扩容至 30 格 / 640 件负重。',
   }),
   Object.freeze({
-    tier: 3, id: 'pouch_xumi', name: '太虚须弥戒', maxSlots: 48, maxUnits: 3600,
+    tier: 3, id: 'pouch_xumi', name: '太虚须弥戒', maxSlots: 36, maxUnits: 860,
     cost: Object.freeze({ chip: 6, spirit_stone: 36, realm_core: 1 }),
-    desc: '内蕴洞天芥子的高阶须弥戒，扩容至 48 格 / 3,600 件负重，并支持全图远程一键归仓！',
+    desc: '36 格 / 860 件负重。地表有通电机港时可远程归仓。取物与补给仍需到仓。',
   }),
 ]);
 
@@ -306,9 +307,13 @@ export function packStartingSupplies(game) {
   reconcilePocketAndStorage(game);
   const st = ensureCoreOverhaulState(game);
   if (Object.keys(st.pocket).length) return;
+  // 先留两袋种子给掌门开田，常规开局其余十袋留给农人。富足剧本仍可带足行装。
+  const share = (id, carry, save, max) => Math.min(max,Math.max(carry,(st.stored[id]||0)-save));
   for (const [id, limit] of Object.entries({
-    ammo: 24, bandage: 3, antibiotic: 1, tranq_dart: 6, ration: 4, spirit_meal: 3,
-    pill_qi: 2, seed_rice: 12, seed_lingzhi: 6, seed_cyberwheat: 4, meat: 3,
+    ammo: 24, bandage: 3, antibiotic: 1, tranq_dart: 6, pill_qi: 2,
+    ration: share('ration',2,3,4), spirit_meal: share('spirit_meal',1,2,3),
+    seed_rice: share('seed_rice',2,10,12), seed_lingzhi: share('seed_lingzhi',2,3,6),
+    seed_cyberwheat: share('seed_cyberwheat',1,2,4), meat: share('meat',1,3,3),
   })) {
     const take = Math.min(st.stored[id] || 0, limit);
     if (take > 0) st.pocket[id] = take;
@@ -347,7 +352,11 @@ export function getPocketUsage(game) {
 
 export function getWarehouseCapacity(game) {
   reconcilePocketAndStorage(game);
-  const st = ensureCoreOverhaulState(game);
+  return warehouseCounts(game, ensureCoreOverhaulState(game));
+}
+
+// A render pass may sample the shelves but must never redistribute a player's goods.
+export function warehouseCounts(game, st = game?.coreOverhaul) {
   let chests = 0;
   let collectors = 0;
   let warehouses = 0;
@@ -379,7 +388,7 @@ export function getWarehouseCapacity(game) {
 
   let usedUnits = 0;
   let uniqueTypes = 0;
-  for (const [id, raw] of Object.entries(st.stored)) {
+  for (const [id, raw] of Object.entries(st?.stored || {})) {
     if (isWeightlessItem(id)) continue;
     const qty = Math.floor(Number(raw) || 0);
     if (qty > 0) {
@@ -463,7 +472,6 @@ export function receiveToPocket(game, itemId, qty = 1, cargo = null) {
 // 查找玩家附近是否有已建储物设施（储物箱/大仓/枢纽/宗门大殿/民居）
 export function isPlayerNearStorage(game, maxDistTiles = 7) {
   const st = ensureCoreOverhaulState(game);
-  if (st && st.pouchTier >= 3) return { ok: true, remote: true, distTiles: 0 };
   const p = game?.player;
   const w = game?.getCurrentWorld?.() || game?.worlds?.surface;
   if (!p || !w) return { ok: true, remote: false, distTiles: 0 };
@@ -482,7 +490,20 @@ export function isPlayerNearStorage(game, maxDistTiles = 7) {
   if (typeof World.forEachBuildingTile === 'function' && w._buildingCoords) {
     World.forEachBuildingTile(w, checkTile);
   } else if (w.tiles) World.forEachLoadedTile(w, checkTile);
-  return { ok: best <= maxDistTiles, remote: false, distTiles: Number.isFinite(best) ? Math.ceil(best) : null };
+  const ok = best <= maxDistTiles;
+  // 须弥戒仅允许把已有货物送回有电的地表机港。消费与建造始终检查身上的实际余量。
+  let remote = false;
+  if (!ok && st?.pouchTier === 3 && game.power?.gen>0 && game.power?.industryRatio>=0.25) {
+    const surface = game.worlds?.surface;
+    const checkHub = t=>{
+      const b=t?.building;
+      if (b?.id==='drone_hub' && !b.isPart && !b.hostile && !b.townOwned && !b.blueprint &&
+          !b.isBlueprint && !b.dormant && !(b.hp<=0) && b.completed!==false) remote=true;
+    };
+    if (surface?._buildingCoords) World.forEachBuildingTile(surface,checkHub);
+    else if (surface?.tiles) World.forEachLoadedTile(surface,checkHub);
+  }
+  return { ok, remote, distTiles: Number.isFinite(best) ? Math.ceil(best) : null };
 }
 
 // 行囊与宗门共用总账。野外消耗只可从行囊扣除，避免扣仓后又从同一槽反复使用。
@@ -540,7 +561,7 @@ export function moveCargo(game, { itemId, direction, qty }) {
   if (!Object.hasOwn(ITEMS, itemId) || isWeightlessItem(itemId) || !Number.isSafeInteger(qty) ||
       qty < 1 || !['to_warehouse', 'to_pocket'].includes(direction)) return { ok: false, reason: 'invalid_item' };
   const near = isPlayerNearStorage(game);
-  if (!near.ok) return { ok: false, reason: 'too_far' };
+  if (!near.ok && !(near.remote && direction==='to_warehouse')) return { ok: false, reason: 'too_far' };
   reconcilePocketAndStorage(game);
   const { pocket, stored } = ensureCoreOverhaulState(game);
   const deposit = direction === 'to_warehouse';
@@ -565,7 +586,7 @@ export function depositPocketToWarehouse(game, opts = {}) {
   if (!game?.inv) return { ok: false, movedUnits: 0, movedTypes: 0, reason: 'no_game' };
   const keepEssentials = opts.keepEssentials !== false;
   const near = isPlayerNearStorage(game, opts.maxDistTiles ?? 7);
-  if (!near.ok && !opts.force) {
+  if (!near.ok && !near.remote && !opts.force) {
     if (!opts.silent) {
       game.toast?.(`请在营地或储物设施 7 格内归仓。远征时可就地建原木储物箱。`, 'warn');
     }
@@ -651,6 +672,10 @@ export function upgradePouchTier(game, opts = {}) {
     if (!opts.silent) game.toast?.('已拥有最高阶【太虚须弥戒】！', 'info');
     return { ok: false, reason: 'max_tier' };
   }
+  if (!isPlayerNearStorage(game).ok) {
+    if (!opts.silent) game.toast?.('请回营地或在箱柜旁缝制行囊。', 'warn');
+    return {ok:false,reason:'too_far'};
+  }
   const cost = getPouchUpgradeCost(game, next);
   if (!game.canAffordCost?.(cost)) {
     const miss = Object.entries(cost)
@@ -679,6 +704,9 @@ export function upgradePouchTier(game, opts = {}) {
 // 门人搬运工拾取玩家满包留在地面的物理掉落物，直接搬入宗门仓库！
 // 收工后先在现场捆扎主产物。仅短租地面货物，打断、存读档或失去行动力后可以由别人接手。
 const harvestClaims = new WeakMap();
+// 跟踪到目标的实际进展。沿墙来回走、只是原地转圈，都不会占住全天搬运班。
+const haulApproach = new WeakMap();
+const blockedPiles = new WeakMap();
 export function bundleHarvest(worker,drop) {
   if (!worker?.id || !drop || worker.workPriorities?.haul===0 || worker.role==='soldier') return;
   const prev=harvestClaims.get(worker);
@@ -711,6 +739,7 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
     if ((drop.age || 0) < Math.max(2.5, drop.pickupDelay || 0)) continue;
     if (drop.layer && drop.layer !== 'surface') continue;
     if (isWeightlessItem(drop.itemId)) continue;
+    if ((blockedPiles.get(d)?.get(drop) || 0) > (drop.age || 0)) continue;
     if (drop._claimedBy && drop._claimedBy !== d.id && (drop._claimUntil || 0) > drop.age) continue;
     const dist = Math.hypot(drop.x - d.x, drop.y - d.y);
     if (dist < bestDist) {
@@ -726,6 +755,7 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
 
   if (bestDist <= 28) {
     harvestClaims.delete(d);
+    haulApproach.delete(d);
     const take = Math.min(Math.floor(best.qty || 0), space, 24);
     if (take <= 0) return false;
     const w = game.worlds?.surface;
@@ -753,12 +783,22 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
     return true;
   }
   if (!walkTo) return false;
-  const prevX = d.x, prevY = d.y;
-  walkTo(game, game.worlds.surface, d, best.x, best.y, Math.min(bestDist, (d.speed || 95) * dt));
-  d._haulStuck = Math.hypot(d.x - prevX, d.y - prevY) < dt * 3 ? (d._haulStuck || 0) + dt : 0;
-  if (d._haulStuck > 1.2) {
-    d._haulRetryAt = (game.elapsed || 0) + 5;
-    d._haulStuck = 0;
+  let progress=haulApproach.get(d);
+  if (progress?.target!==best) {
+    progress={target:best,minDist:bestDist,stall:0};
+    haulApproach.set(d,progress);
+  }
+  walkTo(game,game.worlds.surface,d,best.x,best.y,Math.min(bestDist,(d.speed || 95)*dt));
+  const gap=Math.hypot(d.x-best.x,d.y-best.y);
+  if (gap+2 < progress.minDist) {
+    progress.minDist=gap;
+    progress.stall=0;
+  } else progress.stall+=dt;
+  if (progress.stall>1.6) {
+    if (!blockedPiles.has(d)) blockedPiles.set(d,new WeakMap());
+    blockedPiles.get(d).set(best,(best.age || 0)+14);
+    haulApproach.delete(d);
+    harvestClaims.delete(d);
     delete best._claimedBy;
     return false;
   }
@@ -1164,6 +1204,7 @@ export function updateCoreOverhaul(game, dt) {
   if (!game || !(dt > 0)) return;
   const st = ensureCoreOverhaulState(game);
   tickPractice(game, dt, getCultivationSpeedBreakdown);
+  if (game.hillSigils?.target) tickSigils(game,dt);
   if (st.mealBuff && st.mealBuff.remainingSec > 0) {
     st.mealBuff.remainingSec = Math.max(0, st.mealBuff.remainingSec - dt);
     if (st.mealBuff.remainingSec <= 0) st.mealBuff = null;

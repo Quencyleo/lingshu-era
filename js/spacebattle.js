@@ -18,6 +18,8 @@ import { COMMAND_INSIGNIA, commandInsignia } from './insigniaArt.js';
 import { renderOrbitSky } from './orbitArt.js';
 import * as SpaceOps from './spaceOperations.js';
 import * as Front from './spaceFront.js';
+import * as Fleet from './spaceFleet.js';
+import { drawFittedHull, drawCommandVessel, drawFleetRound } from './spaceFleetArt.js';
 import { renderFront, frontRadar, frontSprite, swordBadge } from './spaceFrontArt.js';
 import { storageRoom } from './coreOverhaul.js';
 import { getCharacterMapSprite } from './characterAppearance.js';
@@ -86,6 +88,8 @@ function _broadcastSpaceSync(game, sb) {
     doctrineId: sb.doctrine,
     scaleIndex: sb.scaleIndex,
     flagship: f ? {
+      ...(sb.bodyFlight ? {bodyFlight: true} : {}),
+      ...(f.helm ? {helm:f.helm.id, mount:f.mount, blades:f.helm.blades} : {}),
       x: Math.round(f.x),
       y: Math.round(f.y),
       vx: Math.round(f.vx || 0),
@@ -2687,9 +2691,18 @@ function mountSpaceBattleHud(game, sb) {
   for (const key of Object.keys(COMMAND_INSIGNIA)) {
     const btn = root.querySelector('#sbSkill' + key);
     if (!btn?.prepend) continue;
+    const label = btn.querySelector('.sb-skill-name');
+    if (key==='Lmb' && sb.flagship?.helm) {
+      const spec=sb.flagship.helm.spec;
+      label.textContent=spec.fire;
+      btn.title=spec.hint;
+    }
+    if (key==='G') label.appendChild(btn.querySelector('#sbCostG'));
+    label.dataset.tip=btn.title;
     const glyph = (sb.bodyFlight && swordBadge(key)) || commandInsignia(key);
     glyph.setAttribute('aria-hidden', 'true');
-    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-label', label.textContent+' · '+btn.title);
+    btn.removeAttribute('title');
     btn.prepend(glyph);
   }
 
@@ -3004,6 +3017,7 @@ function syncHud(game, sb, force = false) {
   h.allyCnt.textContent = sb.bodyFlight
     ? (f.swordGuard?'护体 '+f.swordGuard.count+' 剑 · '+Math.ceil(f.swordGuard.time)+' 秒':'御剑 · 第 '+(f.shotCounter%3+1)+' 击')
     : `护航 ${alliesAlive + (sb.coop?.remoteShips?.size || 0)}`;
+  if (f.helm && sb.spaceZoneId!=='trade_starport') h.allyCnt.textContent+=' · '+Fleet.helmReadout(sb);
   if (sb.bodyFlight && h.zxLabel.parentElement) h.zxLabel.parentElement.hidden=!alliesAlive;
   h.enemyCnt.textContent = `敌方星舰 ${enemiesAlive}`;
   h.orderLabel.textContent = sb.fleetOrder === 'escort' ? '护航阵型' : '全舰突击';
@@ -3013,6 +3027,8 @@ function syncHud(game, sb, force = false) {
   if (h.flagTitle) {
     if (sb.coop && !sb.coop.isRunHost) {
       h.flagTitle.textContent = sb.coop.role === 'flagship_gunner' ? '旗舰副炮与灵盾官' : '护航仙舟僚舰';
+    } else if (f.helm) {
+      h.flagTitle.textContent=f.helm.name+' · '+(Fleet.MODULES[f.mount]?.name || '旗舰');
     } else if (sb.coop && sb.coop.isRunHost) {
       h.flagTitle.textContent = sb.bodyFlight?'肉身御剑 · 统帅':'太初仙舟战列旗舰 · 联机主舰';
     } else {
@@ -3847,7 +3863,8 @@ export function setSpaceBattleDoctrine(game, doctrineId) {
   const f = sb.flagship;
   const relicDash = sb.relicMods?.dashCdMult || 1;
   const lawDash = sb.cosmicLaws?.effects?.dashCdMult || 1;
-  f.dashMaxCd = (doctrineId === 'sword_vanguard' ? 1.54 : 2.2) * relicDash * lawDash;
+  f.dashMaxCd = (doctrineId === 'sword_vanguard' ? 1.54 : 2.2) * relicDash * lawDash *
+    (sb.orbitalShipMods?.dashCdMult || 1) * (f.mount==='boost' ? 0.75 : 1);
   f.dashCd = Math.min(f.dashCd, f.dashMaxCd);
   f.qMaxCd = (doctrineId === 'siege_artillery' ? 9.0 : 12.0) * (1 - (sb.factionMods?.spaceBeamCdReduce || 0));
   f.qCd = Math.min(f.qCd, f.qMaxCd);
@@ -3993,6 +4010,7 @@ function triggerWarpDash(game, sb) {
   if (!f || sb.victorySeq || sb.defeatSeq || f.dashCd > 0) return false;
 
   f.dashCd = f.dashMaxCd;
+  if (f.helm?.id==='swift_corvette') f.helm.wake=1.6;
   f.invuln = Math.max(f.invuln, 0.48);
   if (sb.doctrine === 'sword_vanguard') {
     f.vanguardBuff = 3.6;
@@ -4520,6 +4538,11 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
     });
   }
 
+  const service=Fleet.settleSortie(game,sb);
+  if (service && !sb.boss?.hiddenByZone) {
+    game.addLog?.(service.text,'gold');
+    if (victory || sb.front) game.toast?.(service.text,'warn');
+  }
   game.spaceBattle = null;
   game.activeLayer = sb.prevLayer || 'surface';
   game._lastAudioMood = null;
@@ -4531,6 +4554,7 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
     game.audio?.play?.('gong');
     const result = unloadSpaceCargo(game, sb, storageRoom(game), goods => game.unloadOrbitalFreight(goods));
     const report = ['返航 · ' + node.name];
+    if (service) report.push(service.text);
     if (sb.fieldOp?.report) report.push(sb.fieldOp.report);
     if (result.delivered) report.push('入仓 ' + result.delivered);
     if (result.loose) report.push('落点待搬 ' + result.loose);
@@ -4565,6 +4589,10 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
     const spiritTaxVal = Number(opts?.remoteVictoryPayload?.spiritTax ?? node.spiritTax ?? 20);
     const sciTaxVal = Number(opts?.remoteVictoryPayload?.sciTax ?? node.sciTax ?? 45);
     const post=canClaimRewards && sb.front ? Front.bookVictory(ensureStarportState(game),sb) : null;
+    if (service && post?.owned && post.first && isRunHost && !game.starportIndustry.yardCredit) {
+      game.starportIndustry.yardCredit=true;
+      post.summary+=' · 获转港检修一次';
+    }
     const frontRate=post?.multiplier || 1;
     const creditReward = Math.round(Math.max(480, Math.round(taxVal * 5)) * lootMult * frontRate);
     const spiritReward = Math.round((post?8:Math.max(36, Math.round(spiritTaxVal * 2.6 + s * 20))) * lootMult * frontRate);
@@ -4653,7 +4681,7 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
   } else if (!victory) {
     game.audio?.play?.('dash');
     game.toast?.(sb.front?'撤回星港 · 既有据点保留，本次战果作废。':
-      sb.bodyFlight?'收剑返宗 · 肉身已归。':'[撤离] 太初仙舟已启动曲率跃迁，全舰安全撤回宗门星港休整！', 'warn');
+      sb.bodyFlight?'收剑返宗 · 肉身已归。':service?.text || '撤回宗门星港，护盾重新充能。', 'warn');
   }
 
   game.ui?.updateHud?.();
@@ -4830,6 +4858,12 @@ export function handleCoopSpaceMessage(game, kind, msg = {}) {
     if (payload.flagship && typeof payload.flagship === 'object') {
       const pf = payload.flagship;
       const hf = sb.coop.hostFlagship || (sb.coop.hostFlagship = {});
+      hf.bodyFlight = pf.bodyFlight === true;
+      hf.helm = hf.bodyFlight ? null : Fleet.normalizeHelm(pf);
+      if (hf.helm?.id==='sword_cruiser') hf.helm.blades=clamp(Math.floor(Number(pf.blades)||0),0,8);
+      hf.bodyActor = hf.bodyFlight
+        ? game.multiplayer?.remotePlayersById?.[senderId] || hf.bodyActor || {id: senderId}
+        : null;
       if (sb.apex && Number.isSafeInteger(pf.freeCharges)) sb.apex.freeReinforceCharges = pf.freeCharges;
       if (sb.cosmicLaws?.effects && Number.isFinite(pf.reinforceDiscount)) sb.cosmicLaws.effects.reinforceDiscount = pf.reinforceDiscount;
       hf.targetX = Number(pf.x ?? hf.x ?? sb.flagship.x);
@@ -5862,7 +5896,7 @@ function updateFlagship(game, sb, dt) {
   }
 
   // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + 巡天母舰曲率引擎 + law.effects.playerSpeedMult）
-  const mobMult = (sb.bodyFlight ? 1.35 : 1) * (sb.doctrine === 'sword_vanguard' ? 1.30 : 1.0)
+  const mobMult = (sb.bodyFlight ? 1.35 : Fleet.propulsion(f)) * (sb.doctrine === 'sword_vanguard' ? 1.30 : 1.0)
     * (sb.orbitalShipMods?.speedMult || 1.0)
     * (lawEf.playerSpeedMult || lawEf.speedMult || 1.0);
   const k = game?.keys || {};
@@ -5906,7 +5940,7 @@ function updateFlagship(game, sb, dt) {
 
   // 平滑舰首转向光标（主炮齐射期间具重型炮口惯性）
   const aimAngle = Math.atan2(sb.mouseWorldY - f.y, sb.mouseWorldX - f.x);
-  const turnSpeed = f.starBeam.state === 'firing' ? 3.2 : 11.5;
+  const turnSpeed = f.starBeam.state === 'firing' ? 3.2 : f.helm?.spec.turn || 11.5;
   f.angle = lerpAngle(f.angle, aimAngle, turnSpeed * dt);
 
   // 推进器碧玉尾焰粒子
@@ -5931,6 +5965,7 @@ function updateFlagship(game, sb, dt) {
 
   // 持续按住左键或手柄 RT/A 开火
   const holdingFire = sb.mouseDown || sb.gpFiring || (!!game.mouse?.down && !sb._mouseViaHandler);
+  if (f.helm) Fleet.trackHelm(sb,dt,holdingFire);
   if (holdingFire && f.starBeam.state !== 'firing') {
     fireFlagshipSalvo(game, sb);
   }
@@ -5945,7 +5980,8 @@ function fireFlagshipSalvo(game, sb) {
   // 接入超频星云 cdMult、巡天母舰聚变堆射速加成与军械攻速加成（默认 0.12s，nebula_overcharge 下为 0.09s）
   const lawCdMult = clamp(sb.cosmicLaws?.effects?.cdMult || 1.0, 0.5, 1.5);
   const atkSpdMult = clamp((sb.factionMods?.atkSpeedMult || 1.0) * (sb.orbitalShipMods?.reactorCdSpeed || 1.0), 0.6, 3.0);
-  f.fireCd = Number(((0.12 * lawCdMult) / atkSpdMult).toFixed(4));
+  const period=(f.helm?.spec.period || 0.12)*lawCdMult/atkSpdMult;
+  f.fireCd = f.helm ? Math.max(.001,period+Math.min(0,f.fireCd)) : Number(period.toFixed(4));
   f.shotCounter++;
 
   const cos = Math.cos(f.angle), sin = Math.sin(f.angle);
@@ -5966,6 +6002,11 @@ function fireFlagshipSalvo(game, sb) {
     sb.projectiles.push({team:'ally',kind:'gold_lance',fromFlagship:true,postAim,
       x:f.x+cos*15,y:f.y+sin*15,vx:cos*1400,vy:sin*1400,angle:f.angle,
       dmg:Math.round(boltDmg*2.9),life:1.16,col:'#f3d552',r:8});
+  }
+  if (f.helm && !sb.passenger) {
+    const sound=Fleet.fireHull(sb,boltDmg,postAim,rollSpaceCrit);
+    playSfxThrottled(game,sb,sound,0.14,{volume:.45});
+    return;
   }
   if (sb.bodyFlight) {
     Front.fireBlades(sb,boltDmg,postAim);
@@ -6077,7 +6118,7 @@ function fireFlagshipSalvo(game, sb) {
         isCrit: swRolled.isCrit,
         critRolled: true,
         life: 2.3,
-        homing: true,
+        homing: targetKind!=='intercept', mark:Front.aimedPod(sb),
         col: swRolled.isCrit ? '#ffffff' : '#fde047',
         r: swRolled.isCrit ? 5 : 4,
       });
@@ -6214,6 +6255,7 @@ function updateStarBeam(game, sb, dt) {
 // ============================================================================
 function fireEscortVolley(sb, ship, aim) {
   const type = ship.payload;
+  Fleet.fireRelay(sb,ship,Math.min(ship.dmg,70));
   const shots = type === 'blades' ? 8 : type === 'aegis' ? 4 : type === 'pulse' || type === 'torpedo' ? 2 : 1;
   const homing = ['blades', 'torpedo', 'aegis'].includes(type);
   const speed = ({ pulse: 820, drill: 660, lance: 1160, blades: 640, torpedo: 450, aegis: 540 })[type];
@@ -6232,7 +6274,7 @@ function fireEscortVolley(sb, ship, aim) {
     const side = type === 'pulse' ? offset * 12 : 0;
     const boost = type === 'lance' || type === 'torpedo' ? sb.cosmicLaws?.effects?.heavyDmgMult || 1 : 1;
     sb.projectiles.push({
-      team: 'ally', kind, sourceShip: ship.shipId,
+      team: 'ally', kind, sourceShip: ship.shipId, art:type==='blades'?null:type,
       x: ship.x + Math.cos(a) * 18 - Math.sin(aim) * side, y: ship.y + Math.sin(a) * 18 + Math.cos(aim) * side,
       vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, spd: speed, angle: a, homing,
       dmg: Math.max(1, Math.round(ship.dmg * boost / shots)), life: homing ? 2.9 : 1.25,
@@ -6940,10 +6982,14 @@ function updateProjectiles(game, sb, dt) {
       } else {
       const pCrit = p.critRolled ? { isCrit: !!p.isCrit, critRolled: true } : null;
       // 命中敌方护航星舰
-      const en=Front.firstCollision(p,sb.enemies);
-      if (en) {
+      // 光矛穿透三艘护卫。长帧中可能连续擦过多艘，每艘只结算一次。
+      let en=Front.firstCollision(p,sb.enemies);
+      while (en) {
+        if (p.pierced) p.pierced.add(en);
         damageEnemyShip(game,sb,en,p.dmg,p.col,pCrit);
-        hit=true;
+        if (!p.pierced || p.pierced.size>=3) { hit=true; break; }
+        p.dmg=Math.max(1,Math.round(p.dmg*.82));
+        en=Front.firstCollision(p,sb.enemies);
       }
       if (!hit && sb.front && Front.strikePost(sb,p)) hit=true;
       if (!hit && checkSpaceZoneProjectileHit(game, sb, p)) {
@@ -6991,7 +7037,8 @@ function updateProjectiles(game, sb, dt) {
       }
     } else {
       // 敌方弹幕命中玩家旗舰
-      if (Front.impactTime(p,f,f.radius*0.85)<Infinity) {
+      if (Fleet.repelWithBlades(sb,p)) hit=true;
+      if (!hit && Front.impactTime(p,f,f.radius*0.85)<Infinity) {
         damageFlagship(game, sb, p.dmg);
         hit = true;
       }
@@ -7150,7 +7197,7 @@ function damageFlagship(game, sb, rawDmg) {
     f.shieldFlash = 0.65;
   }
   if (dmg > 0) {
-    f.hp -= dmg;
+    f.hp -= Fleet.armorHit(f,dmg);
     f.hitFlash = 0.22;
     sb.vignetteFlash = Math.max(sb.vignetteFlash, 0.55);
     sb.screenShake = Math.max(sb.screenShake, 5.5);
@@ -7179,7 +7226,7 @@ function damageAlliedShip(sb, ship, dmg) {
     rem -= ab;
   }
   if (rem > 0) {
-    ship.hp -= rem;
+    ship.hp -= Fleet.armorHit(ship,rem);
     ship.hitFlash = 0.16;
   }
   if (ship.hp <= 0) {
@@ -7774,6 +7821,20 @@ function travelerSprite(sb,angle) {
   const dir=['east','south','west','north'][Math.round(2*angle/Math.PI)&3];
   return getCharacterMapSprite(sb.bodyActor,0,{isPlayer:true,dir,weaponKind:'sword'});
 }
+function drawSwordTraveler(ctx, traveler, angle, elapsed, invuln = 0) {
+  const actor = travelerSprite(traveler, angle);
+  if (!actor) return false;
+  const hover = Math.round(Math.sin(elapsed * 4) * 1.5);
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.translate(0, 14 + hover);
+  ctx.rotate((Math.cos(angle) < 0 ? Math.PI : 0) + Math.sin(angle) * 0.14);
+  ctx.drawImage(frontSprite('shard'), -23, -8, 46, 16);
+  ctx.restore();
+  if (invuln > 0) ctx.globalAlpha = 0.85;
+  ctx.drawImage(actor, -16, -24 + hover, 32, 40);
+  return true;
+}
 function renderAfterimages(ctx, sb) {
   if (!sb.afterimages.length) return;
   const spr = sb.bodyFlight ? travelerSprite(sb,sb.flagship.angle) : SPRITE_CACHE.flagship;
@@ -7786,7 +7847,9 @@ function renderAfterimages(ctx, sb) {
     if (sb.bodyFlight) ctx.drawImage(spr, -16, -22, 32, 40);
     else {
       ctx.rotate(ai.angle);
-      ctx.drawImage(spr, -spr.width * 0.6, -spr.height * 0.6, spr.width * 1.2, spr.height * 1.2);
+      const f=sb.flagship;
+      if (f.helm) drawFittedHull(ctx,f.helm.id,f.mount,f.hp/f.maxHp,80);
+      else ctx.drawImage(spr, -spr.width * 0.6, -spr.height * 0.6, spr.width * 1.2, spr.height * 1.2);
     }
     ctx.strokeStyle = ai.col;
     ctx.lineWidth = 2;
@@ -7866,7 +7929,8 @@ function renderAlliedFleet(ctx, sb) {
       ctx.stroke();
     }
 
-    ctx.drawImage(spr, -drawW / 2, -drawH / 2, drawW, drawH);
+    if (custom) drawFittedHull(ctx,ship.blueprintId,ship.mount,ship.hp/ship.maxHp,drawW,.62);
+    else ctx.drawImage(spr, -drawW / 2, -drawH / 2, drawW, drawH);
 
     if (ship.hitFlash > 0) {
       ctx.globalAlpha = 0.65;
@@ -8333,8 +8397,13 @@ function renderCoopShipsAndBeams(ctx, sb) {
     ctx.beginPath();
     ctx.arc(0, 0, 34, 0, TWO_PI);
     ctx.stroke();
-    ctx.rotate(hf.angle || 0);
-    ctx.drawImage(fSpr, -fSpr.width * 0.6, -fSpr.height * 0.6, fSpr.width * 1.2, fSpr.height * 1.2);
+    const special=hf.bodyFlight
+      ? drawSwordTraveler(ctx,hf,hf.angle || 0,sb.elapsed)
+      : drawCommandVessel(ctx,hf,sb.elapsed);
+    if (!special) {
+      ctx.rotate(hf.angle || 0);
+      ctx.drawImage(fSpr, -fSpr.width * 0.6, -fSpr.height * 0.6, fSpr.width * 1.2, fSpr.height * 1.2);
+    }
     ctx.restore();
 
     const bw = 56;
@@ -8349,7 +8418,7 @@ function renderCoopShipsAndBeams(ctx, sb) {
     ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fde047';
-    ctx.fillText('[联机主旗舰]', Math.round(hf.x), by - 4);
+    ctx.fillText(hf.bodyFlight ? '[御剑主将]' : '[联机主旗舰]', Math.round(hf.x), by - 4);
   }
 
   // 2) 渲染全部远端联机仙友（护航仙舟僚舰 或 附着于旗舰的双联副炮塔）
@@ -8540,23 +8609,13 @@ function renderFlagship(ctx, sb) {
     ctx.restore();
   }
 
-  if (sb.bodyFlight && !isCoopGuest) {
-    const actor=travelerSprite(sb,f.angle);
-    if (actor) {
-      ctx.imageSmoothingEnabled = false;
-      const hover=Math.round(Math.sin(sb.elapsed*4)*1.5);
-      ctx.save();
-      ctx.translate(0,14+hover);
-      ctx.rotate((Math.cos(f.angle)<0?Math.PI:0)+Math.sin(f.angle)*0.14);
-      ctx.drawImage(frontSprite('shard'),-23,-8,46,16);
-      ctx.restore();
-      if (f.invuln>0) ctx.globalAlpha=0.85;
-      ctx.drawImage(actor,-16,-24+hover,32,40);
-      ctx.restore();
-      return;
-    }
+  if (!isCoopGuest && (sb.bodyFlight
+    ? drawSwordTraveler(ctx, sb, f.angle, sb.elapsed, f.invuln)
+    : drawCommandVessel(ctx,f,sb.elapsed))) {
+    ctx.restore();
+    return;
   }
-  // 旋转并绘制「太初仙舟战列旗舰」
+
   ctx.rotate(f.angle);
 
   // 双碧玉离子推进尾焰
@@ -8610,6 +8669,7 @@ function renderProjectiles(ctx, sb) {
   for (const p of sb.projectiles) {
     ctx.save();
     ctx.translate(Math.round(p.x), Math.round(p.y));
+    if (drawFleetRound(ctx,p)) { ctx.restore(); continue; }
     if (p.kind==='sky_shard') {
       const art=frontSprite('shard');
       ctx.imageSmoothingEnabled=false;

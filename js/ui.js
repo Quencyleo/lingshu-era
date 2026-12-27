@@ -5284,7 +5284,7 @@ export class UIManager {
         <div class="cz-kv">${html}</div>
       </div>
       <div class="cz-card">
-        <div class="cz-card-title">左键境界招式觉醒（每破一境叠加一招）</div>
+        <div class="cz-card-title">境界招式 · 随所用兵器和出手时机发动</div>
         <div class="cz-kv">${evoRows}</div>
       </div>`;
   }
@@ -7211,8 +7211,12 @@ export class UIManager {
     for (const ch of ev.choices) {
       const btn = document.createElement('button');
       btn.className = 'event-choice-btn';
-      btn.textContent = ch.label;
+      const blocked = ch.unavailable?.(this.game);
+      btn.textContent = ch.label + (blocked ? ' · ' + blocked : '');
+      if (blocked) btn.disabled=true;
       btn.addEventListener('click', () => {
+        const reason = ch.unavailable?.(this.game);
+        if (reason) { this.game.toast?.(reason,'warn'); return; }
         document.getElementById('eventModalBackdrop').classList.add('hidden');
         this.game.activeEvent = null;
         ch.run(this.game);

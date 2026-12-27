@@ -21,7 +21,7 @@ import * as Factory from './factory.js';
 import {
   createDisciple, createBeast, createEnemy, spawnInitialEcosystem, updatePlayer,
   updateDisciples, updateBeasts, updateCombatAndEnemies, playerAttack,
-  playerQiDash, fireTranqDart, harvestCropTile, mineResourceTile,
+  playerQiDash, fireTranqDart, mineResourceTile,
   lootRuinTile, requestBeastFeeding
 } from './entities.js';
 import * as Entities from './entities.js';
@@ -64,6 +64,7 @@ import * as OrchardPanel from './orchardPanel.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
+import * as Forestry from './forestry.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
@@ -2018,6 +2019,8 @@ export class LingShuGame {
         ColonySim.ensureDiscipleProfile(createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'), 2),
         ColonySim.ensureDiscipleProfile(createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'), 3),
       ];
+      // 默认开局一人先照看农田；自选阵容、旧档和玩家后来调整的分工不受影响。
+      this.disciples[0].colonyWorkPriorities.grow = 1;
     }
     this.stats.initialRosterCount = this.disciples.length;
     this.beasts = [];
@@ -2047,6 +2050,8 @@ export class LingShuGame {
     WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
     this.cultivationPath = null;
+    this.hillSigils = this._hillTrial = null;
+    this._dipperEcho = 0;
     this.nightWatch = this._watchSignal = null;
     this.frontierSites = [];
     this.weaponTempering = {};
@@ -5695,13 +5700,8 @@ export class LingShuGame {
       if (!tile || distTile > 118) { this._toastToolHint(`距离太远，请走近已垦灵田施撒【${fertName}】！`); return; }
       if (!tile.tilled) { this._toastToolHint(`【${fertName}】只能施于已垦灵田！`); return; }
       const fertId = slot.id;
-      const isCoopGuest = Boolean(this.multiplayer?.connected && !this.multiplayer.isHost);
       const handleFertRes = (res) => {
         if (res?.ok) {
-          if (!isCoopGuest) {
-            this._markDirty(world, tile);
-            this.notifyTileMutation?.(tx, ty, tile, { layer: 'surface' });
-          }
           this.audio.play('plant');
           this.triggerPlayerAction('plant', tileCx, tileCy);
           const meta = FERT_ITEM_META[fertId];
@@ -5717,20 +5717,17 @@ export class LingShuGame {
               ? '该田块已达金星最高肥力或作物已成熟，无需再施肥'
               : `该田块已施用【${fertName}】或作物已成熟，无需重复施肥`,
             insufficient_stock: `行囊中已无【${fertName}】！`,
-            host_only: '联机模式仅房主可操作灵田施肥',
+            out_of_range:'走近田块再施肥。',
+            stale_cycle:'这块田已经换茬，请重新查看。',
+            host_only:'请等待房主确认这次施肥。',
           };
           this._toastToolHint(msgMap[res?.reason] || `当前无法对该地块施撒【${fertName}】`);
         }
       };
-      if (isCoopGuest) {
-        const rpcRes = NetAuthority.dispatchCommand(this, 'farming:fertilize', {
-          tx, ty, plotKey: `${tx},${ty}`, fertId,
-        }, { onAck: handleFertRes });
-        if (!rpcRes?.ok) handleFertRes(rpcRes);
-        return;
-      }
-      const res = Farming.applyFertilizer(this, `${tx},${ty}`, fertId);
-      handleFertRes(res);
+      const result = NetAuthority.dispatchCommand(this, 'farming:fertilize', {
+        tx,ty,fertId,cycleId:tile.cycleId||tile.crop?.cycleId||1,
+      }, {onAck:handleFertRes});
+      if (!result?.pending) handleFertRes(result);
       return;
     }
 
@@ -5782,6 +5779,12 @@ export class LingShuGame {
         }
         return;
       }
+      if (axe && this.activeLayer==='surface') {
+        const action=Forestry.chop(this,target);
+        if (!action?.ok && !action?.pending) this._toastToolHint('林木位置已变，请靠近再试。');
+        if (action?.ok) this._toolSparks(slot.id,target.x*TILE_SIZE+16,target.y*TILE_SIZE+16);
+        return;
+      }
       const offsets = SandboxFusion.getToolSweepOffsets(this, slot.id, this.player.x, this.player.y, target.x, target.y);
       // 临时合并飘字；不存档、不回写库存，采掘与联机广播仍逐格执行。
       const sweep = offsets.length > 1 ? {
@@ -5806,114 +5809,48 @@ export class LingShuGame {
       return;
     }
 
-    // 1f) 开垦灵锄 (tool_hoe) -> 支持青铜 1×1 → 玄铁 1×3 → 紫金 3×3 范围翻地开田与浇灌！
-    if (slot?.type === 'tool' && slot.id === 'tool_hoe') {
-      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近草地或灵田！'); return; }
-      const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_hoe', this.player.x, this.player.y, tx, ty);
-      if (tile.tilled) {
-        let wateredCount = 0;
-        for (const [ox, oy] of offsets) {
-          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
-          if (!st || !st.tilled) continue;
-          st.moisture = Math.min(1, Math.max(Number(st.moisture) || 0, 0.78));
-          st.lastMoisture = st.moisture;
-          st.watered = true;
-          if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, st);
-          this._markDirty(world, st);
-          wateredCount++;
-        }
-        this.audio.play('water');
-        this.triggerPlayerAction('water', tileCx, tileCy);
-        this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
-        this.spawnParticles(tileCx, tileCy, '#57c4ad', Math.min(18, 6 + wateredCount * 2), { gravity: 210, vyBias: -85, size: 2 });
-        if (wateredCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄润田 ×${wateredCount}`, '#38bdf8');
-        SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
-      } else if (
-        (tile.ground === 'grass' || tile.ground === 'rich_loam' || tile.ground === 'jungle_moss' || tile.ground === 'swamp_mud' || tile.ground === 'savanna' || tile.ground === 'desert_sand' || tile.ground === 'red_sandstone' || tile.ground === 'taiga_floor' || tile.ground === 'beach_sand' || tile.ground === 'tundra' || tile.ground === 'mountain' || tile.ground === 'volcanic_ash' || tile.ground === 'cursed' || tile.ground === 'reclaimed_land') &&
-        !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock
-      ) {
-        const canTillGround = (g) => (
-          g === 'grass' || g === 'rich_loam' || g === 'jungle_moss' || g === 'swamp_mud' ||
-          g === 'savanna' || g === 'desert_sand' || g === 'red_sandstone' || g === 'taiga_floor' ||
-          g === 'beach_sand' || g === 'tundra' || g === 'mountain' || g === 'volcanic_ash' ||
-          g === 'cursed' || g === 'reclaimed_land'
-        );
-        let tilledCount = 0;
-        for (const [ox, oy] of offsets) {
-          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, true);
-          if (!st || st.tilled || !canTillGround(st.ground) || st.resource || st.building || st.buildingPartOf || st.ruin || st.rock) continue;
-          st.tilled = true;
-          const isRich = st.ground === 'rich_loam' || st.ground === 'jungle_moss' || st.ground === 'swamp_mud';
-          st.moisture = isRich ? 0.35 : 0;
-          st.lastMoisture = st.moisture;
-          st.watered = false;
-          if (st.ground === 'rich_loam') st.soilQuality = 'rich';
-          if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, st);
-          this._markDirty(world, st);
-          tilledCount++;
-        }
-        this.audio.play('mine');
-        this.triggerPlayerAction('hoe', tileCx, tileCy);
-        this._toolSparks(slot.id, tileCx, tileCy);
-        this.addScreenShake(tilledCount > 1 ? 2.2 : 1.4);
-        this.spawnParticles(tileCx, tileCy, '#8c5e35', Math.min(20, 6 + tilledCount * 2), { gravity: 250, vyBias: -95, size: 3 });
-        this.spawnParticles(tileCx, tileCy, '#659e4c', 4, { gravity: 160, vyBias: -70, flutter: true, size: 2 });
-        if (tilledCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄开垦 ×${tilledCount}`, '#4ade80');
-        SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
-      } else {
-        this._toastToolHint(tile.ground === 'glacier_ice'
-          ? '玄冰坚硬如铁，请寻觅周边雪地或填土后再开垦！'
-          : '开垦灵锄只能翻垦空旷自然地表为灵田，或浇灌已垦灵田');
-      }
-      return;
-    }
-
-    // 1g) 灵种 (cat === 'seed') -> 只能播于已垦灵田（绝不自动替锄头翻地，也不白送水分！）
-    if (slot?.type === 'item' && ITEMS[slot.id]?.cat === 'seed') {
-      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近已垦灵田播种！'); return; }
-      const seedDef = ITEMS[slot.id];
-      if (tile.crop && tile.crop.growth >= tile.crop.maxGrowth) {
-        const prevH = this.stats.cropsHarvested || 0;
-        if (harvestCropTile(this, tile)) {
-          if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
-          if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
-          evaluateTutorial(this);
-        }
+    // 1f) 灵锄、灵种与手采。范围取决于锄具等级，主机判断每块田是否仍可用。
+    const heldHoe=slot?.type==='tool' && slot.id==='tool_hoe';
+    const heldSeed=slot?.type==='item' && ITEMS[slot.id]?.cat==='seed';
+    if (heldHoe || heldSeed) {
+      if (!tile || distTile>SandboxFusion.TOOL_REACH) { this._toastToolHint('距离太远，请走近草地或灵田！'); return; }
+      if (heldSeed && tile.crop && tile.crop.growth>=tile.crop.maxGrowth) {
+        this._harvestFarmPlot(tile);
         return;
       }
-      if (!tile.tilled || tile.ruin || tile.building || tile.buildingPartOf || tile.resource || tile.rock) {
-        this._toastToolHint('灵种只能播于已垦灵田！请先切【开垦灵锄】翻地开田');
-        return;
-      }
-      if (!tile.crop) {
-        if (!CoreOverhaul.consumeFieldUnits(this, slot.id, 1)) {
-          this.toast(`随身没有【${seedDef?.name || slot.id}】，靠近库房领取或前往灵市采购。`, 'warn');
+      if (heldSeed && !tile.tilled) {this._toastToolHint('先用开垦灵锄翻地，再播种。');return;}
+      if (heldSeed && !tile.crop) {
+        this._fieldCommand(tile,'farming:sow',{seed:slot.id},()=>{
+          this.triggerPlayerAction('plant',tileCx,tileCy);
+          this.effects.push({type:'seed_arc',x1:this.player.x,y1:this.player.y-6,x2:tileCx,y2:tileCy,life:.28,maxLife:.28});
+          this.spawnParticles(tileCx,tileCy,'#8c5e35',6,{gravity:230,vyBias:-75,size:2});
+          this.spawnParticles(tileCx,tileCy,'#e6bc66',4,{gravity:150,vyBias:-65,size:2});
+          this.audio.play('plant');
           this.syncBackpack();
-          return;
-        }
-        if (Math.floor(this.inv[slot.id] || 0) <= 0) this.syncBackpack();
-        const cdef = CROPS[seedDef.crop] || CROPS.rice;
-        tile.crop = { id: seedDef.crop, growth: 0, maxGrowth: cdef.growTime };
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        try { Farming.ensureFarmState(this); } catch (_) {}
-        this._markDirty(world, tile);
-        this.triggerPlayerAction('plant', tileCx, tileCy);
-        this.effects.push({ type: 'seed_arc', x1: this.player.x, y1: this.player.y - 6, x2: tileCx, y2: tileCy, life: 0.28, maxLife: 0.28 });
-        this.spawnParticles(tileCx, tileCy, '#8c5e35', 6, { gravity: 230, vyBias: -75, size: 2 });
-        this.spawnParticles(tileCx, tileCy, '#e6bc66', 4, { gravity: 150, vyBias: -65, size: 2 });
-        this.stats.cropsPlanted = (this.stats.cropsPlanted || 0) + 1;
-        this.audio.play('plant');
-        evaluateTutorial(this);
+          evaluateTutorial(this);
+        });
         return;
       }
-      tile.moisture = Math.min(1, Math.max(Number(tile.moisture) || 0, 0.78));
-      tile.lastMoisture = tile.moisture;
-      tile.watered = true;
-      this._markDirty(world, tile);
-      this.audio.play('water');
-      this.triggerPlayerAction('water', tileCx, tileCy);
-      this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
-      this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
+      const mode=tile.tilled?'water':'till';
+      this._fieldCommand(tile,'farming:tend',{mode,tool:heldHoe?'tool_hoe':''},res=>{
+        const n=res.affected;
+        if (mode==='water') {
+          this.audio.play('water');
+          this.triggerPlayerAction('water',tileCx,tileCy);
+          this.effects.push({type:'water_splash',x:tileCx,y:tileCy,life:.30,maxLife:.30});
+          this.spawnParticles(tileCx,tileCy,'#57c4ad',Math.min(18,6+n*2),{gravity:210,vyBias:-85,size:2});
+          if (n>1) this.spawnFloat(tileCx,tileCy-12,'灵锄润田 ×'+n,'#38bdf8');
+        } else {
+          this.audio.play('mine');
+          this.triggerPlayerAction('hoe',tileCx,tileCy);
+          this._toolSparks('tool_hoe',tileCx,tileCy);
+          this.addScreenShake(n>1?2.2:1.4);
+          this.spawnParticles(tileCx,tileCy,'#8c5e35',Math.min(20,6+n*2),{gravity:250,vyBias:-95,size:3});
+          this.spawnParticles(tileCx,tileCy,'#659e4c',4,{gravity:160,vyBias:-70,size:2});
+          if (n>1) this.spawnFloat(tileCx,tileCy-12,'灵锄开垦 ×'+n,'#4ade80');
+        }
+        if (heldHoe) SandboxFusion.onToolActionSuccess(this,'tool_hoe',null,tileCx,tileCy);
+      });
       return;
     }
 
@@ -5959,13 +5896,8 @@ export class LingShuGame {
     }
 
     // 2. 空手或常规非消耗物资 -> 仅采摘成熟作物 / 地面野生灵果灵草 / 交互 NPC 与建筑（绝不徒手挖山砍树，绝不左键白嫖驯兽！）
-    if (tile?.crop && tile.crop.growth >= tile.crop.maxGrowth && distTile <= 118) {
-      const prevH = this.stats.cropsHarvested || 0;
-      if (harvestCropTile(this, tile)) {
-        if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
-        if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
-        evaluateTutorial(this);
-      }
+    if (tile?.crop && tile.crop.growth>=tile.crop.maxGrowth && distTile<=SandboxFusion.TOOL_REACH) {
+      this._harvestFarmPlot(tile);
       return;
     }
     if (resClass.isForage && distTile <= 118) {
@@ -6061,6 +5993,36 @@ export class LingShuGame {
   }
 
   // ===== v3.3.1 工具专精分类、多格建筑锚点解析与自由成房成阵庆祝 =====
+  _fieldCommand(tile,cmd,args,success) {
+    if (!tile || this.activeLayer!=='surface') {this._toastToolHint('请回到地表灵田。');return;}
+    const finish=res=>{
+      if (res?.ok) {success(res);return;}
+      const reasons={
+        out_of_range:'走近田块再操作。',stale_cycle:'这块田已经换茬，请重新查看。',
+        invalid_plot:'请选择空旷自然地面或已开垦的灵田。',cannot_plant:'留意播种季节与田间障碍，反季作物需温室。',
+        not_ripe:'此田尚未成熟，或已经收过。',insufficient_stock:'行囊缺种，请靠近仓库领取。',
+      };
+      this._toastToolHint(reasons[res?.reason]||'田况已变，请稍后再试。');
+    };
+    const payload={tx:tile.x,ty:tile.y,cycleId:tile.cycleId||tile.crop?.cycleId||1,...args};
+    const result=NetAuthority.dispatchCommand(this,cmd,payload,{onAck:finish});
+    if (!result?.pending) finish(result);
+  }
+
+  _harvestFarmPlot(tile) {
+    this._fieldCommand(tile,'farming:harvest',{},res=>{
+      if (res._mode==='guest_ack') {
+        this.audio?.play?.('harvest');
+        this.triggerPlayerAction?.('harvest',tile.x*TILE_SIZE+16,tile.y*TILE_SIZE+16);
+        this.toast('已收获【'+(ITEMS[res.itemId]?.name||res.itemId)+' ×'+res.quantity+'】','good');
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+      }
+      if (this.stats.cropsHarvested===1) this._celebrateFirstHarvest();
+      evaluateTutorial(this);
+    });
+  }
+
   _toolSparks(id, x, y) {
     const tier = SandboxFusion.getToolTier(this, id);
     if (tier < 2 || this.a11y?.lowFx || this.particles.length >= 120) return;
@@ -6512,7 +6474,7 @@ export class LingShuGame {
         result.primary = {
           kind: 'coop_drop',
           key: 'F',
-          label: `拾取${bestDrop.meta?.combat ? '战利品' : '赠礼'}【${itemName} ×${bestDrop.qty}】`,
+          label: `拾取${bestDrop.meta?.combat ? (Forestry.forestProduct(bestDrop.itemId)?'林产':'战利品') : '赠礼'}【${itemName} ×${bestDrop.qty}】`,
           target: bestDrop,
           variant: 'merchant',
         };
@@ -6742,6 +6704,9 @@ export class LingShuGame {
           } else if (t.resource?.forage) {
             const fName = t.resource.type === 'berry_bush' ? '野生灵果丛' : '野生灵草';
             act = { kind: 'forage', key: 'F', label: `采集 ${fName}`, target: t, prio: 5 };
+          }
+          if (!act && !bId && this.activeLayer==='surface' && (t.resource || this.forestry)) {
+            act=Forestry.forestAction(this,t,dist);
           }
           if (act) {
             const score = act.prio * 1000 + dist;
@@ -7058,33 +7023,10 @@ export class LingShuGame {
       return;
     }
     if (primary.kind === 'crop') {
-      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
-        const ctxTx = Number.isInteger(primary.tx) ? primary.tx : primary.target?.x;
-        const ctxTy = Number.isInteger(primary.ty) ? primary.ty : primary.target?.y;
-        NetAuthority.dispatchCommand(this, 'farming:harvest', {
-          tx: ctxTx,
-          ty: ctxTy,
-          plotKey: `${ctxTx},${ctxTy}`,
-        }, {
-          onAck: (ack) => {
-            if (ack?.ok) {
-              this.audio?.play?.('harvest');
-              this.toast(`已收获【${ITEMS[ack.itemId]?.name || ack.itemId} ×${ack.quantity || 1}】！`, 'good');
-              this.ui?.renderHotbar?.();
-              this.ui?.updateHud?.();
-            }
-          },
-        });
-        return;
-      }
-      const prevH = this.stats.cropsHarvested || 0;
-      if (harvestCropTile(this, primary.target)) {
-        if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
-        if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
-        evaluateTutorial(this);
-      }
+      this._harvestFarmPlot(primary.target);
       return;
     }
+    if (primary.kind === 'forest') { Forestry.tend(this,primary); return; }
     if (primary.kind === 'forage') {
       const curW = this.getCurrentWorld();
       const worldLayer = curW?.layerType || curW?.layer || this.activeLayer || 'surface';
@@ -7273,6 +7215,7 @@ export class LingShuGame {
         ...(typeof e.passSiegeId === 'string' && e.passSiegeId ? { passSiegeId: e.passSiegeId } : {}),
         ...(typeof e.waveTag === 'string' && e.waveTag ? { waveTag: e.waveTag } : {}),
         ...(typeof e._passSiegeTag === 'string' && e._passSiegeTag ? { _passSiegeTag: e._passSiegeTag } : {}),
+        ...(Number.isFinite(e.sortieEnd) && e.sortieEnd>0 ? {sortieEnd:e.sortieEnd} : {}),
         ...(e.siegeWave !== undefined && e.siegeWave !== null ? { siegeWave: e.siegeWave } : {}),
         ...(typeof e.targetPassId === 'string' && e.targetPassId ? { targetPassId: e.targetPassId } : {}),
         ...(typeof e.encounterId === 'string' && e.encounterId ? { encounterId: e.encounterId } : {}),
@@ -7376,6 +7319,7 @@ export class LingShuGame {
           ...(typeof e.passSiegeId === 'string' && e.passSiegeId ? { passSiegeId: e.passSiegeId } : {}),
           ...(typeof e.waveTag === 'string' && e.waveTag ? { waveTag: e.waveTag } : {}),
           ...(typeof e._passSiegeTag === 'string' && e._passSiegeTag ? { _passSiegeTag: e._passSiegeTag } : {}),
+          ...(Number.isFinite(e.sortieEnd) && e.sortieEnd>0 ? {sortieEnd:e.sortieEnd} : {}),
           ...(e.siegeWave !== undefined && e.siegeWave !== null ? { siegeWave: e.siegeWave } : {}),
           ...(typeof e.targetPassId === 'string' && e.targetPassId ? { targetPassId: e.targetPassId } : {}),
           ...(typeof e.encounterId === 'string' && e.encounterId ? { encounterId: e.encounterId } : {}),

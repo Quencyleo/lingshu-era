@@ -1,3 +1,4 @@
+import { chooseSigil, hillReading } from './hillSigils.js';
 // 行囊里的札记只记录个人选中的方向。进度直接读取真实田地、仓库、营造和远航记录。
 import { planTram, tramStatus, tramHint, layRail } from './mineTram.js';
 import { readGauge, rotateGauge, useGauge } from './cavernSurvey.js';
@@ -105,6 +106,13 @@ function arms(g) {
 }
 
 function road(g,pref) {
+  const trial=hillReading(g);
+  if(trial) {
+    const row=task(trial.def.place+' · '+trial.def.name+'印',trial.hint,trial.def.icon,trial.step,trial.goal,
+      {label:'收起寻印',cancelSigil:trial.i},realm);
+    row.tip=trial.def.guide+' 离开石台六格可以重新起阵。';
+    return row;
+  }
   const w=g.worlds?.surface;
   const sites=w?frontierLocations(g,{tx:w.spawnX,ty:w.spawnY}):[];
   const list=sites.filter(s=>!s.done);
@@ -191,7 +199,8 @@ export function journeyTarget(g){
 function invoke(ui,a){
   if(!a)return;
   const g=ui.game;
-  if(a.lay)layRail(g,a.lay);
+  if(Number.isInteger(a.cancelSigil))chooseSigil(g,a.cancelSigil,'cancel');
+  else if(a.lay)layRail(g,a.lay);
   else if(a.page)g.trailJournal={...state(g.trailJournal),page:a.page};
   else if(a.sample) useGauge(g,a.sample);
   else if(a.rotate) rotateGauge(g);

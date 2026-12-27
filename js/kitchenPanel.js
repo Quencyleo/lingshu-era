@@ -1,8 +1,11 @@
 import { KITCHEN_MENU } from './kitchenCatalog.js';
 
+import { cropBaseline } from './farming.js';
 import { ITEMS, CROPS, RECIPES } from './config.js';
-import { hasSimulationAuthority } from './coreRegistry.js';
-import { kitchenView, kitchenPlan, MEAL_RULES, MARCH_MENU } from './kitchen.js';
+import { hasSimulationAuthority, dispatchNetCommand } from './coreRegistry.js';
+import { isPlayerNearStorage } from './coreOverhaul.js';
+import { kitchenView, kitchenPlan, MEAL_RULES, MARCH_MENU, SEEDING_OPTIONS, PANTRY_OPTIONS,
+  WILD_STAPLES, FIELD_STAPLES, DONATIONS } from './kitchen.js';
 import { watchSignal, provision } from './nightWatch.js';
 
 const names = Object.keys(KITCHEN_MENU);
@@ -22,8 +25,9 @@ const source = {
 };
 function origin(id) {
   if (CROPS[id]) {
-    const c=CROPS[id];
-    return c.seasons.map(s=>seasons[s]).join('、')+'季播种，约 '+c.growTime+' 秒成熟，基础产量 '+c.yieldMin+'–'+c.yieldMax+'。';
+    const c=CROPS[id], base=cropBaseline(id);
+    const yieldText=base.min===base.max ? base.min : base.min+'–'+base.max;
+    return c.seasons.map(s=>seasons[s]).join('、')+'季播种，约 '+base.seconds+' 秒初熟，基础产量 '+yieldText+' 份。';
   }
   const hand=RECIPES.find(r=>r.id==='craft_'+id);
   return (source[id] || '在仓库中备好原料。')+(hand ? ' 也可手制，需'+
@@ -55,7 +59,7 @@ function status(v,id) {
   return order ? (v.active?'等空灶':'等待司厨') : '原料齐备';
 }
 
-function kitchenHeader(ui,v,lock) {
+function kitchenHeader(ui,v,lock,fields) {
   const face=v.portrait && ui._getPortraitUrlForDir?.(v.portrait,'south');
   const title=v.cook ? esc(v.cook)+' · 烹饪 '+v.skill : '尚无司厨';
   const active=KITCHEN_MENU[v.active];
@@ -64,6 +68,8 @@ function kitchenHeader(ui,v,lock) {
   return '<header>'+(face ? '<img class="k-face" alt="" src="'+esc(face)+'">' : '')+
     '<div><strong>'+title+'</strong><small>'+msg+'</small></div>'+
     '<div class="k-stoves"><strong>篝火 '+(v.fires-v.stoves)+' · 丹灶 '+v.stoves+'</strong><small>仓旁七格 · 出锅扣料</small></div>'+
+    '<button type="button" data-pane="fields" aria-pressed="'+fields+'">'+
+    (fields?'返回菜谱':'田粮'+(v.field?.people?' · '+v.field.days/10+' 日':''))+'</button>'+
     (lock ? '<small>由房主安排</small>' :
       '<button type="button" data-go="work">分工</button><button type="button" data-go="schedule">作息</button>')+'</header>';
 }
@@ -128,6 +134,64 @@ function log(ui,v) {
     ' 第'+r.day+'日 '+esc(r.name)+' '+events[r.action]+' ×'+r.n+'</span>').join('')+'</div>';
 }
 
+function fieldOptions(ui,v,lock) {
+  const f=v.field;
+  if (!f) return '<small>等待田粮清单。</small>';
+  const g=ui.game, near=!lock && v.home && isPlayerNearStorage(g).ok;
+  const metric=(icon,title,value,note,warn=false)=>'<div>'+img(ui,icon)+
+    '<span><small>'+title+'</small><strong'+(warn?' class="k-low"':'')+'>'+value+'</strong><small>'+note+'</small></span></div>';
+  const dir=([x,y])=>(x<0?'西'+(-x):x?'东'+x:'')+(y<0?'北'+(-y):y?'南'+y:'');
+  const summary='<div class="k-fields">'+
+    metric('mess_porridge','门人 '+f.people+' 人','约 '+f.days/10+' 日','另有救急 '+f.extra/10+' 日',f.days<2)+
+    metric('rice','在田 '+f.planted+' / '+f.plots,'待收 '+f.ripe+' 畦','稻草人护田 '+f.warded+' 畦')+
+    metric('fert_retain','农人 '+f.workers+' 位','缺水 '+f.dry+' 畦',f.dry?'山门'+dir(f.water[0]||[0,0]):'近郊 18 格',!f.workers||f.dry>0)+
+    metric('seed_rice','仓内余种','灵稻 '+v.stock.seed_rice+' 袋','灵麦 '+v.stock.seed_cyberwheat+' 袋',!f.winter&&!v.stock.seed_rice)+
+    '</div>';
+  const select=(name,caption,options)=>choice(name,caption,v[name],Object.entries(options),lock);
+  const manual=v.seeding==='manual';
+  const plan=v.seeding==='winter'||v.seeding==='save';
+  const save=!manual&&(plan||f.steward);
+  const target=Math.max(f.reserve+4,v.grainGoal);
+  const goal=plan?choice('grainGoal','备至',v.grainGoal,[16,32,64].map(n=>[n,Math.max(f.reserve+4,n)+' 份']),lock):'';
+  const beds=(f.beds||[]).map(([x,y,crop,condition,progress])=>{
+    const labels={lesson:'掌门练习',empty:'空田',ripe:'待收',dry:'缺水',drain:'排水',growing:'生长'};
+    const icon=crop||'seed_rice';
+    const title=(crop?CROPS[crop].name+' ':'')+labels[condition];
+    return '<div class="k-bed k-'+condition+'">'+img(ui,icon)+
+      '<span><strong>'+title+'</strong><small>'+dir([x,y])+(crop?' · '+progress+'%':'')+'</small>'+
+      '<progress value="'+progress+'" max="100" aria-label="'+title+'"></progress></span></div>';
+  }).join('');
+  const info=f.guide?'先亲手完成播种引导。': !f.workers?'请在分工中启用种植，至少一位农人优先务农。':
+    !f.plots?'先持锄在山门附近开田。':f.ripe && f.room<2?'仓库已满，留足一整畦收成的仓位。':
+    !f.crop?'空田留给掌门。已划种植区仍按指定作物播种。':
+    f.winter && f.crop==='rice'?'冬季露天田不能播稻。可改冬麦轮作，或建温室。':
+    f.crop==='cyberwheat'?'冬季用一袋灵麦种一畦，春季改回灵稻。':
+    plan && !v.stock.seed_rice && v.stock.rice>=target?'仓内灵稻已备足，跌至 '+target+' 份以下才再留种。':
+    save?'优先种袋。缺种时两份灵稻续一畦，仓内至少剩 '+f.reserve+' 份。':
+    '每畦用一袋仓内稻种。用尽后停播，可改余粮留种。';
+  const rescue=v.pantry==='harvest'?[...WILD_STAPLES,...FIELD_STAPLES]:v.pantry==='wild'?WILD_STAPLES:[];
+  const relief=rescue.filter(k=>v.stock[k]).map(k=>img(ui,k,'k-small')+ITEMS[k].name+' ×'+v.stock[k]).join('　');
+  const field='<div class="k-field-policy"><strong>未划区田地</strong>'+
+    '<div class="k-policy">'+select('seeding','续种',SEEDING_OPTIONS)+
+    choice('reserve','留稻',v.reserve,[0,4,8,16].map(n=>[n,n+' 份']),lock)+goal+'</div>'+
+    '<small class="k-current">'+info+'</small>'+
+    '<small>稻草人守护八格，每畦多收一份。'+(f.hasTech?'接仓的种子提取机可自动补种，':'研习农业可造种子提取机，')+
+    '一份灵稻制两袋种。</small><div class="k-policy">'+select('pantry','缺粮',PANTRY_OPTIONS)+'</div>'+
+    '<small>'+(rescue.length?'断粮且饱食不高于 12 时，按食材实际饱食分配。'+
+    (v.pantry==='harvest'?'冬麦也会分给门人。':'只用野采。'):'只分配常备粮。留稻不用于分餐、做饭或自动投料。')+
+    '</small><small>'+(relief||'估算按当前门人消耗，不含在田作物、行军餐与掌门行囊。')+'</small></div>';
+  const gifts=DONATIONS.map(id=>{
+    const have=lock?0:g.coreOverhaul?.pocket?.[id]||0,qty=Math.min(id.startsWith('seed_')?4:1,have,f.room);
+    return '<div>'+img(ui,id)+'<span><strong>'+ITEMS[id].name+'</strong><small>仓 '+v.stock[id]+
+      (lock?'':' · 随身 '+have)+'</small></span>'+(lock?'':'<button type="button" data-store="'+id+'" data-count="'+qty+'" '+
+      (near && qty?'':'disabled')+'>'+(qty?'交 '+qty:'入仓')+'</button>')+'</div>';
+  }).join('');
+  return summary+'<div class="k-field-body">'+field+'<div class="k-field-policy"><strong>掌门交粮 · 余仓 '+f.room+' 件</strong>'+
+    '<div class="k-donations">'+gifts+'</div><small>'+
+    (lock?'仅房主能调拨粮种。':!near?'回营或靠近储物设施再交粮。':'从自己的行囊交到宗门仓，种袋一次最多交四袋。')+
+    '</small></div></div>'+(beds?'<div class="k-beds" tabindex="0" aria-label="近郊田块距山门与长势">'+beds+'</div>':'');
+}
+
 export function renderKitchen(ui,body) {
   const g=ui.game;
   const el=document.createElement('section');
@@ -135,7 +199,7 @@ export function renderKitchen(ui,body) {
   el.setAttribute('aria-label','伙房');
   body.appendChild(el);
   let id=names.includes(ui._kitchenItem) ? ui._kitchenItem : names[0];
-  let key='', version=-1, last='';
+  let key='', version=-1, last='', fields=false;
   function paint(force=false) {
     const v=kitchenView(g);
     if (!v) { el.textContent='正在等候伙房清单。'; return; }
@@ -152,13 +216,15 @@ export function renderKitchen(ui,body) {
     const focus=el.contains(document.activeElement) && document.activeElement;
     const pos=focus ? Object.entries(focus.dataset)[0] : null;
     const old=el.querySelector('.k-menu');
+    const bedLeft=el.querySelector('.k-beds')?.scrollLeft||0;
     const left=old?.scrollLeft||0, top=old?.scrollTop||0;
-    el.innerHTML='<style>'+STYLE+'</style>'+kitchenHeader(ui,v,lock)+
-      '<div class="k-body">'+menuList(ui,v,id)+mealOptions(ui,v,id,key,lock)+'</div>'+
-      controls(v,lock)+log(ui,v)+'<div role="status"></div>';
-    const menu=el.querySelector('.k-menu');
-    menu.scrollLeft=left;
-    menu.scrollTop=top;
+    el.innerHTML='<style>'+STYLE+'</style>'+kitchenHeader(ui,v,lock,fields)+
+      (fields ? fieldOptions(ui,v,lock) :
+        '<div class="k-body">'+menuList(ui,v,id)+mealOptions(ui,v,id,key,lock)+'</div>'+controls(v,lock))+
+      log(ui,v)+'<div role="status"></div>';
+    const menu=el.querySelector('.k-menu'), beds=el.querySelector('.k-beds');
+    if (beds) beds.scrollLeft=bedLeft;
+    if (menu) {menu.scrollLeft=left;menu.scrollTop=top;}
     if (pos) {
       const element=[...el.querySelectorAll('button,select')].find(n=>n.dataset[pos[0]]===pos[1]);
       element?.focus({preventScroll:true});
@@ -173,6 +239,15 @@ export function renderKitchen(ui,body) {
     const btn=e.target.closest('button');
     if (!btn || btn.disabled) return;
     const data=btn.dataset;
+    if (data.pane==='fields') {fields=!fields;paint(true);return;}
+    if (data.store && fields && hasSimulationAuthority(g) && DONATIONS.includes(data.store)) {
+      const qty=Number(data.count);
+      const res=dispatchNetCommand(g,'pouch:move',{itemId:data.store,direction:'to_warehouse',qty});
+      if (res?.ok) g.syncBackpack?.();
+      acknowledge(res);
+      if (res?.ok) el.querySelector('[role="status"]').textContent=ITEMS[data.store].name+'入仓 ×'+res.moved;
+      return;
+    }
     if (data.go) return ui.openModal('colony',data.go);
     if (data.dish) {
       id=ui._kitchenItem=data.dish;
@@ -191,7 +266,7 @@ export function renderKitchen(ui,body) {
   });
   el.addEventListener('change',e=>{
     const field=e.target.dataset.control;
-    if (field) acknowledge(kitchenPlan(g,field,field==='reserve'?Number(e.target.value):e.target.value,null,version));
+    if (field) acknowledge(kitchenPlan(g,field,field==='reserve'||field==='grainGoal'?Number(e.target.value):e.target.value,null,version));
   });
   paint(true);
   if (g.multiplayer?.connected && el.isConnected) {
@@ -247,6 +322,34 @@ const STYLE=`
 .sect-kitchen .k-log{flex-wrap:wrap;gap:6px 16px;min-height:24px}
 .sect-kitchen .k-small{width:24px;height:24px;vertical-align:middle}
 .sect-kitchen [role=status]{font-size:12px;color:var(--mint)}
+.sect-kitchen .k-fields,.sect-kitchen .k-field-body,.sect-kitchen .k-donations{display:grid;gap:8px}
+.sect-kitchen .k-beds{display:flex;gap:8px;padding:8px 0 12px;overflow-x:auto}
+.sect-kitchen .k-bed{flex:1;min-width:172px;display:flex;align-items:center;gap:10px;border-left:2px solid #598d82;padding:4px 10px}
+.sect-kitchen .k-bed span{flex:1}
+.sect-kitchen .k-bed progress{width:100%;display:block;height:5px;margin-top:4px}
+.sect-kitchen .k-bed.k-dry{color:#ffb593;border-color:#ffb593}
+.sect-kitchen .k-bed.k-empty img{opacity:.55}
+.sect-kitchen .k-bed.k-ripe{color:var(--gold);border-color:var(--gold)}
+@media(max-height:690px){.sect-kitchen .k-beds{padding:2px 0}.sect-kitchen .k-bed{padding:0 6px}.sect-kitchen .k-bed strong{font-size:12px}}
+.sect-kitchen .k-fields{grid-template-columns:repeat(4,minmax(0,1fr));background:linear-gradient(90deg,#122c31,#17283d);padding:10px}
+.sect-kitchen .k-fields>div,.sect-kitchen .k-donations>div{display:flex;gap:8px;align-items:center;min-width:0}
+.sect-kitchen .k-fields strong{font-size:17px;color:var(--mint)}
+.sect-kitchen .k-fields .k-low{color:#ffb593}
+.sect-kitchen .k-field-body{grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);margin:8px 0}
+.sect-kitchen .k-field-policy{padding:12px 14px;background:#111e2d}
+.sect-kitchen .k-field-policy>strong{color:var(--gold)}
+.sect-kitchen .k-field-policy .k-policy{border:0;padding:0;margin:10px 0}
+.sect-kitchen .k-field-policy small{margin-top:4px}
+.sect-kitchen .k-current{color:var(--mint)}
+.sect-kitchen .k-donations{grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin:10px 0}
+.sect-kitchen .k-donations>div{border-top:1px solid var(--rule);padding:6px 0}
+.sect-kitchen .k-donations .k-icon{height:32px;width:32px}
+.sect-kitchen .k-donations span{font-size:13px;flex:1}
+.sect-kitchen .k-donations button{font-size:12px;white-space:nowrap;padding:5px}
+@media(max-width:930px){
+.sect-kitchen .k-fields{grid-template-columns:repeat(2,1fr)}
+.sect-kitchen .k-field-body{grid-template-columns:1fr}
+}
 @media(max-height:690px){
 .sect-kitchen .k-detail{gap:5px;padding:2px}
 .sect-kitchen .k-icon{width:32px;height:32px}

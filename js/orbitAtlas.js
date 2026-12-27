@@ -390,13 +390,13 @@ function inspect(g,site) {
   return bits.join('');
 }
 
-function materialLine(g,cost) {
+function materialLine(g,cost,compact=false) {
   return Object.entries(cost||{}).map(([id,n])=>{
     const have=Math.floor(Number(g.inv?.[id])||0),name=ITEMS[id]?.name||id;
     const src=stamp(g.sprites?.items?.[id]);
     return '<span class="ow-material'+(have<n?' ow-short':'')+'" title="'+esc(name+' '+have+'/'+n)+'">'+
       (src?'<img src="'+esc(src)+'" width="19" height="19" alt="'+esc(name)+'">':esc(name))+
-      Math.min(have,n)+'/'+n+'</span>';
+      (compact && have>=n?n:Math.min(have,n)+'/'+n)+'</span>';
   }).join('');
 }
 
@@ -458,4 +458,24 @@ export function inspectProject(ui,planet,selection,details) {
     action('由房主营造',()=>{},false,{disabled:true});
   } else action('查看科技',()=>ui.openModal?.('tech'),true);
   if(lane) action(shortcuts[kind],()=>pick('space_zone',lane));
+}
+
+// The same quote powers the compact card, the detailed comparison and the order
+// buttons. Previewing either route must not start production or debit the player.
+export function inspectHull(ui, planet, blueprint, quote, details) {
+  const {info,act,pick,btn}=details;
+  const game=ui.game;
+  const {name,surfaceCost,orbitalCost,dps,cargoBonus}=blueprint;
+  const metric=(label,value,color)=>'<span class="ow-stat">'+label+' <b style="color:'+color+'">'+value+'</b></span>';
+  const line=(label,cost,value)=>'<div class="ow-formula"><span>'+label+'</span>'+materialLine(game,cost,true)+
+    '<span class="ow-saving">省 '+Math.max(0,quote.price-value)+' 币</span></div>';
+  info.innerHTML='<div class="ow-readout"><b style="color:#ffe18d">'+esc(name)+'</b>'+
+    metric('火力',dps,'#ffb994')+metric('货舱','+'+cargoBonus,'#8bdded')+
+    metric('直购',quote.price+' 币','#f4d68b')+'</div>'+
+    line('船坞',surfaceCost,quote.surfaceValue)+line('轨道',orbitalCost,quote.orbitalValue);
+  const route=(text,fn,hint)=>act.appendChild(btn(text,'btn-secondary',fn,{title:hint}));
+  route(planet.fac.shipyards?'定位船坞':'船坞图纸',()=>pick('works_plan','surface_shipyard'),quote.surfaceHint);
+  route(game.starportIndustry?.orbitalStarportLevel?'查看星港':'建设星港',()=>pick('orbital_port','orbital_port'),quote.orbitalHint);
+  route(quote.shortfall?'商港换币':'商港航线',()=>pick('space_zone','trade_starport'),quote.buyHint);
+  info.title='按材料基价与直购比较，不含设施。\n'+quote.buyHint;
 }

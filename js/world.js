@@ -1814,6 +1814,12 @@ function generateSurfaceTile(world, tx, ty) {
     }
   }
 
+  // 同一林带保留树木总数与既有生命值，山门外的背风坡才混生枫树和橡树。
+  if ((tile.resource?.type==='pine'||tile.resource?.type==='bamboo') && dist>12 && biome!=='tundra' && ground==='grass') {
+    const stand=valueNoise(tx,ty,4,seed+18427)*.63+hash2d(tx,ty,seed+18433)*.37;
+    if (stand<.24) tile.resource.type='oak';
+    else if (stand>.76) tile.resource.type='tree';
+  }
   return tile;
 }
 
@@ -3445,7 +3451,7 @@ export function respawnRuins(world, chance = 1.0) {
 }
 
 // 自然林木与灵草每日再生：在远离宗门建筑的野外草地/雪原萌发 3~5 株新灵竹、古松、浆果丛或野生灵草
-export function regrowWildNature(world, count = null) {
+export function regrowWildNature(world, count = null, sprout = null, notify = null) {
   if (!world) return 0;
   const target = count ?? (3 + Math.floor(Math.random() * 3));
   const cx = world.spawnX ?? Math.floor(MAP_W / 2);
@@ -3483,7 +3489,12 @@ export function regrowWildNature(world, count = null) {
       else if (r < 0.78) t.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
       else t.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     }
-    markTileDirty(world, t);
+    if (sprout && !sprout(t,t.resource.type)) {
+      t.resource=null;
+    } else {
+      markTileDirty(world,t);
+      notify?.(t);
+    }
     sprouted += 1;
   }
   return sprouted;

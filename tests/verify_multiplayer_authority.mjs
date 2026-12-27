@@ -969,6 +969,19 @@ async function main() {
       // Anti-spoof: Guest-sent host-only messages MUST be dropped
       hostClient.inbox.length = 0;
       guestClient.inbox.length = 0;
+      for (const [realm, swordFlight, downed, expected] of [
+        [4,true,false,true], [3,true,false,false], [6,1,false,false], [6,true,true,false], [6,false,false,false],
+      ]) {
+        room._lastStateAt.delete(guestWelcome.playerId);
+        await room.webSocketMessage(guestClient.server, JSON.stringify({
+          type: 'state', x: 127, y: 128, realm, swordFlight, downed,
+        }));
+        const state = hostClient.inbox.pop();
+        assert.equal(state?.type, 'state');
+        assert.equal(state.swordFlight, expected);
+        const peer = guestClient.server.deserializeAttachment();
+        assert.equal(room._publicPlayer(peer).swordFlight, expected);
+      }
       const spoofFrames = [
         { type: 'action', kind: 'host_snapshot', payload: { rev: 99, tilesSurface: [] } },
         { type: 'action', kind: 'coop_drop_spawn', payload: { itemId: 'wood', qty: 1, x: 96, y: 96, layer:'surface' } },
@@ -1207,10 +1220,21 @@ async function main() {
         hp: 150,
         maxHp: 160,
         ap: updatedGuestAp,
+        realm: 4, swordFlight: true,
       });
       const stateMsg = await hostClient.waitFor((m) => m.type === 'state' && m.playerId === guestWelcome.playerId);
       assert.equal(stateMsg.facingDir, 'west', 'facingDir must propagate via live server.py');
       assert.deepEqual(stateMsg.ap, updatedGuestAp, 'Updated 12-field ap must propagate via state');
+
+      assert.equal(stateMsg.swordFlight, true);
+      for (const [realm, swordFlight, downed, expected] of [
+        [3,true,false,false], [5,'true',false,false], [6,true,true,false], [6,true,false,true], [6,false,false,false],
+      ]) {
+        await sleep(70);
+        guestClient.sendJson({type:'state', x:1440, y:1420, realm, swordFlight, downed, facingDir:'west'});
+        const state = await hostClient.waitFor(m => m.type === 'state' && m.playerId === guestWelcome.playerId);
+        assert.equal(state.swordFlight, expected);
+      }
 
       const infoAfterRes = await fetch(`${baseHttp}/room/TEST88/info`);
       const infoAfter = await infoAfterRes.json();

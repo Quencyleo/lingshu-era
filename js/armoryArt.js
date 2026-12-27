@@ -359,6 +359,31 @@ const firearms = ['rune_pistol','spirit_rifle','railgun','chukonu_crossbow','fir
   'combat_flamethrower','rotary_minigun','plasma_carbine','cryo_emitter','tesla_arc_cannon','singularity_cannon','needle_thrower'];
 
 // 金色裂盾标记截招时机，环绕碧剑标记这一次踏隙的还击目标。
+function focusMark(s, palette) {
+  const edge = palette === ink ? silver : palette;
+  face(s,[3,15,15,3,17,3,28,15,28,17,16,29,3,17],ink.dk,1,metal);
+  face(s,[4,15,15,4,17,4,27,15,16,26],edge.md,1,metal);
+  stroke(s,[5,15,15,5,18,5,23,10],edge.lt,2,1,metal);
+  face(s,[7,15,16,7,25,16,16,25],ink.dk,2,metal);
+  cut(s,16,16,7,palette);
+}
+export function drawFormGauge(ctx,sprites,gauge,x,y,width,height) {
+  if (!gauge || !sprites?.items?.focus_empty || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const {amount,filled,ready} = gauge;
+  const cx = Math.max(26,Math.min(width-26,Math.round(x)));
+  const cy = Math.round(y + (y<height-28 ? 17 : -19));
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  for(let i=0;i<amount;i++) {
+    const step = i-(amount-1)/2;
+    const icon = i>=filled ? 'focus_empty' : ready ? 'focus_ready' : 'focus_hit';
+    const size = ready && i<filled ? 14 : 12;
+    const top = cy - size/2 - Math.floor(Math.abs(step)*2);
+    ctx.drawImage(sprites.items[icon], cx+step*10-size/2, top, size,size);
+  }
+  ctx.restore();
+}
+
 function opening(s) {
   face(s,[4,8,12,5,17,3,12,13,16,13,10,24,5,19],bronze.dk,1,metal);
   face(s,[5,8,12,5,15,4,10,13,14,14,9,21,6,18],gold.b,1,metal);
@@ -636,9 +661,69 @@ const bossRelics={
   },
 };
 
+// 剑托采用与人物相同的两倍材质密度。地表自用与同伴共用一套三阶剑形。
+function flightBlade(s,tier) {
+  const base=tier===2?gold:tier===1?violet:jade;
+  const rim=tier===2?ember:tier===1?jade:water;
+  const steel=tier===2?bronze:silver;
+  plate(s,4,8,29,9,bronze);
+  s.rect(4,8,27,4,gold.lt,2,metal);
+  s.rect(4,8,17,2,gold.hi,2,metal);
+  for(let i=12;i<=22;i+=5) stroke(s,[i,10,i-2,13],bronze.md,2,2,metal);
+  face(s,[26,8,57,8,64,6,83,9,94,12,83,15,69,16,53,15,26,16],steel.dk,1,metal);
+  face(s,[27,8,55,8,63,6,82,9,93,12,28,12],steel.b,1,metal);
+  face(s,[29,10,59,10,68,8,86,11,58,14,28,13],base.b,2,metal);
+  stroke(s,[28,8,53,8],steel.hi,2,2,metal);
+  stroke(s,[54,8,63,6,82,9,90,11],steel.lt,1,2,metal);
+  stroke(s,[32,10,53,10],base.hi,2,2,metal);
+  stroke(s,[54,10,65,9,82,11],base.lt,1,2,metal);
+  stroke(s,[27,14,49,14,61,13,78,13],rim.md,1,2,metal);
+  face(s,[52,15,68,12,90,12,73,16],ink.b,2,metal);
+  cut(s,6,12,4,gold);cut(s,6,12,2,base);
+  stroke(s,[3,11,6,8,9,11],gold.hi,1,3,metal);
+  for (const side of [-1,1]) {
+    face(s,[20,12+side*4,16,12+side*9,26,12+side*7,37,12+side*2,26,12],steel.dk,2,metal);
+    stroke(s,[18,12+side*8,24,12+side*6,33,12+side*2],side<0?gold.lt:bronze.b,3,2,metal);
+    stroke(s,[18,11+side*8,24,11+side*6,34,11+side*2],side<0?gold.hi:bronze.lt,2,2,metal);
+    if (side<0) face(s,[14,4,21,3,38,8,20,8],gold.lt,2,metal);
+    if (!tier) {
+      stroke(s,[54,12+side*5,64,12+side*7,77,12+side*5],side<0?base.b:ink.b,3,2,metal);
+    }
+    if (tier) {
+      stroke(s,[39,12+side*6,51,12+side*6,61,12+side*9,74,12+side*7],side<0?base.b:base.dk,3,2,metal);
+      if (tier===2) {
+        face(s,[41,12+side*6,34,12+side*10,50,12+side*7],side<0?gold.lt:bronze.lt,2,metal);
+        plate(s,60,10+side*8,5,4,side<0?base:bronze);
+      }
+    }
+  }
+  cut(s,25,12,6,gold); cut(s,25,12,4,base);
+  cut(s,39,12,3,steel); cut(s,39,12,2,base);
+}
+
+export function drawFlightBlade(ctx,sprites,actor,x,y,angle) {
+  const id=actor.realm>=6?'flight_crown':actor.realm===5?'flight_violet':'flight_jade';
+  const blade=sprites?.props?.[id];
+  if (!blade) return false;
+  ctx.save();
+  ctx.translate(Math.round(x),Math.round(y));
+  ctx.rotate(angle);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(blade,-24,-6,48,13);
+  ctx.restore();
+  return true;
+}
+
 export function registerArmoryArt(bank) {
+  bank.props??={};
+  for (const [tier,id] of ['flight_jade','flight_violet','flight_crown'].entries()) {
+    bank.props[id]=art(96,26,s=>flightBlade(s,tier));
+  }
   for (const [id,paint] of Object.entries(bossRelics)) bank.items[id]=art(32,32,paint,'icon32');
   for (const [name,paint] of Object.entries(temperArt)) bank.items['forge_'+name]=art(32,32,paint,'icon32');
+  for (const [name,palette] of [['empty',ink],['hit',jade],['ready',gold]]) {
+    bank.items['focus_'+name] = art(32,32,s => focusMark(s,palette),'icon32');
+  }
   bank.items.duel_step = art(32,32,s => chevrons(s,gold),'icon32');
   bank.items.duel_gate = art(32,32,s => chevrons(s,jade),'icon32');
   bank.items.duel_opening = art(32,32,opening,'icon32');
@@ -656,7 +741,7 @@ export function registerArmoryArt(bank) {
 }
 
 // 世界中的手位与弹道同取自图谱，远端角色仅需武器编号和攻击进度。
-export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed) {
+export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed, anchorDx = 0) {
   const spr = sprites?.items?.[w.id];
   if (!spr?._grip || !w.pattern) return false;
   const [x, y, rotation] = spr._grip;
@@ -668,14 +753,17 @@ export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed) {
   const side = Math.cos(aim) < 0 ? -1 : 1;
   const factor = jab ? 1.1 : hand ? 0.87 : w.type === 'magic' ? 0.7 : 0.8;
   ctx.save();
-  ctx.rotate(aim + swing);
-  ctx.translate(kick, 0);
   if (w.pattern === 'frost_orbit' || w.pattern === 'prism_split') {
-    ctx.translate(6, Math.sin(elapsed * 3) * 2);
-    ctx.rotate(elapsed * 1.45);
-  } else if (!hand && rotation === 0 && side === -1) {
-    ctx.scale(1, -1);
+    // 法器悬于伸出的手外侧，向上瞄准与正面待机时也避开面部。
+    const edge = Math.sign(anchorDx || side) * 16;
+    ctx.translate(edge - anchorDx + reach * Math.cos(aim) * 3, Math.sin(elapsed * 3) * 1.8 + reach * Math.sin(aim) * 4);
+    ctx.rotate(elapsed * 1.45 + reach * 1.35);
+  } else {
+    ctx.rotate(aim + swing);
+    ctx.translate(kick, 0);
+    if (!hand && rotation === 0 && side === -1) ctx.scale(1, -1);
   }
+  ctx.imageSmoothingEnabled = false;
   ctx.rotate(rotation);
   ctx.drawImage(spr, -x * factor, -y * factor, 32 * factor, 32 * factor);
   ctx.restore();

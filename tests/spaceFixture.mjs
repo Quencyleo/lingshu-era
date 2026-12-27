@@ -101,4 +101,34 @@ function home(g) {
   assert.equal(g.activeLayer,'surface');
 }
 
-export {drawing,element,pilot,launch,key,frames,approach,seeded,steer,convoy,mine,yard,port,start,home};
+const aim=(sb,target)=>{
+  sb._mouseViaHandler=true;
+  sb.mouseScreenX=target.x-sb.camera.x+640;
+  sb.mouseScreenY=target.y-sb.camera.y+360;
+  sb.mouseDown=true;
+};
+function fight(g,sb,tactic,fps=60,maneuver) {
+  const front=sb.front,p=front.stations[0],f=sb.flagship;
+  if (tactic==='take' && p.status==='hostile') key(g);
+  for(let i=0; i<fps*140 && g.spaceBattle && !sb.victorySeq && !sb.defeatSeq; i++){
+    if(tactic==='take' && !front.approach && p.status==='hostile' && !front.capturing) key(g);
+    if (f.shield<f.maxShield*0.25) key(g,'KeyR');
+    if (tactic==='guard') {
+      if (!f.qCd && i>24) key(g,'KeyQ');
+      if (!f.eCd && i>12) key(g,'KeyE');
+      if (!f.fCd && i>8) key(g,'KeyF');
+    }
+    const pod=front.pods.find(p=>p.hp>0 && p.kind==='siege');
+    const target=p.status==='hostile' && tactic==='smash'?p:pod || sb.boss;
+    maneuver?.(g,sb);
+    aim(sb,target);
+    Space.updateSpaceBattle(g,1/fps);
+    if(i%143===0) Space.renderSpaceBattle(drawing,g.canvas,g);
+  }
+  assert(sb.victorySeq && !sb.defeatSeq,front.id+' · '+tactic+' · '+fps);
+  assert.equal(sb.boss.hp,0);
+  assert(key(g,'Escape'));
+  assert(!g.spaceBattle);
+}
+
+export {aim,fight,drawing,element,pilot,launch,key,frames,approach,seeded,steer,convoy,mine,yard,port,start,home};

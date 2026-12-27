@@ -4,6 +4,8 @@ import { ITEMS, INITIAL_SETTLEMENTS, TILE_SIZE } from '../js/config.js';
 import * as Campaign from '../js/siegeCampaign.js';
 import * as Town from '../js/cityStewardship.js';
 import * as Streets from '../js/cityScene.js';
+import * as Industry from '../js/cityIndustry.js';
+import * as Tactics from '../js/siegeTactics.js';
 import { ensureCoreOverhaulState, reconcilePocketAndStorage } from '../js/coreOverhaul.js';
 import * as Entities from '../js/entities.js';
 import * as World from '../js/world.js';
@@ -757,3 +759,367 @@ for (const [id,city] of Object.entries(Town.CITIES)) {
   }
   console.log('[PASS] 居民交付、随身余额、先建精制坊、按钮预览与过期票据');
 }
+
+const moveTo=(a,x,y)=>{a.x=(x+.5)*TILE_SIZE;a.y=(y+.5)*TILE_SIZE;};
+const templates=new Set();
+for (const [id,def] of Object.entries(Tactics.FRONT)) {
+  const g=fixture(), w=enter(g,id), b=w.operation.battle;
+  const boss=g.enemies.siege.find(e=>e.isBoss);
+  const deployed=g.enemies.siege.map(e=>e.x+','+e.y);
+  assert.equal(new Set(deployed).size,deployed.length);
+  assert(ITEMS[def.prize[0]]);
+  const encounters=[];
+  g.damagePlayer=(n,opts)=>encounters.push([n,opts.source.typeId]);
+  if(id==='cybertianting') moveTo(g.player,22,14);
+  if(id==='baigu') boss.hp-=100;
+  Campaign.tickCampaign(g,1.25);
+  assert.equal(b.phase,'warning');
+  const cells=Tactics.strikeCells(w);
+  assert(cells.length>0,id);
+  templates.add(JSON.stringify(cells));
+  for(const [x,y] of cells) assert(!World.isTileBlocked(w,x,y));
+  moveTo(g.player,...cells[0]);
+  const before=[g.player.x,boss.hp];
+  Campaign.tickCampaign(g,def.wind-.1);
+  assert.equal(b.phase,'warning');
+  assert.equal(encounters.length,0);
+  assert.deepEqual([g.player.x,boss.hp],before);
+  if(id==='cybertianting') moveTo(boss,...cells[0]);
+  Campaign.tickCampaign(g,.11);
+  assert.equal(b.phase,'impact');
+  if(id==='qingyun') {
+    assert(g.player.x<before[0]);
+    assert(!World.isTileBlocked(w,Math.floor(g.player.x/TILE_SIZE),Math.floor(g.player.y/TILE_SIZE)));
+  } else if(id==='baigu') {
+    assert(boss.stunTimer>0);
+    assert.equal(boss.hp,before[1]);
+  } else assert.deepEqual(encounters,[[def.damage,'siege_hazard']]);
+  if(id==='xuantian') assert(!Tactics.merit(w.operation));
+  if(id==='cybertianting') assert(boss.vulnerableTimer>0);
+  moveTo(g.player,4,14);
+  Campaign.tickCampaign(g,.8);
+  Campaign.tickCampaign(g,def.pause+.1);
+  assert.equal(b.phase,'warning');
+  moveTo(g.player,4,17);
+  Campaign.tickCampaign(g,def.wind+.1);
+  assert.equal(encounters.length,def.damage?1:0);
+  if(id==='baigu') assert(boss.hp>before[1]);
+  w.victoryClaimed=true;
+  assert.equal(Tactics.strikeCells(w).length,0);
+  const end=Tactics.snapshot(w.operation);
+  Campaign.tickCampaign(g,100);
+  assert.deepEqual(Tactics.snapshot(w.operation),end);
+}
+assert.equal(templates.size,6);
+console.log('[PASS] 六种战场实格预警、迎潮击退、穿阵、威胁锁定、截魂、避险与停火');
+
+{
+  const g=fixture(),w=enter(g,'mojia');
+  use(g,0);use(g,1);use(g,2);use(g,3);
+  assert.equal(w.operation.battle.rewired,7);
+  assert(Tactics.merit(w.operation));
+  g.onSiegeVictoryClaimed(Entities.tryCaptureSiege(g));
+  assert(Campaign.province(g,'mojia').distinction);
+  const passed=[];
+  g._scatterSiegeCargo=(_x,_y,goods)=>passed.push(goods);
+  reach(g,...Campaign.VAULTS[2]);
+  assert(Entities.lootTombChest(g,vault(g,2)));
+  assert(!Entities.lootTombChest(g,vault(g,2)));
+  assert.equal(passed.length,1);
+  assert.deepEqual(passed[0].at(-1),Tactics.FRONT.mojia.prize);
+  const broken=fixture();
+  win(broken,'mojia');
+  assert(!Campaign.province(broken,'mojia').distinction);
+  const early=fixture();
+  win(early,'baigu');
+  assert(!Campaign.province(early,'baigu').distinction);
+  const resets=fixture();
+  win(resets,'cybertianting');
+  assert(!Campaign.province(resets,'cybertianting').distinction);
+  const left=fixture();
+  win(left,'chiyan');
+  assert(!Campaign.province(left,'chiyan').distinction);
+  console.log('[PASS] 保全三座雷塔额外军资只发一次，误拆、提前斩首、星轨失步、中途离圈均失去对应加赏');
+}
+
+for(const id of Object.keys(Industry.WORKS)) {
+  for(const index of [0,1]) {
+    const g=fixture(),w=win(g,id);
+    assert(g.resolveSiegePostVictoryChoice('annex'));
+    carry(g,Campaign.COSTS.workshop);
+    assert(Campaign.manage(g,id,'workshop'));
+    help(g,id);
+    buildQuarter(g,id,index);
+    const row=Campaign.province(g,id), base=cityOf(g,id).tax;
+    const job=Industry.plan(id,row,index);
+    const route=Streets.deliveryPath(w,index);
+    assert(route.length>1,id+' household route');
+    for(const [j,[x,y]] of route.entries()) {
+      assert(!World.isTileBlocked(w,x,y));
+      if(j) assert.equal(Math.abs(x-route[j-1][0])+Math.abs(y-route[j-1][1]),1);
+    }
+    for(const item in job.cost) assert(ITEMS[item]);
+    assert(ITEMS[job.product[0]]);
+    const ticket=row.office.seq;
+    const order=()=>Campaign.order(g,id,index,ticket,g.day,'order');
+    carry(g,job.cost);
+    const inv=structuredClone(g.inv);
+    const state=ensureCoreOverhaulState(g);
+    const held=state.pocket;
+    state.pocket={};
+    assert(!order().ok);
+    state.pocket=held;
+    assert.deepEqual(g.inv,inv);
+    reach(g,30,13);
+    assert.equal(order().reason,'far');
+    const site=Town.CITIES[id].districts[index];
+    reach(g,site.x,site.y,0);
+    assert(order().ok);
+    assert(!order().ok);
+    for(const item in job.cost) assert.equal(g.inv[item]||0,0);
+    const daily=index?0:Math.floor(base/2);
+    assert.equal(cityOf(g,id).tax,daily);
+    assert(!Campaign.order(g,id,index,row.office.seq,g.day,'claim').ok);
+    assert.equal(Town.districtPlan(id,row,1-index,g.day).reason,'in_progress');
+    g.exitSiege(false);
+    const regular=[row.stock,row.office.reserve,row.office.extra];
+    g.day++;
+    assert.equal(Campaign.collectTribute(g).tax,daily);
+    assert.equal(Campaign.collectTribute(g).tax,0);
+    assert.equal(row.industry.steps,1);
+    const copy=fixture();
+    copy.day=g.day;
+    copy.settlements=structuredClone(g.settlements);
+    hydrateExtensions(copy,{siege_campaign:JSON.parse(JSON.stringify(serializeExtensions(g).siege_campaign))});
+    const saved=Campaign.province(copy,id);
+    assert.deepEqual(saved,row);
+    for(let day=2;day<=3;day++) {
+      copy.day++;
+      assert.equal(Campaign.collectTribute(copy).tax,daily);
+      assert.equal(Campaign.collectTribute(copy).tax,0);
+      assert.equal(saved.industry.steps,day);
+      assert.deepEqual([saved.stock,saved.office.reserve,saved.office.extra],regular);
+    }
+    assert(Industry.ready(saved));
+    assert.equal(cityOf(copy,id).tax,base);
+    const visit=enter(copy,id,true);
+    const mark=Campaign.waypoints(copy).find(m=>m[3]==='district' && m[4]===index);
+    assert(mark[2].includes('取货'));
+    visitMark(copy,mark);
+    const drops=[];
+    copy._scatterSiegeCargo=(_x,_y,goods)=>drops.push(...goods);
+    const cmd=getNetCommand('siege:industry');
+    const input={id,index,seq:saved.office.seq,day:copy.day,action:'claim',run:copy.siegeBattleId};
+    assert(!cmd.executeHost(copy,input,{isRemoteGuest:true}).ok);
+    assert(!cmd.executeHost(copy,{...input,run:'stale'},{}).ok);
+    assert(cmd.executeHost(copy,input,{}).ok);
+    assert(!cmd.executeHost(copy,input,{}).ok);
+    assert.deepEqual(drops,[job.product]);
+    assert.equal(saved.industry.aid,index);
+    assert.equal(saved.industry.kind,0);
+    assert.equal(saved.industry.homes,1-index);
+    assert.equal(cityOf(copy,id).tax,index?base:Math.round(base*1.1));
+    assert(visit.victoryClaimed);
+    if(index) {
+      copy.exitSiege(false);
+      const other=id==='qingyun'?'xuantian':'qingyun';
+      const battle=enter(copy,other);
+      const units=copy.enemies.siege;
+      const ord=copy.siegeBattleId;
+      const chief=units.find(e=>e.isBoss),hp=chief.hp;
+      assert(Campaign.helpFrom(copy).includes(id));
+      assert(!Campaign.callAid(copy,id,'old').ok);
+      assert(!getNetCommand('siege:support').executeHost(copy,{id,run:ord},{isRemoteGuest:true}).ok);
+      if(id==='baigu') {
+        assert.equal(Campaign.callAid(copy,id,ord).reason,'no_target');
+        copy.player.hp=10;
+      }
+      assert.equal(saved.industry.aid,1);
+      assert(Campaign.callAid(copy,id,ord).ok);
+      assert(!Campaign.callAid(copy,id,ord).ok);
+      assert.equal(saved.industry.aid,0);
+      assert.equal(battle.operation.battle.support,id);
+      if(id==='qingyun') assert.equal(battle.operation.battle.ward,2);
+      if(id==='xuantian') assert(chief.hp<hp);
+      if(id==='mojia') assert(battle.tiles.flat().some(t=>t.building?.cd>=18));
+      if(id==='chiyan') assert(battle.tiles.flat().some(t=>t.building?.id==='fortress_gate' && t.building.hp<t.building.maxHp));
+      if(id==='baigu') assert.equal(copy.player.hp,40);
+      if(id==='cybertianting') assert(units.every(e=>e.stunTimer>0));
+      copy.exitSiege(false);
+      assert.equal(saved.industry.aid,0);
+    }
+  }
+  console.log('[PASS] '+id+' · 两类实付工单、送货路线、三日停产让税、跨日重载、防重领、跨城调援');
+}
+
+{
+  const host=fixture(), guest=fixture(), late=fixture(), id='xuantian';
+  const channel=getSyncChannel('siege_campaign');
+  const init=(g,playerId)=>{
+    g.isHost=playerId==='host';
+    g.multiplayer={connected:true,isHost:g.isHost,playerId,hostId:'host',remotePlayersById:{},remotePlayers:[]};
+    g._coopSaveIsolated=!g.isHost;
+  };
+  init(host,'host'); init(guest,'guest'); init(late,'late');
+  const field=enter(host,id);
+  const packet=()=>structuredClone(channel.serializeHost(host));
+  const open=g=>{
+    channel.hydrateGuest(g,packet());
+    assert(g.startSiege(cityOf(g,id),0));
+    return g.worlds.siege;
+  };
+  const matched=open(guest);
+  Campaign.tickCampaign(host,1.3);
+  const telegraph=packet();
+  channel.hydrateGuest(guest,telegraph);
+  assert.equal(matched.operation.battle.phase,'warning');
+  const area=Tactics.strikeCells(field);
+  assert.deepEqual(Tactics.strikeCells(matched),area);
+  moveTo(guest.player,...area[1]);
+  moveTo(host.player,...area[1]);
+  Campaign.tickCampaign(guest,4);
+  assert.equal(guest.player.hp,100);
+  Campaign.tickCampaign(host,Tactics.FRONT[id].wind+.01);
+  const burst=packet();
+  assert(host.player.hp<100 && host.player.hp>0);
+  assert.equal(guest.player.hp,100);
+  assert.equal(burst.battle.field[6],1);
+  const invalid=structuredClone(burst);
+  invalid.battle.field[3]=5;
+  channel.hydrateGuest(guest,invalid);
+  assert.equal(matched.operation.battle.phase,'warning');
+  assert.equal(guest.player.hp,100);
+  channel.hydrateGuest(guest,burst);
+  assert.equal(guest.player.hp,host.player.hp);
+  guest.player.invuln=0;
+  channel.hydrateGuest(guest,burst);
+  channel.hydrateGuest(guest,telegraph);
+  channel.hydrateGuest(guest,burst);
+  assert.equal(guest.player.hp,host.player.hp);
+  const joined=open(late);
+  moveTo(late.player,...area[1]);
+  assert.equal(joined.operation.battle.phase,'impact');
+  channel.hydrateGuest(late,burst);
+  assert.equal(late.player.hp,100);
+  assert(Tactics.support(host,field,'mojia',noop));
+  Campaign.tickCampaign(host,.71);
+  const outage=packet();
+  channel.hydrateGuest(guest,outage);
+  assert(matched.operation.battle.silence>17 && matched.operation.battle.silence<18);
+  assert(matched.tiles.flat().some(t=>t.building?.hostile && t.building.cd>17));
+  guest.isHost=guest.multiplayer.isHost=true;
+  channel.onHostMigrate(guest,true);
+  assert(guest._coopSaveIsolated);
+  Campaign.tickCampaign(guest,3);
+  assert.equal(matched.operation.battle.turn,2);
+  assert(matched.operation.battle.silence<15);
+  assert(!Tactics.support(guest,matched,'qingyun',noop));
+  console.log('[PASS] 真实受击、双端同格、迟入不补伤、重复预警免伤、锁塔倒计时与中途换主');
+}
+
+{
+  const g=fixture(),id='qingyun',w=win(g,id);
+  assert(g.resolveSiegePostVictoryChoice('annex'));
+  carry(g,Campaign.COSTS.workshop);
+  assert(Campaign.manage(g,id,'workshop'));
+  help(g,id);
+  buildQuarter(g,id,0);
+  const row=Campaign.province(g,id);
+  const mark=Campaign.waypoints(g).find(p=>p[3]==='district' && p[4]===0);
+  visitMark(g,mark);
+  const job=Industry.plan(id,row,0), [item,n]=job.product;
+  const prior=globalThis.document;
+  const cargo=(game,layer)=>game.lootDrops.filter(d=>d.itemId===item && d.layer===layer).reduce((v,d)=>v+d.qty,0);
+  const find=(el,cls)=>[el,...el.children.flatMap(e=>find(e))].filter(x=>!cls || x.className?.split(' ').includes(cls));
+  try {
+    globalThis.document={createElement:tag=>({tag,children:[],appendChild(child){this.children.push(child);}})};
+    g._renderSiegeVictoryBanner=noop;
+    const show=cls=>{
+      const root=document.createElement('div');
+      Streets.addTownPanel(g,w,row,root);
+      return find(root,cls);
+    };
+    assert(show('city-missing').length>0);
+    const submit=show('city-contract')[0];
+    submit.onclick();
+    assert(!row.industry.kind);
+    carry(g,job.cost);
+    assert.equal(show('city-missing').length,0);
+    submit.onclick();
+    assert(Industry.working(row));
+    assert(show('city-flavor').some(el=>el.textContent.includes('常产暂停')));
+    assert.equal(show('city-contract').length,0);
+    for(const key in job.cost) assert.equal(g.inv[key]||0,0);
+    for(let i=0;i<3;i++) { g.day++; Campaign.collectTribute(g); }
+    assert(Industry.ready(row));
+    assert(show('city-flavor').some(el=>el.textContent.includes('日产')));
+    const collect=show('city-contract')[0];
+    assert(collect.textContent.includes('领货'));
+    assert.equal(cargo(g,'siege'),0);
+    g.addItem=()=>false;
+    collect.onclick(); collect.onclick();
+    assert.equal(cargo(g,'siege'),n);
+    assert.equal(row.industry.homes,1);
+    assert(!row.industry.kind);
+    assert.equal(g.inv[item]||0,0);
+  } finally {
+    if(prior===undefined) delete globalThis.document;
+    else globalThis.document=prior;
+  }
+  const save=serializeExtensions(g);
+  const copy=fixture();
+  copy.day=g.day;
+  copy.settlements=structuredClone(g.settlements);
+  hydrateExtensions(copy,{ground_goods:save.ground_goods,siege_campaign:save.siege_campaign});
+  assert.equal(cargo(copy,'surface'),n);
+  assert.equal(cargo(copy,'siege'),0);
+  assert.equal(Campaign.province(copy,id).industry.kind,0);
+  g.exitSiege(false);
+  assert.equal(cargo(g,'surface'),n);
+  assert.equal(cargo(g,'siege'),0);
+  assert.equal(Industry.normalizeBatch({kind:2,aid:12,levies:0,homes:-1,day:1,steps:3},row.office).kind,0);
+  assert.equal(Industry.normalizeBatch({kind:1,aid:12,levies:0,day:1,steps:3},row.office).aid,0);
+  assert.equal(Industry.normalizeBatch({kind:1,aid:12,levies:4,day:1,steps:3},row.office).aid,2);
+  console.log('[PASS] 实际工单控件、缺料拒交、停复产、公示税额、未拾货随班师和存档保留');
+}
+
+for(const [id,num] of [['baigu',0],['baigu',1],['cybertianting',0],['cybertianting',1]]) {
+  const g=fixture(),guest=fixture();
+  g.multiplayer={connected:true,isHost:true,playerId:'host',hostId:'host',remotePlayersById:{},remotePlayers:[]};
+  guest.multiplayer={connected:true,isHost:false,playerId:'guest',hostId:'host',remotePlayersById:{},remotePlayers:[]};
+  guest.isHost=false;
+  const w=enter(g,id);
+  const channel=getSyncChannel('siege_campaign');
+  const sync=()=>channel.hydrateGuest(guest,structuredClone(channel.serializeHost(g)));
+  sync();
+  assert(guest.startSiege(cityOf(guest,id),0));
+  const def=Tactics.FRONT[id],sky=id==='cybertianting';
+  const [x,y]=Tactics.sidePosts(w).find(p=>p[2]===num);
+  reach(g,x,y,0);
+  if(num && !sky) {
+    Campaign.tickCampaign(g,1.3);
+    Campaign.tickCampaign(g,def.wind+.02);
+    assert.equal(w.operation.bypass,0);
+    Campaign.tickCampaign(g,.7);
+    Campaign.tickCampaign(g,def.pause+.02);
+  } else Campaign.tickCampaign(g,1.3);
+  assert.equal(w.operation.battle.phase,'warning');
+  assert(Tactics.strikeCells(w).some(([a,b])=>x===a&&y===b));
+  sync();
+  if(sky) reach(g,x-3,y,0);
+  Campaign.tickCampaign(g,def.wind+.1);
+  assert.equal(g.player.hp,100);
+  assert.equal(w.operation.bypass,1<<num);
+  assert.equal(w.operation.bits,0);
+  assert.equal(Tactics.sidePosts(w).length,1);
+  assert.equal(w.operation.battle.missed,false);
+  sync();
+  const [ax,ay]=Campaign.CITIES[id].sites[sky?0:num];
+  reach(g,ax,ay,0);
+  reach(guest,ax,ay,0);
+  assert.equal(guest.worlds.siege.operation.bypass,1<<num);
+  assert(!w.tiles[sky?num?22:7:num?23:6][sky?19:18].building);
+  assert(w.tiles[14][sky?19:18].building?.hostile);
+  assert(Campaign.campaignWon(w.operation)===false);
+}
+console.log('[PASS] 南北引魂破栅、锁锚闪避架桥，四条侧路双端实地抵达，主门和主目标未跳过');

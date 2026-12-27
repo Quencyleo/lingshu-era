@@ -1,5 +1,7 @@
 // 城池复兴。所有坐标落在本城实景上；工匠在两坊间轮班，旧货保留原品类。
 import { ITEMS } from './config.js';
+import { tax } from './cityIndustry.js';
+import { budget } from './cityWatch.js';
 
 export const MEETING = [31, 16];
 export const DISTRICT = { market: 1, craft: 2 };
@@ -169,7 +171,9 @@ export function storageDays(row) { return row.office.helped >= 3 ? 6 : 4; }
 
 export function dailyTax(row, active = row.office.active) {
   const full = Math.round(row.base * 1.5);
-  return Math.round(full * (active === DISTRICT.craft ? 0.8 : active === DISTRICT.market ? 1.2 : 1));
+  const base=Math.round(full * (active === DISTRICT.craft ? 0.8 : active === DISTRICT.market ? 1.2 : 1));
+  const actual=active===row.office.active;
+  return budget(row,tax(row,base,actual),actual);
 }
 
 // 一次只能开一处，重开已建的街区不再扣料。无论当前在哪个界面都使用同一份报价。
@@ -179,7 +183,7 @@ export function districtPlan(id, row, index, day) {
   const site = CITIES[id].districts[index];
   const bit = 1 << index;
   const built = !!(office.built & bit), active = office.active === bit;
-  const reason = active ? 'working' : !row.level ? 'no_workshop' : !office.helped ? 'no_favor'
+  const reason = active ? 'working' : row.industry?.kind ? 'in_progress' : !row.level ? 'no_workshop' : !office.helped ? 'no_favor'
     : !built && office.built && office.helped < 2 ? 'second_favor'
     : office.lastShift >= day ? 'busy' : '';
   return { index, site, bit, active, built, reason, tax: dailyTax(row, bit), cost: built ? null : site.cost };

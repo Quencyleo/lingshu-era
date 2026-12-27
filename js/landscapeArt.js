@@ -1,14 +1,12 @@
 // 山野原画，枝、叶和采集材料各有独立轮廓。变体由世界坐标决定，读档与倾倒时保持一致。
+import { registerForestArt } from './forestArt.js';
 import { MAT, PALETTES, ramp } from './pixelKernel.js';
 import { art, face, stroke, organic, glow, noiseSource, box, metal, bronze, jade, ice, ink, stone, gold, timber, lacquer } from './pixelCraft.js';
 
 const fir = { hi: '#bad982', lt: '#82b360', b: '#468654', md: '#236153', dk: '#143f42' };
 const bambooLeaf = { hi: '#daf18a', lt: '#aaca5c', b: '#68a94f', md: '#348261', dk: '#1d5350' };
 const cedar = { hi: '#abd480', lt: '#76af79', b: '#438a74', md: '#1f635e', dk: '#193944' };
-const blossom = { hi: '#fff3cd', lt: '#ffcdba', b: '#ec9291', md: '#c45b70', dk: '#823c62' };
-const bark = { hi: '#dfb466', lt: '#b28351', b: '#86563d', md: '#5e3e36', dk: '#382938' };
 const bluelime = { hi: '#e9ffba', lt: '#93edaf', b: '#47b7a3', md: '#2a788b', dk: '#264166' };
-const snow = { hi: '#fffcdb', lt: '#dbf1ea', b: '#a5cfdb', md: '#5b929d', dk: '#275361' };
 
 function leaf(s, x, y, dx, dy, width, color, part, mat = organic) {
   const l = Math.hypot(dx, dy) || 1;
@@ -40,86 +38,6 @@ function plume(s, x, y, rx, ry, p, rnd, part, brightness = 0) {
       }
     }
   }
-}
-
-function bough(s, path, r, part = 1) {
-  stroke(s, path, bark.dk, r + 2, part, organic);
-  const shift = path.map(v => v - 1);
-  stroke(s, shift, bark.b, r, part, organic);
-  if (r > 2) stroke(s, shift.map(v => v - 1), bark.lt, 1, part, organic);
-}
-
-function foot(s, x, y, p, rnd) {
-  for (const dir of [-1, 1]) {
-    bough(s, [x, y - 14, x + dir * 8, y - 6, x + dir * 20, y - 3], 5);
-    bough(s, [x - 4, y - 15, x + dir * 4, y - 5, x + dir * 8, y - 1], 4);
-    for (let i = 0; i < 9; i++) {
-      const bx = x + dir * (9 + rnd() * 12);
-      leaf(s, bx, y - 2, dir * rnd() * 6, -3 - rnd() * 6, 1.5,
-        [p.dk, p.md, p.b, p.md][i % 4], 3);
-    }
-  }
-}
-
-function pine(variant, frost = false) {
-  const p = frost ? snow : (variant === 1 ? fir : cedar);
-  const rnd = noiseSource(721 + variant);
-  return art(112, 148, s => {
-    const skew = [-5, 6, 1][variant];
-    bough(s, [55, 137, 59, 109, 51, 91, 55 + skew, 72, 54, 51, 57 + skew, 16], 8);
-    bough(s, [53, 137, 58, 109, 53, 94], 12);
-    stroke(s, [49, 138, 54, 109, 49, 95, 51 + skew, 76], bark.lt, 2, 1, organic);
-    stroke(s, [56, 124, 59, 106, 55, 98], bark.md, 3, 1, organic);
-    foot(s, 55, 142, p, rnd);
-    for (let i = 0; i < 8; i++) {
-      const y = 105 - i * 9.65;
-      const dx = ((i + variant) % 2 === 0 ? 1 : -1);
-      const reach = (32 - i * 2.45) * dx;
-      const x = 55 + skew * i / 9;
-      bough(s, [x, y, x + reach * 0.4, y - 9, x + reach * 0.94, y - 12, x + reach, y - 18], 4);
-      const rx = (20 - i * 0.82);
-      plume(s, x + reach, y - 18, rx, 10, p, rnd, i + 5, 0.3 - i * 0.16 + dx * 0.14);
-      plume(s, x + reach * 0.63, y - 25, rx * 0.97, 9, p, rnd, i + 5, -i * 0.12);
-      if (i % 2 === 0) plume(s, x + reach * 0.14, y - 14, rx, 9, p, rnd, i + 5, 0.65 - i * 0.1);
-    }
-    plume(s, 55 + skew, 15, 15, 9, p, rnd, 14, -1.1);
-  });
-}
-
-function broadleaf(p, variant, luminous = false) {
-  const rnd = noiseSource(1527 + variant * 765);
-  return art(132, 152, s => {
-    const x = 66, y = 146;
-    const lean = variant === 0 ? 4 : -5;
-    bough(s, [x, y - 7, x - 4, 117, x + lean, 98, 58, 78, 64, 45], 13);
-    bough(s, [x - 1, 121, x - 3, 111, x + lean, 95, 85, 87, 98, 61], 8);
-    bough(s, [x + lean, 105, 37, 90, 27, 64], 7);
-    bough(s, [x - 3, 124, 51, 101, 48, 78], 5);
-    stroke(s, [63, 141, 57, 118, 59, 109, 63, 103, 59, 94], bark.lt, 2, 1, organic);
-    stroke(s, [66, 117, 67, 110, 74, 102], bark.md, 3, 1, organic);
-    foot(s, x, y, p, rnd);
-    const clouds = [[96, 82, 21, 11], [79, 68, 26, 20], [29, 78, 21, 13], [101, 57, 24, 17],
-      [56, 51, 39, 33], [32, 53, 26, 22], [65, 27, 26, 18], [89, 39, 26, 17],
-      [61, 80, 27, 17], [32, 64, 18, 15], [69, 56, 28, 19], [50, 33, 27, 19]];
-    let part = 2;
-    for (const [cx, cy, w, h] of clouds) {
-      const ox = cx + Math.floor(rnd() * 4) - 2;
-      const oy = cy + Math.floor(rnd() * 6) - 3;
-      plume(s, ox, oy, w, h, p, rnd, ++part, (cy - 56) / 46 + (cx - 74) / 66);
-      if (luminous || p === blossom) for (let i = 0; i < 6; i++) {
-        const fx = Math.round(ox + (rnd() - 0.5) * w * 1.38);
-        const fy = Math.round(oy + (rnd() - 0.28) * h);
-        flower(s, fx, fy, p, part, luminous);
-      }
-    }
-  });
-}
-
-function flower(s, x, y, p, part, lit = false) {
-  s.disc(x, y, 3, 2, p.md, part, organic);
-  s.rect(x - 2, y - 1, 5, 2, p.lt, part, organic);
-  s.rect(x - 1, y - 2, 2, 5, p.hi, part, organic);
-  s.px(x, y, lit ? ice.hi : gold.lt, part, MAT.SPARKLE);
 }
 
 function bamboo(variant) {
@@ -282,16 +200,10 @@ function spring() {
 
 export function registerLandscapeArt(bank) {
   const a = bank.props;
-  a.pine = pine(0);
-  a.pine_west = pine(1);
-  a.pine_east = pine(2);
-  a.frost_pine = pine(0, true);
+  registerForestArt(bank);
   a.bamboo = bamboo(0);
   a.bamboo_west = bamboo(1);
   a.bamboo_east = bamboo(2);
-  a.tree = a.oak = broadleaf(fir, 0);
-  a.spirit_tree = broadleaf(bluelime, 1, true);
-  a.blossom_tree = broadleaf(blossom, 2);
   a.berry = a.berry_bush = berries();
   a.herb = a.wild_herb = herbs();
   a.mushroom = a.wild_shroom = mushrooms(agaric, false);
@@ -305,7 +217,14 @@ export function registerLandscapeArt(bank) {
   }
 }
 
-export function treeSprite(props, type, tx, ty) {
+export function treeSprite(props, type, tx, ty, season = 0, old = false) {
+  const fall=season===2, winter=season===3;
+  let name='';
+  if (type==='pine') name=old?(winter?'woodland_ice':'woodland_elder'):winter?'frost_pine':'';
+  if (type==='frost_pine' && old) name='woodland_ice';
+  if (type==='oak') name=old?(fall?'woodland_grand_autumn':'woodland_grand'):fall?'woodland_oak':'';
+  if (type==='tree') name=fall?'woodland_maple':old?'woodland_grand':'';
+  if (name && props?.[name]) return props[name];
   if (type !== 'bamboo' && type !== 'pine') return props?.[type];
   const index = ((Math.imul(tx, 1274126177) ^ Math.imul(ty, 18719)) >>> 5) % 3;
   return (index && props?.[type + (index === 1 ? '_east' : '_west')]) || props?.[type];
