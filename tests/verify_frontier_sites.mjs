@@ -94,3 +94,37 @@ console.log('[PASS] All four restoration sites reachable on foot in 12 worlds, a
   assert.equal(host.inv.wood,undefined);
   console.log('[PASS] Host checks actor range and exact guest cargo, one repair reaches both worlds');
 }
+
+{
+  const net=await import('../js/netAuthority.js');
+  const g=create(12761);
+  g.inv={wood:60,iron:12,rice:20};
+  for (const [itemId,qty] of [['wood',10],['iron',3],['rice',4]]) {
+    assert.equal(Core.moveCargo(g,{itemId,qty,direction:'to_pocket'}).moved,qty);
+  }
+  g.multiplayer={connected:true,isHost:false,hostId:'host'};
+  const dock=sites(g).find(t=>t.id==='ferry');
+  Object.assign(g.player,nearby(dock));
+  const hold=(id,name,order)=>{
+    const spec=getNetCommand(name).prepareGuestEscrow(g,order);
+    return net.escrowGuestItems(g,id,spec.items,spec.eligible,spec.fieldCost);
+  };
+  assert(hold('crossing','frontier:restore',{id:'ferry'}).ok);
+  assert.equal(Core.accessibleUnits(g,'wood'),0);
+  assert.equal(Core.storedUnits(g,'wood'),50);
+  assert(!hold('again','frontier:restore',{id:'ferry'}).ok);
+  assert(hold('supper','watch:supply',{dish:'rice'}).ok);
+  assert(!hold('double','watch:supply',{dish:'rice'}).ok);
+  assert(net.commitGuestEscrow(g,'supper'));
+  assert(!net.refundGuestEscrow(g,'supper'));
+  assert.equal(Core.accessibleUnits(g,'rice'),0);
+  assert.equal(g.inv.rice,16);
+  g.player.x=g.player.y=1424;
+  assert.equal(net.refundAllGuestEscrowsForHost(g,'host'),1);
+  assert(!net.refundGuestEscrow(g,'crossing'));
+  assert.equal(g.inv.wood,60);
+  assert.equal(g.coreOverhaul.pocket.wood,10);
+  assert.equal(g.coreOverhaul.pocket.iron,3);
+  assert.equal(Core.storedUnits(g,'wood'),50);
+  console.log('[PASS] Field escrow protects stored goods, prevents double orders and refunds into the original pocket');
+}

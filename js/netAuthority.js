@@ -7,6 +7,7 @@
 //   5. 提供 <128KB 紧凑增量全量快照序列化与无损客机水合 (host_snapshot) 及房主迁移无缝接管
 
 import * as CoreRegistry from './coreRegistry.js';
+import { isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import * as WorldMod from './world.js';
 import * as EntitiesMod from './entities.js';
@@ -445,7 +446,7 @@ function creditLocalInventory(game, entries) {
   return credited;
 }
 
-export function escrowGuestItems(game, reqId, itemMap, eligible = null) {
+export function escrowGuestItems(game, reqId, itemMap, eligible = null, fieldCost = false) {
   if (!game || typeof game !== 'object' || typeof reqId !== 'string' || !reqId) {
     return { ok: false, reason: 'invalid_escrow' };
   }
@@ -459,6 +460,10 @@ export function escrowGuestItems(game, reqId, itemMap, eligible = null) {
     return { ok: true, lots: [] };
   }
 
+  // 野外下单以发起时的行囊为准，待确认期间不能在另一笔订单中重复使用。
+  const carried = fieldCost && game.coreOverhaul && !isPlayerNearStorage(game).ok;
+  if (carried) reconcilePocketAndStorage(game);
+  const held = new Map();
   // 先全量预检库存，避免中途扣一半失败
   const totals = new Map();
   for (const row of items) {
@@ -466,7 +471,8 @@ export function escrowGuestItems(game, reqId, itemMap, eligible = null) {
   }
   for (const [itemId, needed] of totals.entries()) {
     const have = Math.floor(Number(game.inv?.[itemId]) || 0);
-    if (!Number.isSafeInteger(have) || have < needed) {
+    if (carried) held.set(itemId,game.coreOverhaul.pocket[itemId] || 0);
+    if (!Number.isSafeInteger(have) || have < needed || (carried && held.get(itemId)<needed)) {
       return { ok: false, reason: 'insufficient_stock', missing: itemId };
     }
   }
@@ -481,8 +487,13 @@ export function escrowGuestItems(game, reqId, itemMap, eligible = null) {
     for (const lot of res.lots) allLots.push(lot);
   }
 
+  if (carried) {
+    for (const [id,n] of totals) game.coreOverhaul.pocket[id]=held.get(id)-n;
+    reconcilePocketAndStorage(game);
+  }
   st.escrow.set(reqId, {
     reqId,
+    pocketDebit: carried ? [...totals] : null,
     targetHostId: String(game.multiplayer?.hostId || ''),
     createdAt: Date.now(),
     lots: allLots,
@@ -504,6 +515,12 @@ export function refundGuestEscrow(game, reqId) {
   st.escrow.delete(reqId);
   if (Array.isArray(entry.lots) && entry.lots.length > 0) {
     creditLocalInventory(game, entry.lots);
+    if (entry.pocketDebit && game.coreOverhaul) {
+      const pack=game.coreOverhaul.pocket;
+      for (const [id,n] of entry.pocketDebit) pack[id]=(pack[id]||0)+n;
+      // 等待中若已装满，其余退到仓库。切换地图也不改变原始扣料位置。
+      reconcilePocketAndStorage(game);
+    }
   }
   return true;
 }
@@ -760,7 +777,7 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
         wireArgs = { ...wireArgs, ...prep.patchPayload };
       }
       if (prep?.items) {
-        const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible);
+        const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible, prep.fieldCost === true);
         if (!escRes.ok) return escRes;
         escrowed = true;
         if (escRes.lots.length > 0 && !wireArgs.lotMeta) {

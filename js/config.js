@@ -60,7 +60,6 @@ export {
 };
 export { NOBLE_ROLES, STRANGE_MOOD_DEMAND_POOL, ARTIFACT_PREFIXES, ARTIFACT_FORMS } from './fortressCatalog.js';
 import { ARSENAL_WEAPONS, ARSENAL_ENEMY_TYPES } from './arsenalCatalog.js';
-import { SURFACE_AEROSPACE_BUILDINGS } from './starportIndustry.js';
 
 export const TILE_SIZE = 32; // 世界物理逻辑坐标单格单位（32 逻辑单位）
 export const TILE_DISPLAY_PX = 64; // 像素风标准单格屏幕显示像素（1格 = 64×64 CSS px，高清宋韵像素基准）
@@ -639,6 +638,57 @@ export const RECIPES = [
 ];
 
 // 建造与天工自动化设施目录
+// 设施元数据与其余建筑在同层加载。星港逻辑只负责注册行为与交易。
+export const SURFACE_AEROSPACE_BUILDINGS = Object.freeze({
+  surface_shipyard: {
+    id: 'surface_shipyard',
+    name: '星舰建造干船坞',
+    cat: 'factory',
+    icon: '坞',
+    solid: true,
+    isMachine: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 960,
+    light: 180,
+    powerUse: 24,
+    reqTech: 'steam_runes',
+    cost: { iron: 28, copper: 18, stone: 30, wood: 20 },
+    desc: '【3×3 地表航天船坞】带龙门吊架的巨型露天星舰船坞！将基地冶炼的精铁、芯片与电池直接组装成实体星际战舰，地图上实时可见船坞内停泊的星舰舰体（按 [F] 打开星舰总装与星港航行台）。',
+  },
+  orbital_elevator_base: {
+    id: 'orbital_elevator_base',
+    name: '天梯星港基座',
+    cat: 'factory',
+    icon: '梯',
+    solid: true,
+    isMachine: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 1250,
+    light: 240,
+    powerUse: 35,
+    reqTech: 'electric_qi',
+    cost: { iron: 42, copper: 26, chip: 8, spirit_stone: 24 },
+    desc: '【3×3 天地贯通巨构】天梯为轨道施工运送物资，建港及扩建所需材料与灵币减免约 25%。轨道船台另有节材配方。',
+  },
+  planetary_dyson_relay: {
+    id: 'planetary_dyson_relay',
+    name: '行星戴森受能巨阵',
+    cat: 'wonder',
+    icon: '冕',
+    solid: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 1600,
+    light: 320,
+    powerGen: 165,
+    reqTech: 'cyber_xianxia',
+    cost: { iron: 55, copper: 32, chip: 14, spirit_stone: 36, battery: 6 },
+    desc: '【3×3 行星级地表巨构】在地表直观可见的行星级天穹聚能接收环！直供 +165kW 清洁电力，并与太空戴森环产生天地可视光柱共鸣，为全宗与旗舰附加行星级护盾增幅！',
+  },
+});
+
 export const BUILDINGS = {
   // === 生存与宗门建筑 ===
   campfire: {

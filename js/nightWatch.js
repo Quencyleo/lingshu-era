@@ -74,7 +74,7 @@ const getCost=id=>({ [id]:dishes[id].qty });
 registerNetCommand('watch:supply', {
   domain:'defense', syncChannel:'night_watch', rateLimitMs:120,
   validate(_g,p) { return Number.isSafeInteger(p?.day) && Object.hasOwn(dishes,p?.dish); },
-  prepareGuestEscrow(_g,p) { return {items:getCost(p.dish)}; },
+  prepareGuestEscrow(_g,p) { return {items:getCost(p.dish),fieldCost:true}; },
   executeHost(g,p,ctx) {
     if (!hasSimulationAuthority(g)) return {ok:false,reason:'host_only'};
     const signal=watchSignal(g);

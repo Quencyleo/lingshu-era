@@ -1,9 +1,12 @@
+import { SPACE_ZONES, SURFACE_AEROSPACE_BUILDINGS, scanSurfaceAerospaceFacilities } from '../js/starportIndustry.js';
+import { BUILDINGS } from '../js/config.js';
 import assert from 'node:assert/strict';
 import { createSurfaceWorld, getTile, getSafeZoneCenter, syncBuildingIndexForTile } from '../js/world.js';
-import { scanSurfaceAerospaceFacilities } from '../js/starportIndustry.js';
 import { survey, placeFacilities, layoutAtlas, orbitRoutes, drawBearing } from '../js/fieldAtlas.js';
-import { SPACE_ZONES } from '../js/starportIndustry.js';
 
+
+for (const [id,def] of Object.entries(SURFACE_AEROSPACE_BUILDINGS)) assert.equal(BUILDINGS[id],def);
+console.log('[PASS] Standalone starport import shares the building catalog without an initialization cycle');
 const s = createSurfaceWorld(12803, { wildernessStart: true });
 const ctr = getSafeZoneCenter(s);
 const g = { worlds:{surface:s}, player:{x:0,y:0}, activeLayer:'surface', worldDepth:{} };

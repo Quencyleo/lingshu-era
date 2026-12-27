@@ -105,7 +105,7 @@ registerSyncChannel('frontier_sites',{
 registerNetCommand('frontier:restore',{
   domain:'world',syncChannel:'frontier_sites',rateLimitMs:180,
   validate(_g,p){return own(p?.id);},
-  prepareGuestEscrow(_g,p){return {items:{...plans[p.id].cost}};},
+  prepareGuestEscrow(_g,p){return {items:{...plans[p.id].cost},fieldCost:true};},
   executeHost(g,p,ctx){
     if (!hasSimulationAuthority(g)) return {ok:false,reason:'host_only'};
     if (!own(p?.id) || g.activeLayer!=='surface' || !g.worlds?.surface) return {ok:false,reason:'unavailable'};
