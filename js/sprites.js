@@ -8,6 +8,7 @@ import { registerHdSprites } from './hdSprites.js';
 import { registerHdBuildingsSect } from './hdBuildingsSect.js';
 import { registerHdBuildingsIndustry, registerFactoryKineticBehaviors } from './hdBuildingsIndustry.js';
 import { registerArsenalSprites } from './arsenalCatalog.js';
+import { registerCavernArt } from './cavernArt.js';
 import { APPEARANCE_SCHEMA, normalizeAppearance, encodeAppearancePortraitKey } from './portraits.js';
 
 function makeSprite(w, h, drawFn) {
@@ -1069,6 +1070,7 @@ export class PixelSpriteBank {
     registerHdBuildingsIndustry(this);
     registerFactoryKineticBehaviors();
     registerArsenalSprites(this);
+    registerCavernArt(this);
     if (!this.items.leather && this.items.beast_leather) {
       this.items.leather = this.items.beast_leather;
     }

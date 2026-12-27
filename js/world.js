@@ -2,6 +2,7 @@
 import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS, resolveMineableVeinOutput, getBuildingFootprint } from './config.js';
 import * as Landmarks from './landmarks.js';
 import * as SiegeOrders from './siegeOrders.js';
+import { SEAM_VERSION, veinAt } from './cavernGeology.js';
 
 export const CHUNK_SIZE = 16;
 
@@ -191,7 +192,7 @@ export function getBuildingAnchorTile(world, tileOrTx, maybeTy) {
 
 // MT-07 & v3.3.1 权威单格/多格建筑准入单源判定（完整校验 BUILDINGS[bId] 的 sizeW × sizeH 占地，#17 钻机规则统一委托 Factory.isValidDrillVein）
 function _canPlaceSingleStructureCell(tile, buildingId, world = null) {
-  if (!tile || typeof tile !== 'object') return false;
+  if (!tile || typeof tile !== 'object' || tile.cityHouse === true) return false;
   if (hasMountainRock(tile)) return false;
   if (hasReservedFootprint(tile)) return false;
   if (BLOCKED_STRUCTURE_GROUNDS.has(tile.ground) || tile.ruin || tile.building || hasBuildingPart(tile) || tile.crop) {
@@ -1845,6 +1846,12 @@ function generateCavernTile(world, tx, ty) {
     // 外域自动穿插平滑溶洞通道 (tunnel 接近 0.5 处为畅通暗道)
     const isTunnel = dist > 38 && Math.abs(tunnel - 0.5) < 0.09;
     if (!isTunnel) {
+      if (world.seamVersion === SEAM_VERSION) {
+        const deposit = veinAt(tx, ty, seed, dist);
+        if (deposit) tile.resource = deposit;
+        else if (n < 0.34) tile.resource = { type:'stone', hp:70, maxHp:70 };
+        return tile;
+      }
       if (n < 0.34) tile.resource = { type: 'stone', hp: 70, maxHp: 70 };
       else if (r < 0.09) tile.resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: cavReserves() };
       else if (r < 0.15) tile.resource = { type: 'iron_ore', hp: 90, maxHp: 90, vein: true, reserves: cavReserves() };
@@ -2422,6 +2429,7 @@ export function serializeWorld(world) {
   return {
     isInfinite: true,
     layerType: world.layerType || 'surface',
+    ...(world.layerType === 'cavern' && world.seamVersion === SEAM_VERSION ? { seamVersion: SEAM_VERSION } : {}),
     seed: world.seed || 2026,
     humbleStart: !!world.humbleStart,
     width: world.width,
@@ -2728,7 +2736,7 @@ export function hydrateWorld(data) {
   // 新版增量无限世界恢复：确定性重建基底 → 先回放奇观清岩脚印（MT-01）→ 再回放 modifiedTiles 增量变更格！
   const hasValidSavedLandmarks = Boolean(cleanLandmarks && cleanLandmarks.length > 0);
   const world = data.layerType === 'cavern'
-    ? createCavernWorld(data.seed || 8088)
+    ? createCavernWorld(data.seed ?? 8088, {seamVersion:data.seamVersion===SEAM_VERSION ? SEAM_VERSION : 0})
     : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: hasValidSavedLandmarks });
 
   if (hasValidSavedLandmarks) {
@@ -3579,13 +3587,14 @@ export function updateLivingNature(world, game, dt) {
   }
 }
 
-export function createCavernWorld(seed = 8088) {
+export function createCavernWorld(seed = 8088, {seamVersion=SEAM_VERSION}={}) {
   const cx = Math.floor(MAP_W / 2);
   const cy = Math.floor(MAP_H / 2);
 
   const world = {
     isInfinite: true,
     layerType: 'cavern',
+    seamVersion,
     seed,
     width: MAP_W,
     height: MAP_H,
@@ -3607,7 +3616,15 @@ export function createCavernWorld(seed = 8088) {
   attachTilesProxy(world);
 
   // 矿洞入口附近保底高储量矿脉
-  const cavernStarter = [
+  if (seamVersion === SEAM_VERSION) {
+    // 两侧工作面离井心略超四格。保留可站立的凿面，避免起步矿被石围死。
+    for(const dx of [-3,3])getTile(world,cx+dx,cy+3,true).resource=null;
+  }
+  const cavernStarter = seamVersion === SEAM_VERSION ? [
+    [cx - 4, cy + 3, 'iron_ore'],
+    [cx + 4, cy + 3, 'copper_ore'],
+    [cx, cy + 5, 'coal'],
+  ] : [
     [cx - 5, cy - 1, 'spirit_ore'],
     [cx + 5, cy - 1, 'spirit_ore'],
     [cx - 4, cy + 3, 'iron_ore'],
@@ -3615,7 +3632,7 @@ export function createCavernWorld(seed = 8088) {
     [cx, cy + 5, 'coal'],
   ];
   for (const [vx, vy, type] of cavernStarter) {
-    getTile(world, vx, vy, true).resource = { type, hp: 100, maxHp: 100, vein: true, reserves: 280 };
+    getTile(world, vx, vy, true).resource = { type, hp: 100, maxHp: 100, vein: true, reserves: seamVersion === SEAM_VERSION ? 33 : 280 };
   }
 
   const carveCorridor = (x1, y1, x2, y2) => {
@@ -3657,7 +3674,7 @@ export function createCavernWorld(seed = 8088) {
     }
     const poolDx = doorSide === 'E' ? -2 : (doorSide === 'W' ? 2 : -2);
     getTile(world, tx + poolDx, ty - 2, true).ground = 'water';
-    getTile(world, tx + poolDx, ty + 2, true).resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: 300 };
+    getTile(world, tx + poolDx, ty + 2, true).resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: seamVersion === SEAM_VERSION ? 24 : 300 };
     getTile(world, tx, ty, true).building = {
       id: 'tomb_chest', dir: 2, hp: 220, maxHp: 220,
       looted: false, tier, chamberName,
@@ -3695,7 +3712,7 @@ export function createCavernWorld(seed = 8088) {
     }
   }
   for (const [px, py] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) {
-    getTile(world, lairX + px, lairY + py, true).resource = { type: 'spirit_ore', hp: 120, maxHp: 120, vein: true, reserves: 340 };
+    getTile(world, lairX + px, lairY + py, true).resource = { type: 'spirit_ore', hp: 120, maxHp: 120, vein: true, reserves: seamVersion === SEAM_VERSION ? 48 : 340 };
   }
   getTile(world, lairX - 3, lairY + 4, true).building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
   getTile(world, lairX + 3, lairY + 4, true).building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };

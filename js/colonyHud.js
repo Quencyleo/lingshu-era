@@ -15,8 +15,8 @@ import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 import { getCharacterPortraitDataUrl } from './characterAppearance.js';
 import { forecastHarvest } from './farming.js';
-import { canUseFactory as factoryAvailable, cycleMachineRecipe, FACTORY_STAMPS, getAssemblerRecipe,
-  getMachineDiagnostics, moveDryDrill, surveyDryDrill, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
+import { canUseFactory as factoryAvailable, configureMachine, FACTORY_STAMPS, getAssemblerRecipe,
+  getMachineDiagnostics, moveDryDrill, surveyDryDrill, salvageFactoryBuilding } from './factory.js';
 import { computeBlueprintCost, rotateBlueprint } from './blueprints.js';
 import { setDiscipleDrafted, setGrowingZoneCrop, toggleStockpileCategory, ZONE_DEFS } from './colonyZones.js';
 import { cycleStockpilePriority, getFusionStatModifiers, getStockpilePriority, STOCKPILE_PRIORITY_LABELS } from './sandboxFusion.js';
@@ -725,7 +725,7 @@ export class ColonyHudController {
         if (typeof g.ui?.openDiscipleDetails === 'function') g.ui.openDiscipleDetails(b);
         else g.ui?.openModal?.('colony', 'disciples');
       });
-    } else if (kind === 'building' && !b.hostile && layer(g) !== 'siege') {
+    } else if (kind === 'building' && !b.hostile && !b.townOwned && layer(g) !== 'siege') {
       if (b.id === 'drill') {
         ui.survey = action('勘脉', () => {
           const plan = surveyDryDrill(g, sel.tx, sel.ty);
@@ -771,13 +771,10 @@ export class ColonyHudController {
         });
       }
       if (b.id === 'assembler') {
-        action('切换配方', () => this.editMachine(sel, () => cycleMachineRecipe(b, 1)));
+        action('切换配方', () => this.editMachine(sel,'recipe'));
       }
       if (['assembler', 'furnace', 'resonance_furnace'].includes(b.id)) {
-        ui.feed = action('供料模式', () => this.editMachine(sel, () => {
-          const modes = Object.keys(FEED_LABELS);
-          setMachineFeedMode(b, modes[(modes.indexOf(b.production?.feedMode || 'hybrid') + 1) % modes.length]);
-        }));
+        ui.feed = action('供料模式', () => this.editMachine(sel,'feed'));
       }
       if (isArtisanBuilding(b.id)) {
         if (!ARTISAN_MACHINE_RULES[b.id]?.passive) {
@@ -929,7 +926,7 @@ export class ColonyHudController {
         }
       }
       if (isIndustrial(BUILDINGS[b.id] || b)) {
-        action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
+        action('旋转', () => this.editMachine(sel,'rotate'));
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
       } else action('定位', locate);
       action('拆除', () => this.demolish(sel), 'danger');
@@ -988,16 +985,14 @@ export class ColonyHudController {
   editMachine(sel, change) {
     const g = this.game, world = currentWorld(g);
     const tile = worldTile(world, sel.tx, sel.ty);
-    if (tile?.building !== sel.ref || sel.ref.hostile || layer(g) !== 'surface') return;
-    change();
-    markTileDirty(world, tile);
-    g.notifyTileMutation?.(sel.tx, sel.ty, tile, { layer: layer(g) });
+    if (tile?.building !== sel.ref || sel.ref.hostile || sel.ref.townOwned || layer(g) !== 'surface') return;
+    configureMachine(g,tile,change);
     this.update();
   }
 
   demolish(sel) {
     const g = this.game, world = currentWorld(g), tile = worldTile(world, sel.tx, sel.ty);
-    if (tile?.building !== sel.ref || sel.ref.hostile || layer(g) === 'siege') return;
+    if (tile?.building !== sel.ref || sel.ref.hostile || sel.ref.townOwned || layer(g) === 'siege') return;
     if (!g._placeBuildingAtHover || !world.tiles) {
       g.clearBuildSelection?.();
       g.buildSelection = '__demolish__';
@@ -1413,7 +1408,9 @@ export class ColonyHudController {
         const diag = getMachineDiagnostics(g, world, tile);
         const { status, statusLabel, recipe, progress, powerActual, powerNeed, readyOutput, inputBins, outputDir, targetName, throughputPerMin } = diag;
         const p = d.production;
-        const mode = FEED_LABELS[p?.feedMode || 'hybrid'];
+        const feed=p?.feedMode||'hybrid';
+        const mode=feed==='hybrid'&&diag.supply==='belt'?'传送带优先':FEED_LABELS[feed];
+        if(ui.feed)ui.feed.title='切换混合、传送带或仓库。箱子与营地供料 4 格，巨仓 8 格，通电机港 12 格。';
         const next = d.id === 'assembler' ? getAssemblerRecipe(d.recipeIdx) : null;
         const percentDone = percent(progress);
         const active = p?.activeJob?.inputs || {};
@@ -1425,13 +1422,13 @@ export class ColonyHudController {
         }).join('、') || (d.inputItem ? itemName(d.inputItem) : '空');
         const outputs = readyOutput ? itemName(readyOutput.item) + '×' + readyOutput.count : '空';
         const nextLabel = next && recipe && recipe.id !== next.id ? ' · 已选 ' + next.label : '';
-        if (!this.changed('inspector', [hp, status, mode, recipe?.label, nextLabel, percentDone, powerActual, inputs, outputs,
+        if (!this.changed('inspector', [hp, status, mode, diag.supply, recipe?.label, nextLabel, percentDone, powerActual, inputs, outputs,
           outputDir, targetName, throughputPerMin, this.state.logisticsOverlay, d.blueprint, d.buildProgress].join('|'))) return;
         header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : d.hostile ? '敌方' : statusLabel, d.hostile ? 'critical' : status);
         if (isIndustrial(def)) {
           this.row('配方', (recipe?.label || (d.blueprint ? '施工' : '待命')) + nextLabel + '  ' + percentDone + '%', progress);
           this.row('供电', fmt(powerActual) + ' / ' + fmt(powerNeed) + ' kW' + (def.powerGen ? ' · 发电 +' + def.powerGen + ' kW' : '') + (ui.feed ? ' · ' + mode + '供料' : ''));
-          this.row('原料 / 成品', inputs + ' / ' + outputs);
+          this.row('原料 / 成品', diag.supply==='remote' && status==='remote' ? '近接储物箱或输入带' : inputs + ' / ' + outputs);
           this.row('输出', DIR[outputDir] + ' → ' + targetName + ' · ' + throughputPerMin + '/分');
           ui.overlay?.classList.toggle('active', this.state.logisticsOverlay);
           if (ui.survey) {

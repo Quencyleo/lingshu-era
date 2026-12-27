@@ -3,7 +3,7 @@ import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispat
 import { registerModuleState } from './saveMigrator.js';
 
 import { TILE_SIZE, ITEMS } from './config.js';
-import { storedUnits, storageRoom, reconcilePocketAndStorage, STORAGE_BUILDING_CAP } from './coreOverhaul.js';
+import { storedUnits, storageRoom, reconcilePocketAndStorage, isCampStorage } from './coreOverhaul.js';
 import { consumeLedgerStock, exchangeStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
 import { getTile, forEachBuildingTile, isTileSolid } from './world.js';
 import { releaseOwnerReservations } from './sandboxFusion.js';
@@ -30,7 +30,7 @@ const clamp = (n,max=100) => Number.isFinite(n) ? Math.max(0,Math.min(max,n)) : 
 const dayOf = g => count(g.day) || 1;
 const known = v => typeof v === 'string' && Object.hasOwn(KITCHEN_MENU,v);
 const fail = reason => ({ ok:false,reason });
-const station = b => b && !b.blueprint && !b.hostile && !b.isPart && !b.isSubTile &&
+const station = b => b && !b.blueprint && !b.hostile && !b.townOwned && !b.isPart && !b.isSubTile &&
   !(b.hp<=0) && ['campfire','alchemy_stove','alchemy_hall'].includes(b.id);
 const empty = () => ({ rev:0, diet:'regular', reserve:0, march:'none', orders:[], log:[], run:'', kits:[] });
 const wallet = g => ({ day:dayOf(g), inv:g.inv, farmEconomy:ensureEconomyState(g) });
@@ -246,7 +246,7 @@ function hearths(g) {
   const result=[], stores=[{x:w.spawnX,y:w.spawnY}];
   forEachBuildingTile(w,t=>{
     const b=t.building;
-    if (STORAGE_BUILDING_CAP[b.id] && !b.blueprint && !b.hostile && !(b.hp<=0)) stores.push(t);
+    if (isCampStorage(b)) stores.push(t);
     if (!station(b)) return;
     const {x,y}=t;
     result.push({x,y,kind:t.building.id,

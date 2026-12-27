@@ -709,6 +709,7 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
 
       const placedRes = placeMultiTileBuilding(world, cell.gx, cell.gy, cell.id, {
         dir: _normDir(cell.dir),
+        playerBuilt: true,
         hp: maxHp,
         maxHp,
         ...(cell.id === 'assembler' ? { recipeIdx: _normRecipeIdx(cell.recipeIdx ?? 0) } : {}),

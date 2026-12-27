@@ -14835,3 +14835,71 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   .temper-timing canvas { width:min(100%,198px); }
   .temper-timing { gap:2px; }
 }
+
+/* 封锁前哨与御剑操作 */
+#modalBody .ls-astro-dock.ls-space-front {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(112px,12%);
+  align-items:center;
+  gap:12px;
+  padding:8px 12px;
+}
+#modalBody .ls-space-front .ls-astro-dock-actions {
+  display:grid;
+  max-width:none;
+  gap:5px;
+}
+#modalBody .ls-space-front .ls-astro-dock-actions button {
+  min-height:30px;
+  width:100%;
+  line-height:1.25;
+  padding:4px 8px;
+  font-size:12px;
+}
+#modalBody .ls-space-front .sb-front-picker {
+  grid-template-columns:minmax(335px,1.25fr) minmax(250px,1fr);
+  align-items:center;
+  column-gap:12px !important;
+}
+#modalBody .ls-space-front .sb-front-tabs button {
+  min-height:60px;
+  font-size:12px !important;
+  font-weight:600 !important;
+  transition:border-color .12s, background-color .12s;
+}
+#modalBody .ls-space-front .sb-front-tabs small { margin-top:3px; }
+#modalBody .ls-space-front .sb-front-tabs button[aria-pressed="true"] { box-shadow:inset 0 -2px currentColor; }
+#modalBody .ls-space-front .sb-front-tabs canvas { width:clamp(39px,4vw,58px) !important; height:42px !important; }
+#modalBody .ls-space-front .sb-front-tabs button:enabled:is(:hover,:focus-visible) { border-color:currentColor !important; }
+#modalBody .sb-front-detail { font-size:11.5px; line-height:1.5; }
+#modalBody .sb-front-detail > div:first-child { font-weight:650; }
+#modalBody .sb-front-detail button { margin-top:3px; width:100%; }
+#spaceBattleHud[data-traveler="sword"] #sbSkillZX[hidden] { display:none; }
+#spaceBattleHud[data-traveler="sword"] .sb-skill-btn { min-width:68px; }
+#spaceBattleHud[data-traveler="sword"] #sbSkillF canvas { width:34px; height:34px; }
+#spaceBattleHud[data-traveler="sword"] .sb-doctrine-mini { color:#81e2c8; }
+#spaceBattleHud[data-traveler="sword"] #sbAllyCnt { color:#9ceaca; }
+#spaceBattleHud[data-zone="blockade_fleet"] #sbBossWarn { font-size:12px; line-height:16px; }
+@media (max-width:995px) {
+  #modalBody .ls-space-front .sb-front-picker { grid-template-columns:minmax(0,1fr); }
+  #spaceBattleHud[data-traveler="sword"] .sb-skill-btn { min-width:50px; }
+  #spaceBattleHud[data-zone="blockade_fleet"] #sbBossWarn { font-size:11px; letter-spacing:0; }
+}
+@media (max-width:640px) {
+  #modalBody .ls-astro-dock.ls-space-front { grid-template-columns:minmax(0,1fr); }
+  #modalBody .ls-space-front .ls-astro-dock-actions { grid-template-columns:1fr 1fr; }
+}
+#modalBody .ls-astro-ship-card .ls-astro-tag { flex-shrink:0; white-space:nowrap; }
+@media (min-width:961px) and (max-height:780px) {
+  #modalBody .ls-astrolabe-root:has(.ls-space-front) .ls-astro-hangar-grid {
+    max-height:clamp(94px,calc(40vh - 105px),180px);
+  }
+}
+@media (min-width:881px) and (max-width:1120px) {
+  #spaceBattleHud[data-zone="blockade_fleet"] .sb-fleet-wrap { left:10px; width:208px; padding:7px; }
+  #spaceBattleHud[data-zone="blockade_fleet"] .sb-boss-wrap { width:min(52vw,calc(100vw - 456px)); }
+}
+@media (min-width:621px) and (max-width:880px) {
+  #spaceBattleHud[data-zone="blockade_fleet"] .sb-fleet-wrap { left:8px; width:188px; padding:6px; }
+  #spaceBattleHud[data-zone="blockade_fleet"] .sb-boss-wrap { left:206px; width:calc(100vw - 214px); transform:none; }
+}

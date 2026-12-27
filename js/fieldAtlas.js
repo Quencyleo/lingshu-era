@@ -1,3 +1,4 @@
+import { surveyBearing } from './cavernSurvey.js';
 // The atlas samples only loaded terrain. Opening it must never generate chunks, reveal
 // a remote map, advance the simulation or grant a building on the strength of its plan.
 import { getTile } from './world.js';
@@ -175,8 +176,10 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
 }
 
 export function drawBearing(ctx,g) {
-  const dest=g._trailBearing || g.worldDepth?.compassTarget, p=g.player;
-  if (!dest || !p || g.activeLayer!=='surface') return;
+  const dest=g.activeLayer==='cavern'?surveyBearing(g):
+    g.activeLayer==='surface'?(g._trailBearing || g.worldDepth?.compassTarget):null;
+  const p=g.player;
+  if (!dest || !p) return;
   const dx=(dest.tx+.5)*TILE_SIZE-p.x, dy=(dest.ty+.5)*TILE_SIZE-p.y;
   const dist=Math.hypot(dx,dy);
   if (!Number.isFinite(dist)) return;

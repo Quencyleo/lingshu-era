@@ -214,6 +214,15 @@ export const STORAGE_BUILDING_CAP = Object.freeze({
 
 export const BASE_CAMP_STASH_CAP = 260;
 
+// 工业设备和农艺设备按仓点覆盖，手工取用与司厨另按人物活动范围计算。
+export const STOCK_REACH = Object.freeze({
+  camp:4, storage_chest:4, grand_warehouse:8, warehouse_grand:8, drone_hub:12,
+});
+export function isCampStorage(b) {
+  return !!(b && Object.hasOwn(STORAGE_BUILDING_CAP,b.id) && !b.blueprint && !b.hostile && !b.townOwned &&
+    !b.isPart && !b.isSubTile && b.completed!==false && !(b.hp<=0));
+}
+
 // 货币类与极少量不可占用行囊的抽象凭证
 function isWeightlessItem(itemId) {
   if (!itemId || typeof itemId !== 'string') return true;
@@ -350,9 +359,8 @@ export function getWarehouseCapacity(game) {
     if (!w) return;
     const visit = (t) => {
       const b = t?.building;
-      if (!b || b.blueprint || b.hostile) return;
+      if (!isCampStorage(b)) return;
       const bonus = STORAGE_BUILDING_CAP[b.id];
-      if (!bonus) return;
       cap += bonus;
       if (b.id === 'storage_chest') chests += 1;
       else if (b.id === 'collector') collectors += 1;
@@ -466,8 +474,7 @@ export function isPlayerNearStorage(game, maxDistTiles = 7) {
   let best = w === game?.worlds?.surface ? Math.hypot(ptx - sx - 0.5, pty - sy - 0.5) : Infinity;
   const checkTile = (t) => {
     const b = t?.building;
-    if (!b || b.blueprint || b.hostile) return;
-    if (STORAGE_BUILDING_CAP[b.id]) {
+    if (isCampStorage(b)) {
       const d = Math.hypot(ptx - t.x - 0.5, pty - t.y - 0.5);
       if (d < best) best = d;
     }
@@ -726,7 +733,7 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
     let distance = Math.hypot(dest.x - d.x, dest.y - d.y);
     if (w?._buildingCoords) World.forEachBuildingTile(w, t => {
       const b = t?.building;
-      if (!b || b.blueprint || b.hostile || !STORAGE_BUILDING_CAP[b.id]) return;
+      if (!isCampStorage(b)) return;
       const x = (t.x + 0.5) * TILE_SIZE, y = (t.y + 0.5) * TILE_SIZE;
       const reach = Math.hypot(x - d.x, y - d.y);
       if (reach < distance) { distance = reach; dest.x = x; dest.y = y; }

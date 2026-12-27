@@ -5,6 +5,8 @@
 //   3. 建筑接地留白 botPad 严格落于 [1..4]（绘制底行 y = pxH - 4，经 1px Sel-Out 后 maxY = pxH - 3 -> botPad = 2）
 //   4. 严格自发光预算：全文件仅 spirit_lamp、wonder_taiji、wonder_stargate 三座建筑启用稀疏 MAT.EMISSIVE
 
+import { registerTramArt } from './tramArt.js';
+import { registerCourtyardArt } from './courtyardArt.js';
 import { PALETTES, MAT, ramp, makeHdSprite } from './pixelKernel.js';
 
 const ST = PALETTES.stone;
@@ -393,54 +395,7 @@ export function registerHdBuildingsSect(bank) {
     s.disc(46.8, 25.8, 2.0, 2.0, JD.hi, 11, LOCK_CRYSTAL);
   });
 
-  // 4. mine_shaft — 地脉矿井入口（凿岩洞口 + 榫卯原木门架 + 精铁矿轨 + 悬垂铜矿灯）
-  B.mine_shaft = mkBld(64, 72, (s) => {
-    // 后侧不规则山岩洞体（左上亮青石、右下深暗岩壁，part 1）
-    s.disc(32, 36, 26, 24, ST.dk, 1, MAT.SOLID);
-    s.disc(30, 34, 24, 22, ST.md, 1, MAT.SOLID);
-    s.disc(26, 28, 18, 15, ST.b, 1, MAT.SOLID);
-    s.disc(21, 21, 11, 8, ST.lt, 1, MAT.SOLID);
-    s.rect(8, 44, 48, 16, ST.md, 1, MAT.SOLID);
-    s.rect(8, 44, 16, 12, ST.b, 1, MAT.SOLID);
-    s.rect(38, 46, 18, 14, ST.dk, 1, MAT.SOLID);
-
-    // 幽深拱形矿道黑洞（part 2）
-    s.disc(32, 32, 14, 12, IK.dk, 2, MAT.SOLID);
-    s.rect(18, 32, 28, 26, IK.dk, 2, MAT.SOLID);
-    // 洞内斜伸杉木梯与岩壁微晶
-    s.rect(22, 30, 2, 22, DARK_WOOD.b, 3, LOCK_SOLID);
-    s.rect(28, 30, 2, 22, DARK_WOOD.md, 3, LOCK_SOLID);
-    for (let ry = 33; ry <= 49; ry += 4) {
-      s.rect(24, ry, 4, 1, TM.lt, 3, LOCK_SOLID);
-    }
-
-    // 粗壮宋式原木矿洞支护牌楼架（左柱亮、右柱沉稳，part 4..5）
-    s.box25D(12, 18, 7, 38, 3, TM, 4, MAT.SOLID);
-    s.box25D(45, 18, 7, 38, 3, DARK_WOOD, 4, MAT.SOLID);
-    s.box25D(9, 13, 46, 6, 4, TM, 5, MAT.SOLID, { rivets: true, rivetPal: IK });
-    // 斜撑木角梁
-    s.line(19, 27, 25, 21, TM.lt, { part: 4, mat: MAT.SOLID, w: 2 });
-    s.line(45, 27, 39, 21, DARK_WOOD.md, { part: 4, mat: MAT.SOLID, w: 2 });
-
-    // 向外延伸接地的双道精铁矿车钢轨与枕木（落底 y=68 -> botPad=2，part 6..7）
-    for (let sy = 50; sy <= 66; sy += 4) {
-      const expand = Math.floor((sy - 50) * 0.25);
-      s.rect(20 - expand, sy, 24 + expand * 2, 2, DARK_WOOD.md, 6, MAT.SOLID);
-      s.rect(20 - expand, sy, 10, 1, TM.lt, 6, MAT.SOLID);
-    }
-    s.line(25, 47, 21, 68, ST.hi, { part: 7, mat: MAT.METAL, w: 2 });
-    s.line(26, 47, 22, 68, IK.b, { part: 7, mat: MAT.METAL, w: 1, pp: true });
-    s.line(38, 47, 42, 68, ST.lt, { part: 7, mat: MAT.METAL, w: 2 });
-    s.line(39, 47, 43, 68, IK.md, { part: 7, mat: MAT.METAL, w: 1, pp: true });
-
-    // 横梁下悬挂的黄铜暖光矿灯（0 自发光，高对比暖芯，part 8）
-    s.rect(39, 22, 1, 4, IK.lt, 8, LOCK_METAL);
-    s.rect(37, 26, 5, 2, BZ.lt, 8, LOCK_METAL);
-    s.rect(37, 28, 5, 5, EM.b, 8, LOCK_SOLID);
-    s.rect(38, 28, 3, 4, EM.lt, 8, LOCK_SOLID);
-    s.rect(38, 28, 2, 2, EM.hi, 8, MAT.SPARKLE);
-    s.rect(37, 33, 5, 1, BZ.dk, 8, LOCK_METAL);
-  });
+  registerTramArt(bank);
 
   // 5. stone_floor — 64x64 青石神行方砖（雕花青玉风纹嵌饰，严格保持 botPad=2 通过建筑质检！）
   B.stone_floor = mkBld(64, 64, (s) => {
@@ -1696,69 +1651,6 @@ export function registerHdBuildingsSect(bank) {
     s.box25D(18, 52, 92, 6, 6, TM, 8, MAT.SOLID);
   });
 
-  // 43. alchemy_hall + alchemy_hall_0, alchemy_hall_1 (2x2: 128x136 -> 64x68) — 宋韵重檐青瓦天工丹坊（檐下三足青铜丹鼎与暖火，锁死底座与葫芦顶刹）
-  for (let f = 0; f < 2; f++) {
-    B[`alchemy_hall_${f}`] = mkBld(128, 136, (s) => {
-      // 宽阔青石须弥台基与正中五级汉白玉石阶 (落底 y=132 -> botPad=2，双帧 100% 锁定，part 1..2)
-      s.box25D(8, 108, 112, 17, 8, ST, 1, MAT.SOLID);
-      s.box25D(44, 112, 40, 17, 4, MARBLE, 2, MAT.SOLID);
-      for (let sy = 117; sy <= 129; sy += 4) {
-        s.rect(47, sy, 34, 1, ST.md, 2, LOCK_SOLID);
-      }
-
-      // 宣白粉墙正厅与四根宋绛朱漆大立柱（part 3..4）
-      s.box25D(16, 58, 96, 50, 4, MARBLE, 3, MAT.SOLID);
-      for (const [cx0, isLeft] of [[16, true], [38, true], [84, false], [106, false]]) {
-        s.rect(cx0, 60, 6, 50, isLeft ? LQ.b : LQ.md, 4, MAT.SOLID);
-        s.rect(cx0, 60, 2, 50, isLeft ? LQ.hi : LQ.lt, 4, MAT.SOLID);
-        s.box25D(cx0 - 1, 107, 8, 3, 2, ST, 4, MAT.SOLID);
-      }
-      // 左右雕木格药窗（透出丹房暖光）
-      for (const wx of [24, 92]) {
-        s.box25D(wx, 72, 12, 18, 1, DARK_WOOD, 5, MAT.SOLID);
-        s.rect(wx + 2, 75, 8, 13, f === 0 ? GD.b : GD.lt, 5, LOCK_SOLID);
-        s.rect(wx + 2, 75, 4, 6, GD.hi, 5, LOCK_SOLID);
-        s.rect(wx + 5, 75, 2, 13, DARK_WOOD.dk, 5, LOCK_SOLID);
-        s.rect(wx + 2, 81, 8, 2, DARK_WOOD.dk, 5, LOCK_SOLID);
-      }
-
-      // 正中敞开大拱门与清晰可见的三足青铜炼丹巨鼎（part 6..8，0 EMISSIVE）
-      s.rect(45, 64, 38, 46, IK.dk, 6, MAT.SOLID);
-      // 鼎下双帧呼吸丹火炭盆
-      s.disc(64, 104, 12, 3.5, EM.md, 7, MAT.SOLID);
-      s.disc(64, 103.5, f === 0 ? 8 : 10, 2.4, EM.lt, 7, MAT.SOLID);
-      s.disc(63.5, 103.2, f === 0 ? 4 : 6, 1.4, EM.hi, 7, LOCK_SOLID);
-      // 三足青铜丹鼎与双耳
-      s.rect(55, 95, 4, 9, BZ.b, 8, MAT.METAL);
-      s.rect(69, 95, 4, 9, BZ.dk, 8, MAT.METAL);
-      s.rect(50, 79, 4, 10, GD.lt, 8, LOCK_METAL);
-      s.rect(74, 79, 4, 10, BZ.md, 8, LOCK_METAL);
-      s.disc(64, 88, 12, 10, BZ.md, 8, MAT.METAL);
-      s.disc(62.5, 86.5, 9.5, 7.8, BZ.lt, 8, MAT.METAL);
-      s.disc(60, 84, 5.5, 4.2, GD.hi, 8, MAT.METAL);
-      s.disc(64, 88, 3.0, 3.0, f === 0 ? JD.lt : JD.hi, 9, LOCK_CRYSTAL);
-      // 袅袅丹香青气微粒（MAT.SPARKLE <= 4px）
-      s.rect(62 + f * 2, 72, 2, 2, JD.hi, 9, MAT.SPARKLE);
-      s.px(65 - f * 2, 68, CR.hi, 9, MAT.SPARKLE);
-
-      // 重檐歇山宋韵青绿琉璃瓦大屋顶 + 「丹坊」鎏金匾 + 宝葫芦顶刹（锁定 minY=6，part 10..14）
-      s.roof25D(6, 36, 116, 26, ROOF_TEAL, 10, MAT.SOLID, { eaveFlare: 6, tileStep: 5, partRidge: 11 });
-      crownSongRidge(s, 6, 36, 116, 26, GD, 11);
-      s.box25D(52, 55, 24, 9, 2, IK, 12, MAT.SOLID);
-      s.rect(55, 58, 18, 4, GD.hi, 12, LOCK_METAL);
-
-      // 上层八角丹阁顶与固定鎏金宝葫芦刹（y=6..38）
-      s.box25D(36, 29, 56, 9, 2, LQ, 13, MAT.SOLID);
-      s.roof25D(26, 15, 76, 16, ROOF_TEAL, 14, MAT.SOLID, { eaveFlare: 5, tileStep: 4, partRidge: 15 });
-      crownSongRidge(s, 26, 15, 76, 16, GD, 15);
-      s.disc(64, 12, 4.0, 3.2, GD.b, 15, MAT.METAL);
-      s.disc(63.4, 11.4, 2.5, 2.0, GD.hi, 15, MAT.METAL);
-      s.disc(64, 8, 2.5, 2.2, GD.lt, 15, MAT.METAL);
-      s.px(63, 6, GD.hi, 15, LOCK_METAL);
-    });
-  }
-  B.alchemy_hall = B.alchemy_hall_0;
-
   // 44. magma_forge (2x2: 128x136 -> 64x68) — 2x2 地火重锻铸造工坊（熔岩导流槽 + 双青铜风箱 + 重型铁砧 + 巨岩高烟囱，0 自发光）
   B.magma_forge = mkBld(128, 136, (s) => {
     // 2x2 厚重黑曜玄岩与青石工业铸造台基 (落底 y=132 -> botPad=2，part 1..2)
@@ -1861,86 +1753,7 @@ export function registerHdBuildingsSect(bank) {
     s.box25D(98, 119, 86, 4, 3, DARK_WOOD, 14, MAT.SOLID);
   });
 
-  // 46. sect_palace (3x3: 192x200 -> 96x100) — 太初宗门大殿（双层汉白玉雕栏须弥台 + 御道玉阶 + 八根朱红巨柱 + 重檐歇山琉璃皇极殿）
-  B.sect_palace = mkBld(192, 200, (s) => {
-    // 第一重与第二重汉白玉须弥高台基座 (落底 y=196 -> botPad=2，part 1..2)
-    s.box25D(6, 168, 180, 20, 9, ST, 1, MAT.SOLID);
-    s.box25D(12, 146, 168, 18, 8, MARBLE, 2, MAT.SOLID);
-
-    // 台基东西两侧汉白玉雕栏望柱（part 3）
-    s.box25D(14, 138, 52, 8, 3, MARBLE, 3, MAT.SOLID);
-    s.box25D(126, 138, 52, 8, 3, MARBLE, 3, MAT.SOLID);
-    for (const bx of [14, 26, 38, 50, 62, 126, 138, 150, 162, 174]) {
-      s.box25D(bx, 133, 4, 13, 2, MARBLE, 3, MAT.SOLID);
-    }
-
-    // 中轴宽阔汉白玉九级御阶与鎏金青玉盘龙丹陛（落底 y=196，part 4..5）
-    s.box25D(68, 146, 56, 44, 7, MARBLE, 4, MAT.SOLID);
-    for (let sy = 156; sy <= 192; sy += 6) {
-      s.rect(71, sy, 50, 1, ST.b, 4, LOCK_SOLID);
-      s.rect(71, sy + 1, 36, 1, MARBLE.hi, 4, LOCK_SOLID);
-    }
-    // 中央镶嵌青玉金龙御道浮雕石板
-    s.box25D(85, 150, 22, 38, 3, GD, 5, MAT.METAL);
-    s.rect(90, 155, 12, 30, JD.b, 5, LOCK_CRYSTAL);
-    s.rect(90, 155, 6, 20, JD.hi, 5, LOCK_CRYSTAL);
-
-    // 大殿主层宣白墙体、八根宋绛蟠金巨柱与正中皇极宝座殿门（y=92..146，part 6..9）
-    s.box25D(20, 92, 152, 52, 4, MARBLE, 6, MAT.SOLID);
-    for (const [cx0, isLeft] of [
-      [20, true], [38, true], [58, true], [74, true],
-      [112, false], [128, false], [148, false], [166, false],
-    ]) {
-      s.rect(cx0, 94, 6, 52, isLeft ? LQ.b : LQ.md, 7, MAT.SOLID);
-      s.rect(cx0, 94, 2, 52, isLeft ? LQ.hi : LQ.lt, 7, MAT.SOLID);
-      s.box25D(cx0 - 1, 143, 8, 3, 2, MARBLE, 7, MAT.SOLID);
-    }
-    // 四扇雕花鎏金暖窗
-    for (const wx of [27, 46, 136, 155]) {
-      s.box25D(wx, 106, 10, 22, 1, DARK_WOOD, 8, MAT.SOLID);
-      s.rect(wx + 2, 109, 6, 16, wx < 96 ? GD.lt : GD.b, 8, LOCK_SOLID);
-      s.rect(wx + 2, 109, 3, 8, GD.hi, 8, LOCK_SOLID);
-    }
-    // 敞开高大主殿门与九龙金屏宗主宝座
-    s.rect(81, 98, 30, 48, IK.dk, 9, MAT.SOLID);
-    s.box25D(87, 108, 18, 24, 2, GD, 10, MAT.METAL);
-    s.box25D(88, 126, 16, 12, 3, LQ, 10, MAT.SOLID);
-    s.disc(96, 117, 4.0, 4.0, JD.lt, 10, LOCK_CRYSTAL);
-    s.px(95, 116, JD.hi, 10, LOCK_CRYSTAL);
-
-    // 下层重檐青绿琉璃飞檐与青金斗拱层（y=66..96，part 11..12）
-    s.rect(18, 90, 156, 4, ROOF_TEAL.dk, 11, MAT.SOLID);
-    for (let dx = 22; dx <= 166; dx += 12) {
-      s.rect(dx, 90, 6, 3, dx < 96 ? GD.lt : GD.b, 11, LOCK_METAL);
-    }
-    s.roof25D(8, 64, 176, 27, ROOF_TEAL, 12, MAT.SOLID, { eaveFlare: 8, tileStep: 5, partRidge: 13 });
-    crownSongRidge(s, 8, 64, 176, 27, GD, 13);
-
-    // 上层朱绛重阁轩廊与正中「太初」鎏金御匾（y=44..68，part 14..15）
-    s.box25D(36, 46, 120, 20, 3, LQ, 14, MAT.SOLID);
-    for (let ux = 44; ux <= 144; ux += 16) {
-      s.rect(ux, 49, 4, 15, ux < 96 ? GD.lt : BZ.b, 14, LOCK_METAL);
-    }
-    s.box25D(78, 56, 36, 14, 2, IK, 15, MAT.SOLID);
-    s.rect(80, 58, 32, 1, GD.hi, 15, LOCK_METAL);
-    s.rect(80, 69, 32, 1, GD.b, 15, LOCK_METAL);
-    s.stamp([
-      '..H.....H.LL.',
-      'HHHHH..HHHLb.',
-      '..H.....H.bL.',
-      '.H.H...H..bb.',
-      'H..Hb..H...b.',
-    ], { H: GD.hi, L: GD.lt, b: GD.b }, 89, 61, 15, MAT.METAL);
-
-    // 顶层皇极歇山青绿琉璃大屋顶 + 鎏金正脊双鸱吻 + 镇宗青玉宝珠刹（y=8..48，part 16..18）
-    s.roof25D(22, 16, 148, 32, ROOF_TEAL, 16, MAT.SOLID, { eaveFlare: 8, tileStep: 5, partRidge: 17 });
-    crownSongRidge(s, 22, 16, 148, 32, GD, 17);
-    s.disc(96, 10, 5.2, 4.8, JD.b, 18, MAT.CRYSTAL);
-    s.disc(95, 9, 3.4, 3.0, JD.hi, 18, MAT.CRYSTAL);
-  });
-  if ('palace' in B) {
-    B.palace = B.sect_palace;
-  }
+  registerCourtyardArt(bank);
 
   // 47. spirit_arena + spirit_arena_0, spirit_arena_1 (3x3: 192x200 -> 96x100) — 八角演武聚灵巨坛（阴阳太极青白玉阵盘 + 四角青铜龙纹火鼎，锁死底座与北侧兵器架）
   for (let f = 0; f < 2; f++) {

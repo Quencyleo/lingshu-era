@@ -3,6 +3,11 @@ import { drawOutlands } from './vergeArt.js';
 import { drawFieldText } from './fieldSignals.js';
 import { drawArsenalGrip, drawFieldShot, drawDuelCue } from './armoryArt.js';
 import { drawSiegeLandmarks } from './siegeView.js';
+import { drawCavernTrials } from './cavernArt.js';
+import { isCavernChest } from './cavernTrials.js';
+import { tramOf, tramMoving } from './mineTram.js';
+import { drawRail, drawTrolley } from './tramArt.js';
+import { strata, cavernFloor } from './strataArt.js';
 import { drawBearing } from './fieldAtlas.js';
 import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
@@ -17,6 +22,7 @@ import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOM
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { showsBossBar } from './entities.js';
 import { drawLandmarks } from './landmarks.js';
+import { drawTownDistricts } from './townDistricts.js';
 import {
   renderEcologyTelegraphs,
   renderWonderSanctuaryOverlay,
@@ -1101,6 +1107,8 @@ export class PixelRenderer {
           } else if (tile.isBridge) {
             const edgeMask = bridgeEdgeMask(nTile,eTile,sTile,wTile);
             gSpr = this.sprites.tiles['planks_'+edgeMask+'v'+tHash%3] || this.sprites.tiles.bridge || this.sprites.tiles.siege_stone;
+          } else if (world.layerType === 'cavern' && (tile.ground === 'cavern' || tile.ground === 'siege_stone')) {
+            gSpr = cavernFloor(this.sprites.tiles,tHash,tile.ground,nTile,eTile,sTile,wTile) || this.sprites.tiles[tile.ground];
           } else if (world.siegeTheme && (tile.ground === 'stone_floor' || tile.ground === 'siege_stone' || tile.ground === 'space_deck' || tile.ground === 'meadow')) {
             const key = districtPaving(world.siegeTheme, tx, ty, tile.ground, tHash);
             gSpr = this.sprites.tiles[key] || this.sprites.tiles[tile.ground] || this.sprites.tiles.stone_floor;
@@ -1312,7 +1320,7 @@ export class PixelRenderer {
     let darkness = 0;
     const layer = game?.activeLayer || 'surface';
     if (layer === 'cavern' || layer === 'cavern_z2' || layer === 'cavern_z3') {
-      darkness = 0.78;
+      darkness = layer === 'cavern' ? 0.63 : 0.78;
     } else if (layer === 'siege' && game.worlds?.siege?.isSpaceSiege) {
       darkness = 0.31;
     } else if (layer === 'surface' || layer === 'siege') {
@@ -1788,6 +1796,7 @@ export class PixelRenderer {
     if (game.activeLayer === 'surface') {
       this._renderColonyZones(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, deferredRoomLabels);
       this._renderColonySimOverlays(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed);
+      drawTownDistricts(this,ctx,game,world,minTx,maxTx,minTy,maxTy,elapsed,lightSources,false);
     }
 
     // 1C) 极速动态实体瓦片遍历（仅处理含 农作物/摇晃受损山岩/资源植被/废墟/建筑/新手灵田 的地块，85%+ 纯草地空水格单次判空跳过！）
@@ -1797,6 +1806,8 @@ export class PixelRenderer {
     const scanMinTy = isInf ? (minTy - 2) : Math.max(0, minTy - 2);
     const scanMaxTx = isInf ? (maxTx + 1) : Math.min(world.width - 1, maxTx + 1);
     const scanMaxTy = isInf ? (maxTy + 2) : Math.min(world.height - 1, maxTy + 2);
+    const tram = tramOf(game);
+    if (game.activeLayer==='cavern' && tram) drawRail(ctx,this.sprites,tram.points);
     const yTallProps = [];
     for (let ty = scanMinTy; ty <= scanMaxTy; ty++) {
       const finRow = (!isInf && world.tiles) ? world.tiles[ty] : null;
@@ -1992,15 +2003,14 @@ export class PixelRenderer {
 
           const rType = res.type;
           const isShroom = typeof rType === 'string' && /shroom|mush/i.test(rType);
-          const rSpr = rType === 'spirit_ore'
+          const seam = world.layerType === 'cavern' && strata(this.sprites.props,rType,world,tx,ty,tHash,fetchTile);
+          const rSpr = seam || (rType === 'spirit_ore'
             ? (this.sprites.props[`spirit_ore_${animFrame4}`] || this.sprites.props.spirit_ore)
-            : (treeSprite(this.sprites.props, rType, tx, ty) || (isShroom ? this.sprites.props.wild_shroom : null));
+            : (treeSprite(this.sprites.props, rType, tx, ty) || (isShroom ? this.sprites.props.wild_shroom : null)));
 
           if (rType === 'spirit_ore') {
-            const spPulse = 0.45 + 0.55 * Math.sin(elapsed * 3.5 + tx + ty);
-            ctx.fillStyle = `rgba(56, 249, 215, ${(0.08 + spPulse * 0.1).toFixed(3)})`;
-            ctx.fillRect(px + 2, py + 6, TILE_SIZE - 4, TILE_SIZE - 6);
-            lightSources.push({ x: px + 16, y: py + 16, r: 58, color: 'rgba(56,249,215,0.12)' });
+            const pulse = Math.sin(elapsed * 2.2 + tx + ty);
+            lightSources.push({ x: px + 16, y: py + 12, r: 58 + 6*pulse, color: 'rgba(56,249,215,0.14)' });
           }
 
           if (rSpr) {
@@ -2061,7 +2071,7 @@ export class PixelRenderer {
               const w = rSpr.drawW || rSpr.width;
               const h = rSpr.drawH || rSpr.height;
               const dx = snapWorldCoord(px + (TILE_SIZE - w) / 2, rSpr);
-              const dy = snapWorldCoord(py + TILE_SIZE - h, rSpr);
+              const dy = snapWorldCoord(py + TILE_SIZE - h + (seam ? 2 : 0), rSpr);
               const shaking = res.shakeTimer > 0;
               const flashing = res.hitFlash > 0;
               const physSway = Number.isFinite(tile._swayAngle) ? tile._swayAngle : (Number.isFinite(res._swayAngle) ? res._swayAngle : 0);
@@ -2093,7 +2103,7 @@ export class PixelRenderer {
             }
           }
 
-          if (tile.resource.vein && posMod(animFrame4 + tx + ty, 4) === 0) {
+          if (!seam && tile.resource.vein && posMod(animFrame4 + tx + ty, 4) === 0) {
             ctx.fillStyle = rType === 'spirit_ore' ? '#a5f3fc' : '#fde047';
             ctx.fillRect(px + 11, py + 9, 3, 3);
           } else if ((tile.resource.forage || isShroom) && posMod(animFrame4 + tx + ty, 3) === 0) {
@@ -2103,8 +2113,8 @@ export class PixelRenderer {
           if (tile.resource.hp < tile.resource.maxHp && !(rType === 'bamboo' || rType === 'pine' || rType === 'tree' || rType === 'spirit_tree')) {
             this._drawHpBar(ctx, px + 4, py - 4, 24, tile.resource.hp / tile.resource.maxHp, '#e9c46a');
           }
-          // 有限矿脉低储量微提醒（储量 < 30 时闪烁橙金角标）
-          if (tile.resource.vein && typeof tile.resource.reserves === 'number' && tile.resource.reserves < 30 && animFrame2 === 0) {
+          // 矿脉接近枯竭时才闪烁角标，井下小矿不沿用地表警戒线。
+          if (tile.resource.vein && typeof tile.resource.reserves === 'number' && tile.resource.reserves <= (world.seamVersion === 1 ? 4 : 29) && animFrame2 === 0) {
             ctx.fillStyle = '#f97316';
             ctx.fillRect(px + TILE_SIZE - 6, py + 2, 4, 4);
           }
@@ -2265,6 +2275,10 @@ export class PixelRenderer {
             let bSpr = null;
             if (b.id === 'campfire') {
               bSpr = this.sprites.buildings[`campfire_${animFrame4}`] || this.sprites.buildings.campfire_0;
+            } else if (b.id==='mine_shaft' && tramMoving(tram) &&
+                (game.activeLayer==='surface' ? (tx===tram.rx && ty===tram.ry) :
+                 game.activeLayer==='cavern' && tx===world.spawnX && ty===world.spawnY)) {
+              bSpr=this.sprites.buildings['hoist_'+(lowFx?0:Math.floor(elapsed*8)%8)] || this.sprites.buildings.mine_shaft;
             } else if (b.id === 'surface_shipyard' || b.id === 'solar_bagua') {
               const frame = b.id === 'surface_shipyard' ? (poweredOn ? animFrame4 : 0) : animFrame2;
               const hangar = game.starportIndustry;
@@ -2477,6 +2491,14 @@ export class PixelRenderer {
               } else ctx.drawImage(bSpr, drawX, drawY, bw, bh);
               if (!b.dormant && bSpr._emissiveCanvas) {
                 this._enqueueEmissive(bSpr, drawX, drawY, bw, bh, 1);
+              }
+              if (!b.dormant && bSpr.lamplights && this._frameDarkness>.03) {
+                const wick=this.sprites.props?.siege_quarter_wick;
+                for(const [x,y] of bSpr.lamplights) {
+                  const lx=drawX+x/2,ly=drawY+y/2;
+                  if(wick?._emissiveCanvas)this._enqueueEmissive(wick,lx-8,ly-10.5,16,16,1);
+                  lightSources.push({x:lx,y:ly,r:34,color:'rgba(255,148,62,0.18)'});
+                }
               }
               // v2.8/v2.9 冬季屋檐微覆薄雪（篝火/熔炉/聚灵炉/地脉共鸣炉暖热不积雪，飞檐青瓦覆霜洁雅！）
               if (
@@ -2830,7 +2852,8 @@ export class PixelRenderer {
               const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 0.9 + ty);
               if (!lowFx) {
                 const gx = centerX, gy = isPalace ? (centerY + 4) : centerY;
-                const warmA = b.id === 'campfire' ? (0.22 + gPulse * 0.08) : (0.15 + gPulse * 0.06);
+                const warmA = b.id === 'campfire' ? (0.14 + gPulse * 0.04)
+                  : (isPalace || b.id==='alchemy_hall') ? 0.025 : 0.08+gPulse*0.035;
                 this._drawGlowTex(ctx, 'warmGold', gx, gy, glowR + gPulse * 4, warmA);
               }
             } else if ((b.id === 'array_pillar' || b.id === 'spirit_arena') && !lowFx) {
@@ -2845,7 +2868,7 @@ export class PixelRenderer {
               if (tile.overheadMountain) {
                 this._cavernWarmCenters.push({ x: px + 16, y: py + 16, overclock: false });
               }
-            } else if (b.id === 'tomb_chest' && !b.relicSite && !(b.opened || b.looted)) {
+            } else if (b.id === 'tomb_chest' && !b.relicSite && !(b.opened || b.looted) && !isCavernChest(game,tile)) {
               // 上古地宫金箱脉动宝光 + 靠近交互提示牌
               const cPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2 + tx);
               ctx.fillStyle = `rgba(250, 204, 21, ${(0.12 + cPulse * 0.16).toFixed(3)})`;
@@ -3000,6 +3023,7 @@ export class PixelRenderer {
     if (ruinBuildings.length > 0) {
       this._renderRuinStorefrontSigns(ctx, game, ruinBuildings, elapsed, lightSources);
     }
+    drawTownDistricts(this,ctx,game,world,minTx,maxTx,minTy,maxTy,elapsed,lightSources,true);
 
     // 1.5 灵能电网动态能量连线（物流图层关闭时由基础电网层绘制，开启时由 logisticsOverlay 统一接管防重绘！）
     const logisticsOverlayOn = game.activeLayer === 'surface' && isLogisticsOverlayActive(game);
@@ -3082,6 +3106,9 @@ export class PixelRenderer {
       this._renderSelectedPenOverlay(ctx, game, world, elapsed);
     } else if (world?.operation && game.activeLayer === 'siege') {
       drawSiegeLandmarks(ctx, game, world, this.sprites, elapsed, this, lightSources);
+    } else if (game.activeLayer === 'cavern') {
+      drawCavernTrials(ctx, game, this.sprites, elapsed, this, lightSources);
+      if (tram) drawTrolley(ctx,this.sprites,tram,lightSources);
     }
 
     // 1.57 v3.0 真多格分阶段巨构奇观（3×3 / 5×3）+ 3×3 星舰坠骸 + 周天护界星穹光幕 + 破穹运载火箭升空！
@@ -3157,7 +3184,6 @@ export class PixelRenderer {
     // 2. 实体按 Y 轴排序渲染（主角、门人、青云游商NPC、山海灵兽、敌人与Boss）
     const drawables = [];
     // 兽踪只给大致方位。步印随目标实时变化，靠近后收束，避免遮挡捕捉动作。
-    drawBearing(ctx, game);
     const trackId = game.ui?._trackedSpecies;
     const paw = this.sprites.items?.trail_print;
     if (p && paw && trackId && game.activeLayer === 'surface') {
@@ -3653,6 +3679,12 @@ export class PixelRenderer {
 
     // 5. 季节色调 + 血月红雾 + 动态黑夜挖空光照层 + 像素雨雪
     this._renderAtmosphereAndLighting(ctx, game, W, H, lightSources, dt, elapsed);
+    if (game.activeLayer === 'surface' || game.activeLayer === 'cavern') {
+      ctx.save();
+      ctx.setTransform(eff, 0, 0, eff, worldTx, worldTy);
+      drawBearing(ctx, game);
+      ctx.restore();
+    }
 
     // 5.2 黄昏与静夜流萤（绘制在黑夜遮罩之上，河岸灵竹间金色萤火点点生辉！）
     if (game.activeLayer === 'surface') {
@@ -9110,13 +9142,13 @@ export class PixelRenderer {
           const sx = (ls.x - camX) * camZ + halfW;
           const sy = (ls.y - camY) * camZ + halfH;
           const breath = 0.92 + 0.08 * Math.sin(elapsed * 3.8 + ls.x * 0.03 + ls.y * 0.02);
-          const sr = ls.r * camZ * 0.86 * breath;
+          const sr = Math.min(ls.r,96) * camZ * 0.73 * breath;
           if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sr) || sr <= 0) continue;
           if (sx + sr < 0 || sx - sr > W || sy + sr < 0 || sy - sr > H) continue;
           const info = this._pickLightGlowInfo(ls.color);
           const gSpr = this._glowSprites?.[info.key];
           if (gSpr) {
-            ctx.globalAlpha = Math.min(0.36, info.baseA * 1.12 * poolBoost * breath);
+            ctx.globalAlpha = Math.min(0.21, info.baseA * (ls.r>=90 ? 0.46 : 0.82) * poolBoost * breath);
             ctx.drawImage(gSpr, sx - sr, sy - sr, sr * 2, sr * 2);
           }
         }
@@ -13612,7 +13644,7 @@ export class PixelRenderer {
     const crates = Array.isArray(game.starterCrates) ? game.starterCrates : [];
     for (const cr of crates) {
       if (!cr || cr.opened || (cr.hp !== undefined && cr.hp <= 0)) continue;
-      if (cr.layer && cr.layer !== curLayer) continue;
+      if ((cr.layer || 'surface') !== curLayer) continue;
       if (!Number.isFinite(cr.x) || !Number.isFinite(cr.y)) continue;
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.6 + cr.x * 0.05);
       const cx = Math.floor(cr.x);

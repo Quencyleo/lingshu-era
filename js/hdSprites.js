@@ -9,7 +9,9 @@ import { registerProduceArt } from './produceArt.js';
 import { registerWaterways } from './waterwayArt.js';
 import { registerVergeArt } from './vergeArt.js';
 import { registerWonderArt } from './wonderArt.js';
+import { registerTownArt } from './townArt.js';
 import { registerDistrictArt } from './districtArt.js';
+import { registerStrataArt } from './strataArt.js';
 import { registerMeadowArt } from './meadowArt.js';
 // 《灵枢纪元》v6.0.0 Milestone 2B —— 2x 高密像素（64×64 ~ 128×152）2.5D 立体建筑、动态自动化、分层林木与植物级作物引擎
 // 彻底终结“格子上贴张纸”与放大模糊感：
@@ -576,9 +578,11 @@ export function registerHdSprites(bank) {
   // 5A) 64×64 无接缝宋韵青玉草甸与石板道、2.5D 杉木浮桥 (bridge) 与弧形鹅卵石河岸/浪沫
   // -------------------------------------------------------------------------
   if (bank.tiles) {
+    registerStrataArt(bank);
     registerMeadowArt(bank);
     registerDistrictArt(bank);
     registerWonderArt(bank);
+    registerTownArt(bank);
     registerVergeArt(bank);
 
     registerWaterways(bank);

@@ -370,6 +370,46 @@ export function normalizeAppearance(ap) {
   };
 }
 
+// 城镇服务、居民职业与门人经历只作随身物件的依据。衣装建议仅供新生成的城镇人物。
+// 保持灵裔、发冠、脸型与玩家手选的外观索引独立。客机同伴无需补发任何字段。
+const TRADES = new Map();
+for (const [kit, outfit, roles] of [
+  ['nectar', 'farmer_linen', '蜂娘'],
+  ['grain', 'farmer_linen', '粮栈掌柜 master_agronomist beast_tamer'],
+  ['herbs', 'healer_jade', 'healer 药师 采药师 采药人 郎中 炉医 药童 field_surgeon'],
+  ['hammer', 'smith_apron', 'smith 匠人 工匠 铜匠 炉匠 铆工 铸剑匠 浇铸班头 风箱师 mech_engineer'],
+  ['hammer', 'cyber_vest', '轨道匠 试机师 舷外工 木牛领班 starship_wright'],
+  ['pick', 'smith_apron', '炭工 樵夫 ancient_prospector'],
+  ['cloth', 'celadon_hanfu', '织工 织娘 织户 染工'],
+  ['oar', 'harbor_coat', '摆渡人 船工 舵手 舵师'],
+  ['papers', 'scholar_gown', 'market 验货人 信使 sect_steward array_researcher talisman_engraver'],
+  ['papers', 'starship_gold', '领航官 星官 starport_navigator'],
+  ['bottle', 'alchemy_red', '酒博士 alchemy_furnace_master spirit_chef'],
+  ['chest', 'merchant_gold', '行商 trade merchant 车夫 caravan_guard'],
+  ['quiver', 'ranger_cloak', '猎户 弓手 frontier_scout wasteland_bounty_hunter'],
+  ['lantern', 'night_garb', '守灯人 守墓人 夜航船娘 xuanjia_warden'],
+  ['blade', 'sword_white', '剑侍 守桥剑士 剑馆学徒'],
+]) {
+  const outfitIdx = OUTFIT_STYLES.findIndex(o => o.id === outfit);
+  for (const role of roles.split(' ')) TRADES.set(role, { kit, outfitIdx });
+}
+
+function characterDetails(entity) {
+  const role = entity?.role;
+  const disciple = role === 'worker' || role === 'soldier' || entity?.adulthoodId;
+  const resident = entity?.townId && role === 'citizen';
+  const trade = resident ? String(entity.name || '').split('·')[0]
+    : disciple ? entity.adulthoodId : role;
+  let kit = TRADES.get(trade)?.kit || '';
+  if (entity?.isGuard || role === 'soldier') {
+    // 持弓者的箭筒是实物，避免步战武器和背具重叠。
+    kit = resolveWeaponVisualKind(entity) === 'bow' ? (entity.weapon === 'crossbow' ? 'bolts' : 'quiver') : '';
+  }
+  const age = entity?.townId || disciple || kit ? Number(entity.age) : 0;
+  const stage = age >= 86 ? 3 : age >= 56 ? 2 : age >= 36 ? 1 : age >= 16 && age <= 21 ? -1 : 0;
+  return { kit, stage, key: kit + '_' + stage };
+}
+
 export function generateAppearanceFromSeed(seedNum, hints = {}) {
   const rng = mulberry32(seedNum >>> 0);
   const name = String(hints.name || '');
@@ -476,6 +516,9 @@ export function generateAppearanceFromSeed(seedNum, hints = {}) {
   } else if (hints.isPlayer) {
     outfitIdx = [0, 1, 10, 12, 18, 19][Math.floor(rng() * 6)];
   }
+
+  const trade = !freeRandom && !hints.isPlayer && TRADES.get(role);
+  if (trade && trade.outfitIdx >= 0) outfitIdx = trade.outfitIdx;
 
   return normalizeAppearance({
     seed: seedNum >>> 0,
@@ -863,8 +906,10 @@ function drawBg(L, th, rnd) {
   if (th.near) mountains(L, th.near, rnd, 51, 5.5, 0.92);
   if (th.clouds) {
     const [cc, ch] = th.clouds;
-    cloud(L, 9 + rnd() * 5, 19 + rnd() * 5, 11, cc, ch, 0.72);
-    cloud(L, 51 + rnd() * 5, 31 + rnd() * 6, 13, cc, ch, 0.68);
+    // 让远云留在人物后方，错开肩头背具、鬓边和对话中的眼睛。
+    const rise = rnd(), wisp = 6 + rnd() * 4;
+    cloud(L, 7 + rnd() * 7, 9 + rise * 16, wisp, cc, ch, 0.43);
+    if (rise < 0.74) cloud(L, 49 + rnd() * 9, 24 - rise * 19, 6 + rnd() * 8, cc, ch, 0.48);
   }
   const n = (th.count ?? 12) + 6;
   for (let i = 0; i < n; i++) {
@@ -891,7 +936,10 @@ function faceW(y, f) {
   if (t < 1.5) return f.w - 1 + (t - 0.5);
   const js = f.chin - f.jaw;
   const cheek = Math.max(0, 1 - Math.abs(y - 33) / 5);
-  const width = f.w + (f.id === 'pear' ? 1.9 * cheek : f.id === 'diamond' ? 2.0 * cheek - 0.7 : 0);
+  const width = f.w + (f.id === 'pear' ? 2.7 * Math.max(0, 1 - Math.abs(y - 35.5) / 7)
+    : f.id === 'diamond' ? 2.7 * cheek - 0.9
+    : f.id === 'round' ? 0.9 * cheek
+    : f.id === 'gaunt' ? -1.1 * Math.max(0, 1 - Math.abs(y - 36) / 3) : 0);
   if (y <= js) return width;
   const k = Math.min(1, Math.max(0, (y - js) / f.jaw));
   return Math.max(1.2, width * Math.pow(Math.max(0, 1 - Math.pow(k, f.jp || 1.8)), 0.7));
@@ -1562,7 +1610,9 @@ function buildPortraitPack(rawAp) {
   const baseFaceSpec = {
     ...(faceSpecMap[faceDef.id] || faceSpecMap.oval),
     bridge: (genes >>> 13) & 3,
-    eyeGap: ((genes >>> 20) % 3) - 1,
+    // 向宽颊和窄颊各偏一个像素，保留同脸型间的个体差异。
+    eyeGap: ((genes >>> 20) % 3) - 1 + (['square','broad','round'].includes(faceDef.id)
+      ? 1 : ['gaunt','long','sharp'].includes(faceDef.id) ? -1 : 0),
     lips: (genes >>> 24) & 3,
   };
   const f = lin === 'juxiong'
@@ -2619,6 +2669,37 @@ function portraitDetails(L, P, side = 0) {
   }
 }
 
+// 逐层收束胡须，顺下颌连接鬓角。中间留出嘴部说话时的开合范围。
+function drawFrontBeard(L, P, M = null) {
+  const { hair: h, feat } = P;
+  const long = feat.id === 'sage_whiskers', narrow = feat.id === 'goatee';
+  const scale = M ? 1 : 2;
+  const chin = M ? M.chinY : P.f.chin * 2;
+  const cx = M ? 31.5 : PAX;
+  const mouth = M ? Math.min(chin-2, Math.round(M.headY+4.5)+8) : Math.max(74, Math.round(chin)-8);
+  const lock = (x0, y0, x1, y1, r, curl = 0) => {
+    for (let y = Math.round(y0); y <= y1; y++) {
+      const t = (y-y0) / (y1-y0);
+      const tx = x0 + (x1-x0)*t + curl*Math.sin(t*Math.PI);
+      const x = cx + tx*scale, w = Math.max(0.56, r*scale*(1-t*t));
+      for (let i = Math.ceil(x-w); i <= x+w; i++) {
+        const f = (i-x) / w;
+        const color = f > 0.42 || t > 0.87 ? h.dk : f < -0.7 ? h.lt : f < 0 ? h.b : h.md;
+        if (M) L.p(i,y,color,C_HAIRF);
+        else L.p1(i,y,color,1,T_HAIRF);
+      }
+    }
+  };
+  const base = mouth + (M ? 1 : 4);
+  if (!narrow) for (const side of [-1,1]) {
+    const width = M ? M.face.rx : P.f.w;
+    if (!long) lock(side*(width-2.1),mouth-1.5*scale,side*4.4,chin+1.2*scale,1.85,side*0.6);
+    lock(side*1.6,mouth-1.4*scale,side*5.9,mouth+2.6*scale,1.6,side*1.1);
+    lock(side*4.5,mouth+1.6*scale,side*(long?3.3:1.5),chin+(long?9:3)*scale,2.5,side*0.6);
+  }
+  lock(0,base,0.4,chin+(long?13:narrow?4.4:4)*scale,narrow?2.2:3.3,-0.6);
+}
+
 function drawHeadSouth128(L, F, P) {
   const { isFem, lin, f, sk, hairDef, hair, browDef, eyeDef, eyeColDef, eyeGlint, jiouIris, feat, robe, trim, iron, bronze, tigerFur, horn, porcelain, rim } = P;
   const tb = hairDef.topBun;
@@ -2724,7 +2805,16 @@ function drawHeadSouth128(L, F, P) {
       L.line1(62, 63, 62, 68, faceSk.hi, 0.76, T_SKIN);
       L.line1(65, 65, 66, 69, faceSk.md, 0.72, T_SKIN);
     }
-    if (f.bridge === 2) L.rect1(61, 70, 7, 1, faceSk.dk, 0.74, T_SKIN);
+    if (f.bridge === 2) {
+      L.rect1(60, 69, 8, 2, faceSk.md, 0.85, T_SKIN);
+      L.rect1(61, 70, 2, 1, faceSk.dk, 0.94, T_SKIN);
+      L.rect1(65, 70, 2, 1, faceSk.dk, 0.94, T_SKIN);
+      L.rect1(61, 68, 3, 1, faceSk.hi, 0.85, T_SKIN);
+    } else if (f.bridge === 3) {
+      L.line1(65, 59, 65, 65, faceSk.md, 0.58, T_SKIN);
+      L.line1(66, 65, 67, 69, faceSk.md, 0.82, T_SKIN);
+      L.line1(67, 69, 64, 71, faceSk.dk, 0.74, T_SKIN);
+    }
     const my = Math.max(74, Math.round(f.chin * 2) - 8);
     if (P.talk) {
       const dark = mix(faceSk.dk, '#490c20', 0.68);
@@ -2748,17 +2838,8 @@ function drawHeadSouth128(L, F, P) {
     if (!isXuanjia) { L.line(22, 33, 27, 38, scCol, 0.95, T_ACC); L.p(23, 33, faceSk.hi, 0.75, T_ACC); }
   } else if (feat.id === 'tear_mole') {
     L.p(38, 33, '#241820', 0.95, T_ACC);
-  } else if (!isXuanjia && feat.id === 'goatee') {
-    for (let y = 39; y <= 45; y++) for (let x = 30; x <= 33; x++) L.p(x, y, x > 31 ? hair.dk : hair.b, 1, T_HAIRF);
-  } else if (!isXuanjia && (feat.id === 'full_beard' || feat.id === 'sage_whiskers')) {
-    const endY = feat.id === 'sage_whiskers' ? 56 : 46;
-    for (let y = 39; y < endY; y++) {
-      const hw = Math.max(1.5, 6.2 - (y - 39) * 0.24);
-      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
-        L.p(x, y, (x * 3 + (y >> 1)) % 4 === 0 ? hair.md : (x > AX + hw - 1.5 ? hair.dk : hair.b), 1, T_HAIRF);
-      }
-    }
-    for (let x = 27; x <= 36; x++) L.p(x, 37, x > 32 ? hair.md : hair.b, 1, T_HAIRF);
+  } else if (!isXuanjia && ['goatee','full_beard','sage_whiskers'].includes(feat.id)) {
+    drawFrontBeard(L, P);
   } else if (feat.id === 'eyepatch') {
     L.rect(23, 28, 7, 5, '#181822', 1, T_ACC); L.line(20, 26, 43, 31, '#262632', 0.9, T_ACC);
   } else if (feat.id === 'round_glasses') {
@@ -4417,8 +4498,56 @@ function drawPortraitNorth128(L, F, P) {
   if (isJiou) drawBaguaFurnaceCore(L, F, P, 'north');
 }
 
+// 年龄取自人物生平。只在露出的面颊与发丝上着色，不把发色或年纪写入外观字段。
+function drawAgeMarks(L, P, dir, M = null) {
+  if (!P.stage || P.lin === 'jiou') return;
+  const s = dir === 'east' ? 1 : dir === 'west' ? -1 : 0;
+  const D = M ? 1 : 2, x0 = M ? 31.5 : PAX, y0 = M ? M.headY : 50;
+  const spot = (u, v, c, alpha, hair = false) => {
+    const x = Math.round(x0 + u * D), y = Math.round(y0 + v * D);
+    const tag = L.t[x + y * (M ? 64 : 128)];
+    if (hair ? !(M ? tag === C_HAIRF || tag === C_HAIRB : tag === T_HAIRF || tag === T_HAIRB)
+      : tag !== (M ? C_SKIN : T_SKIN)) return;
+    if (M) L.p(x, y, c, tag, alpha);
+    else L.p1(x, y, c, alpha, tag);
+  };
+  const { stage, sk, hair } = P;
+  if (dir !== 'north' && P.lin !== 'xuanjia') {
+    for (const k of s ? [s] : [-1, 1]) {
+      const ox = s ? 2.4 : 7.5;
+      const oy = M ? 10.3 : 8.8;
+      if (stage < 0) {
+        for (let y = -D; y <= D; y++) for (let x = -2*D; x <= 2*D; x++) {
+          if (x*x + y*y*3 <= 4*D*D) spot(k*ox + x/D, oy+1+y/D, sk.blush, 0.45);
+        }
+      } else {
+        for (let i = 0; i < 3*D; i++) {
+          const dx = i/D;
+          spot(k*(ox + (s ? -dx : dx)), oy - 0.45*dx, sk.dk, stage > 1 ? 0.7 : 0.48);
+          if (stage > 1) spot(k*(ox + (s ? -dx : dx)), oy+1 + dx*0.18, sk.dk, 0.55);
+          if (stage === 3) spot(k*(s ? 7.2 - dx*0.5 : 3.2 + dx*0.65), oy + 2 + dx, sk.dk, 0.6);
+        }
+      }
+    }
+  }
+  if (stage < 2) return;
+  const ash = mix(hair.lt, '#e1e2db', stage === 3 ? 0.82 : 0.58);
+  for (const k of s ? [-s] : [-1,1]) {
+    for (let i = -7*D; i <= 9*D; i++) {
+      const v = i/D;
+      const u = k * ((s ? 5.6 : 12) - Math.max(0, -v) * 0.34 + Math.sin(v*0.24)*0.85);
+      for (let j = 0; j < D*1.6; j++) spot(u + j/D, v, ash, j < D ? 0.78 : 0.44, true);
+      if (stage === 3 && v > -4) spot(u - k*2.5, v, ash, 0.62, true);
+    }
+  }
+}
+
 // 同一根发簪有正、背与左右近侧的位置。小人与半身绘分别按原生网格画曲线和金属刻面。
-const ORNAMENTS = new Set(['peony_knot', 'pearl_fall', 'dyer_wrap', 'reed_plumes', 'ribbon_pony']);
+const ORNAMENTS = new Set([
+  'peony_knot','pearl_fall','dyer_wrap','reed_plumes','ribbon_pony',
+  'twin_buns','twin_halo','jade_hairpin','scholar_cap','twin_tails','frost_braids',
+  'long_flowing','high_ponytail','sage_topbun','herbal_kerchief','dragon_circlet','cyber_braid',
+]);
 function drawHeadOrnament(layer, P, dir, M = null) {
   const id = P.hairDef.id;
   if (!ORNAMENTS.has(id)) return;
@@ -4455,7 +4584,97 @@ function drawHeadOrnament(layer, P, dir, M = null) {
     }
   };
   const leftBun = side ? -side * 9 : (north ? 10 : -10);
-  if (id === 'peony_knot') {
+  const h = P.hair;
+  if (id === 'twin_buns' || id === 'twin_halo') {
+    const loop = id === 'twin_halo';
+    for (const sign of side ? [-side] : [-1,1]) {
+      const x = sign * (side ? 8.2 : 11.7);
+      // 双环顶髻向两侧张开。丝带从髻根悬下，末端随步态滞后。
+      if (loop) {
+        for (let j = 0; j < 22; j++) {
+          const a = j * Math.PI / 11;
+          const dx = 4.2 * Math.cos(a), dy = 5.4 * Math.sin(a);
+          const bright = dx * 0.6 + dy * 0.7 < -1;
+          bead(x + dx - sign * dy * 0.38, -12 + dy, 1.45, 1.5,
+            h.xd, bright ? h.lt : h.md, bright ? h.hi : h.b);
+        }
+      } else {
+        bead(x, -10.8, 4.4, 4.5, h.dk, h.b, h.lt, -sign * 0.6);
+        bead(x - 1.6, -12.5, 2.1, 1.1, h.lt, h.lt, h.hi, 1.1);
+      }
+      const ribbon = loop ? JADE : CORD;
+      cord(x, -8, sign * 2, 11, ribbon.dk, 1.5);
+      cord(x, -8, sign * 2, 10, ribbon.b, 1);
+      bead(x + sign * 1.6, -8.5, 3.1, 1.8, ribbon.dk, ribbon.b, ribbon.hi, -sign * 1.5);
+      bead(x + sign * 2 + sway * 0.7, 3, 1.4, 1.8, GOLD.dk, GOLD.b, GOLD.hi);
+    }
+  } else if (id === 'sage_topbun' || id === 'jade_hairpin') {
+    const jade = id === 'jade_hairpin';
+    const sign = side ? -side : north ? 1 : -1;
+    const x = sign * (jade ? 11 : 9), y = jade ? -10.5 : -15.5;
+    const pin = jade ? JADE : GOLD;
+    cord(x, y, -sign * 13, 3, pin.dk, 2);
+    cord(x, y-1, -sign * 13, 3, pin.hi, 1.5);
+    if (jade) {
+      cord(x, y, sign*2, 15, GOLD.b);
+      bead(x + sign*2 + sway*0.7, y+15, 1.9, 3.1, JADE.dk, JADE.b, JADE.hi);
+    }
+    bead(x, y, 2.2, 2.5, pin.dk, pin.b, pin.hi);
+    bead(x - sign*3.5, y+0.7, 1.5, 1.5, GOLD.dk, GOLD.b, GOLD.hi);
+  } else if (id === 'scholar_cap') {
+    const x = side ? side * 6.3 : 0;
+    for (const k of [-1,1]) {
+      cord(x, -8, k * (side ? 5 : 9.5), -4, P.robe.dk, 1.7);
+      cord(x, -9, k * (side ? 5 : 9.5), -4, P.robe.lt);
+    }
+    if (!north) {
+      bead(x,-8.5,2.5,2.7,GOLD.dk,GOLD.b,GOLD.hi);
+      bead(x,-8.5,1.5,1.6,JADE.dk,JADE.b,JADE.hi);
+    }
+  } else if (id === 'herbal_kerchief') {
+    const x = side ? -side * 10 : north ? 11 : -11, d = Math.sign(x);
+    bead(x+d*1.5,-4,2.1,4.1,JADE.dk,SHOOT.b,SHOOT.hi,d*2.5);
+    bead(x,-6,1.9,4.2,JADE.dk,JADE.b,JADE.hi,-d*1.9);
+    bead(x,-3,2.2,2.2,CORD.dk,CORD.b,CORD.hi);
+  } else if (id === 'dragon_circlet') {
+    const x = side ? side * 7.4 : 0;
+    if (!north) {
+      for (const k of [-1,1]) bead(x+k*2.6,-6.5,1.85,3.4,GOLD.dk,GOLD.b,GOLD.hi,-k*2.3);
+      bead(x,-5.4,2.8,3.5,GOLD.dk,GOLD.b,GOLD.hi);
+      bead(x,-5.4,1.8,2.2,CORD.dk,CORD.b,CORD.hi);
+    }
+  } else if (id === 'long_flowing' || id === 'high_ponytail') {
+    const pony = id === 'high_ponytail';
+    for (const k of side ? [-side] : pony ? [north ? -1 : 1] : [-1,1]) {
+      for (let j = 0; j < 17; j++) {
+        const t = j / 16, y = (pony ? -12 : -2) + t * (pony ? 30 : 24);
+        const x = k * ((side ? 11 : 12) + Math.sin(3.7*t) * (pony ? 4 : 2.3) + t*0.8) + sway*t*t;
+        const width = 0.55 + (1-t) * (pony ? 3.8 : 2.15);
+        bead(x,y,width,2.45,h.dk,k < 0 ? h.b : h.md,k < 0 ? h.lt : h.b,k*(0.8-t));
+      }
+      if (pony) {
+        const x = k * (side ? 11 : 12);
+        bead(x,-12,3.1,1.8,JADE.dk,JADE.b,JADE.hi,-k*1.1);
+        bead(x+k*2,-13,1.4,1.4,GOLD.dk,GOLD.b,GOLD.hi);
+      }
+    }
+  } else if (id === 'twin_tails' || id === 'frost_braids' || id === 'cyber_braid') {
+    const wire = id === 'cyber_braid';
+    if (wire && (!M || side === 1)) return;
+    const tie = id === 'twin_tails' ? CORD : CERAMIC;
+    for (const sign of side ? [-side] : wire ? [north ? -1 : 1] : [-1,1]) {
+      const root = sign * (side ? 9 : 12.5);
+      const xAt = t => root + sign * 1.8 * Math.sin(t*2.7) + sway*t*t;
+      for (let j = 0; j < 7; j++) {
+        const stroke = j % 2 ? -1 : 1;
+        const x = xAt(j/7) + stroke * 0.65;
+        bead(x, 3 + j*2.6, 2.8-j*0.15, 2.5,h.dk,h.b,h.lt,stroke*1.3);
+      }
+      bead(root,2.5,2.9,1.9,tie.dk,tie.b,tie.hi);
+      bead(xAt(1),20,2.4,1.6,GOLD.dk,GOLD.b,GOLD.hi);
+      bead(xAt(1),22.5,1.9,1.9,tie.dk,tie.b,tie.hi,sign*0.7);
+    }
+  } else if (id === 'peony_knot') {
     const x = leftBun + (side ? 0 : Math.sign(leftBun) * 1.8), y = -8;
     for (const offset of [-1.5, 1.5]) {
       cord(x + offset, y, 0, 12, '#dda757');
@@ -4518,21 +4737,192 @@ function drawHeadOrnament(layer, P, dir, M = null) {
   }
 }
 
+// 肩背物件。正面压在衣袖和鬓发之后，背面由右肩带系在外衣上。
+// 两个画幅在各自的原生像素网格重算曲面，斜背方向随身体转动，入光方向只认屏幕左上角。
+const STRAP = ramp('#935036', '#24152a', '#ffdda0');
+const CORD = ramp('#cb4240', '#481d34', '#ffd294');
+const SHOOT = ramp('#68ad53', '#164444', '#ecfa97');
+const SILK = ramp('#5463ac', '#231d49', '#b8e3fa');
+const CREAM = ramp('#e1ce9a', '#704b34', '#fff8de');
+const CERAMIC = ramp('#48a6ad', '#153758', '#eefff8');
+const STEEL = ramp('#8695b0', '#152338', '#effdff');
+
+function drawTradeKit(L, P, dir, kit, M = null) {
+  if (!kit) return;
+  const north = dir === 'north', side = dir === 'east' || dir === 'west';
+  const sign = north || dir === 'west' ? 1 : -1;
+  const scale = M ? 1 : 2.2;
+  const width = M ? M.hwSh : P.bodySpec.shW;
+  const reach = north ? 10 : side ? 14 : Math.min(18, width + 5.5);
+  const arm = north ? 27 : side ? 35 : Math.min(42, 34 + width * 0.36);
+  const cx = M ? 31.5 + sign * reach : PAX + sign * arm;
+  const cy = M ? Math.min(50, M.bodyTop + 3) : 91 + P.bodySpec.yOff;
+  const lean = -sign * (north ? 0.36 : side ? 0.14 : 0.24) + (M?.sway || 0) * 0.026;
+  const stamp = (x, y, rx, ry, cloth, round = true, slant = 0) => {
+    const h = ry * scale, w = rx * scale;
+    const y0 = cy + y * scale, x0 = cx + (x + lean * y) * scale;
+    for (let py = Math.ceil(y0 - h); py <= y0 + h; ++py) {
+      const v = (py - y0) / h;
+      const center = x0 + (lean + slant) * (py - y0);
+      const half = round ? w * Math.sqrt(Math.max(0, 1 - v * v)) : w;
+      for (let px = Math.ceil(center - half); px <= center + half; ++px) {
+        const u = (px - center) / w;
+        const shade = u * 0.6 + v * 0.7;
+        let c = shade < -0.64 ? cloth.hi : shade < -0.26 ? cloth.lt : shade < 0.25 ? cloth.b : cloth.md;
+        if (v > 0.62 || u > 0.68) c = cloth.dk;
+        if (v > 0.84 || px - center > half - 0.64) c = cloth.xd;
+        if (M) L.p(px, py, c, C_ACC);
+        else L.p1(px, py, c, 1, T_ACC);
+      }
+    }
+  };
+  const band = (x, y, rx, ry, cloth) => stamp(x, y, rx, ry, cloth, false);
+  const { bamboo } = P;
+  if (north) {
+    // 从对侧肩头斜挎到负重处，肩带不可横穿面部或垂鬓。
+    const span = M ? 18 : 51;
+    for (let i = 0; i <= span; i++) {
+      const x = Math.round(cx - span + i), y = Math.round(cy + i * 0.48);
+      for (let j = 0; j < scale * 3; j++) {
+        const tag = L.t[x + (y + j) * (M ? 64 : 128)];
+        if (!(M ? tag === C_ROBE || tag === C_SASH : tag === T_CLOTH || tag === T_COLLAR)) continue;
+        const shade = !j ? STRAP.hi : j < scale * 2 ? STRAP.b : STRAP.xd;
+        if (M) L.p(x, y + j, shade, C_ACC);
+        else L.p1(x, y + j, shade, 1, T_ACC);
+      }
+    }
+  }
+  if (kit === 'herbs' || kit === 'grain' || kit === 'nectar') {
+    if (kit === 'herbs') {
+      for (const [x,y,dx] of [[-4,-4,0.58],[3,-5,-0.7],[0,-7,-0.1],[-2,-6,0.26],[4,-2,-1.15]]) {
+        stamp(x, y, 2.1, 5.2, x > 0 ? JADE : SHOOT, true, dx);
+      }
+      stamp(-3, -5, 2.1, 1.9, CORD);
+      stamp(0, -3.5, 1.9, 1.8, CORD);
+    } else if (kit === 'grain') {
+      for (const [x,dx] of [[-3,0.42],[3,-0.42],[0,0]]) {
+        stamp(x, -2, 0.9, 5.4, SHOOT, false, dx);
+        for (let k = 0; k < 5; k++) {
+          stamp(x + dx * (-k * 1.6 - 2) + (k % 2 ? -1 : 1), -5 - k * 1.6, 1.6, 1.8, GOLD);
+        }
+      }
+    } else {
+      // 蜂巢上的蜡封，系着一朵白花。
+      for (let k = 0; k < 4; k++) stamp(0, -7 + 2 * k, 3 + k, 2.1, GOLD);
+      stamp(-2, -3, 2, 1.6, STRAP);
+      for (const [x,y] of [[2,-10],[4,-8],[2,-6],[0,-8]]) stamp(x,y,1.8,1.8,CREAM);
+      stamp(2,-8,1.5,1.5,CORD);
+    }
+    for (let k = 4; k >= 0; k--) {
+      const r = 6.5 - k * 0.5;
+      stamp(0, 2.5 + k * 2.4, r, 3.2, bamboo);
+      for (let i = -1; i <= 1; i++) stamp(i * 3.2 + (k % 2), 2 + k * 2.4, 1.2, 1.1, GOLD);
+    }
+    band(0, 0, 6.5, 1.1, STRAP);
+    band(0, 1.5, 6.2, 0.7, GOLD);
+  } else if (kit === 'hammer' || kit === 'pick' || kit === 'blade' || kit === 'oar') {
+    band(0, 4, 1.9, 12.5, STRAP);
+    band(0, 4, 2.1, 3.2, CORD);
+    band(0, 6, 2.1, 0.9, GOLD);
+    if (kit === 'oar') {
+      stamp(0, -6, 4.1, 8.7, bamboo);
+      band(0, -6, 1.0, 7.7, GOLD);
+      band(0, -11, 3.5, 1.2, CERAMIC);
+    } else if (kit === 'blade') {
+      band(0, 8, 2.6, 8, SILK);
+      band(0, -6, 1.8, 5.5, CERAMIC);
+      for (let j = 0; j < 3; j++) band(0, -9 + j * 3, 2.1, 0.8, CREAM);
+      stamp(0, -12, 2.6, 2.3, GOLD);
+      stamp(0, 0, 6.6, 2.1, GOLD);
+      stamp(0, 0, 2, 1.6, JADE);
+    } else {
+      if (kit === 'hammer') {
+        band(0, -6, 6, 3.5, P.iron);
+        for (const u of [-6,6]) band(u, -6, 1.5, 4.3, STEEL);
+        band(0, -9, 5.5, 0.75, STEEL);
+      } else {
+        for (let j = -8; j <= 8; j++) stamp(j, -8 + j*j*0.08, 1.25, 2.8 - Math.abs(j)*0.18, STEEL);
+      }
+      band(0, -6.4, 2.1, 4.8, STRAP);
+      stamp(0, -6.4, 1.4, 1.3, GOLD);
+    }
+  } else if (kit === 'bolts') {
+    // 短弩矢装在有铜箍的硬匣中，箭尾只在盖外露出一截。
+    for (const x of [-3.5,0,3.5]) {
+      band(x,-2,1.45,5 - (x ? 2 : 0),STEEL);
+      band(x,x ? -4 : -6,1.45,1.0,CERAMIC);
+    }
+    band(0,6,5,7,P.iron);
+    band(0,-1,5.5,1.35,CERAMIC);
+    band(0,8,5,1.3,CERAMIC);
+    band(0,13,5,1.2,GOLD);
+    stamp(0,4,2.6,2.6,GOLD);
+  } else if (kit === 'quiver') {
+    for (const [x,y,dx] of [[-3,-12,0.15],[3,-11,-0.2],[0,-15,0]]) {
+      stamp(x, y/2, 0.84, 1-y/2, bamboo, false, dx);
+      stamp(x+dx*y/2,y+2,1.9,3.5,CREAM,true,dx);
+      stamp(x+dx*y/2,y+3,1.6,1.5,CORD,true,dx);
+    }
+    band(0, 7, 4.5, 7, STRAP);
+    stamp(0,14,4.5,2.3,GOLD);
+    band(0,0,5,1.5,GOLD);
+    band(0,3,4.5,1.3,CORD);
+  } else if (kit === 'bottle') {
+    band(0,-7,2.2,3.5,bamboo);
+    stamp(0,-4,3.9,3.8,CERAMIC);
+    stamp(0,4,6.7,7.1,CERAMIC);
+    band(0,-0.5,4.3,1.6,CORD);
+    stamp(-3,0,1.8,2.3,GOLD);
+    stamp(-4,4,1.3,3.3,CORD,true,-0.48);
+    stamp(-2,3,1.7,1.4,CREAM);
+  } else if (kit === 'lantern') {
+    band(0, 4, 1.5, 13, STRAP);
+    band(0,-6,4.5,1.4,STRAP);
+    stamp(0,0,6,6.4,CORD);
+    for (let i = -1; i <= 1; i++) stamp(i*3,0,1.6,5.1,GOLD);
+    band(0,6,4.6,1.3,STRAP);
+    stamp(0,-9,2,2,GOLD);
+  } else if (kit === 'papers' || kit === 'cloth') {
+    for (const [x,y,color] of [[-3,-7,kit==='papers'?CREAM:CORD],[2.5,-4,kit==='papers'?bamboo:SILK]]) {
+      band(x,y+8,3.2,8,color);
+      stamp(x,y,3.2,1.9,color);
+      stamp(x,y,1.55,0.86,STRAP);
+      band(x,y+5,3.3,1,kit==='papers'?CORD:GOLD);
+    }
+    band(0,9,6,5,kit==='papers'?SILK:CERAMIC);
+    band(0,5,6.5,1.2,GOLD);
+    stamp(0,7,1.8,2.3,CORD);
+  } else if (kit === 'chest') {
+    stamp(0,-3,5.2,4.1,CERAMIC);
+    stamp(0,-7,2.6,2.3,GOLD);
+    band(0,6,6.6,7,STRAP);
+    band(0,0,7,1.4,bamboo);
+    band(0,5,6.7,1.2,GOLD);
+    for (const u of [-4,4]) band(u,6,1,7,SILK);
+    stamp(0,5,2.6,2.6,GOLD);
+    stamp(0,5,1.3,1.3,CERAMIC);
+  }
+}
+
 // 浮点层合成后按实体部件归并孤点，保留眼部点阵和远景有序抖动。
 const CHARACTER_FINISH = {
   profile: 'character', clusterEdges: true, partAO: false, rimLight: false, selOut: false, emissive: false,
 };
 
-function renderPortraitSurface128(ap, dir = 'south', pose = null) {
+function renderPortraitSurface128(ap, dir, details, pose = null) {
   const P = buildPortraitPack(ap);
+  P.stage = details.stage;
   if (pose) Object.assign(P, pose);
   const d = normalizeDir(dir);
   const rnd = mulberry32(P.ap.seed ^ 0x3423c5a1);
   const B = new Layer(), C = new Layer(), F = new Layer();
   drawBg(B, P.bg, rnd);
+  if (d !== 'north') drawTradeKit(C, P, d, details.kit);
   if (d === 'north') drawPortraitNorth128(C, F, P);
   else if (d === 'east' || d === 'west') drawPortraitSide34_128(C, F, P, d);
   else drawPortraitSouth64(C, F, P);
+  if (d === 'north') drawTradeKit(C, P, d, details.kit);
+  drawAgeMarks(C, P, d);
   drawHeadOrnament(C, P, d);
   finishChar(C, P.rim, 0.34);
   B.over(C);
@@ -4572,7 +4962,8 @@ export function getCharacterPortraitCanvas(entity, opts = null) {
     talk: Math.min(2, Math.max(0, opts.animation.talkPhase | 0)),
     mood: opts.animation.mood,
   } : null;
-  const key = makeKey(ap, `p128_${dir}` + (pose ? `_${+pose.blink}_${pose.talk}_${pose.mood}` : ''));
+  const details = characterDetails(entity);
+  const key = makeKey(ap, `p128_${dir}_${details.key}` + (pose ? `_${+pose.blink}_${pose.talk}_${pose.mood}` : ''));
   const hit = _portraitCache.get(key);
   if (hit) return hit;
 
@@ -4580,7 +4971,7 @@ export function getCharacterPortraitCanvas(entity, opts = null) {
   c.width = PS; c.height = PS;
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const { rgba } = renderPortraitSurface128(ap, dir, pose);
+  const { rgba } = renderPortraitSurface128(ap, dir, details, pose);
   ctx.putImageData(new ImageData(rgba, PS, PS), 0, 0);
 
   if (_portraitCache.size >= MAX_PORTRAIT_CACHE) {
@@ -4596,7 +4987,7 @@ export function getCharacterPortraitDataUrl(entity, opts = null) {
   if (typeof document === 'undefined') return '';
   const ap = ensureEntityAppearance(entity, opts);
   const dir = normalizeDir(opts?.dir || entity?.facingDir || 'south');
-  const key = makeKey(ap, `p128_${dir}`);
+  const key = makeKey(ap, `p128_${dir}_${characterDetails(entity).key}`);
   const hit = _portraitUrlCache.get(key);
   if (hit) return hit;
   const c = getCharacterPortraitCanvas(entity, { dir });
@@ -4865,17 +5256,17 @@ function getChibi64Metrics(P, wf) {
   const isKunlun = P.lin === 'juxiong';
   const isFem = P.isFem;
   const specMap = {
-    stocky:       { yOff:  4, hwSh: 12.4, hwWaist: 11.6, hwHem: 13.8, slR: 3.4, slLen: 11.0 },
-    willowy:      { yOff: -2, hwSh:  8.1, hwWaist:  5.7, hwHem: 10.2, slR: 1.9, slLen: 13.5 },
-    strongback:   { yOff: -1, hwSh: 13.8, hwWaist:  7.2, hwHem: 11.5, slR: 3.4, slLen: 14.0, athleticWrap: true },
-    slim:         { yOff: -1, hwSh:  9.0, hwWaist:  7.0, hwHem: 11.4, slR: 2.3, slLen: 12.5 },
-    balanced:     { yOff:  0, hwSh:  9.8, hwWaist:  7.8, hwHem: 12.2, slR: 2.5, slLen: 12.5 },
-    burly:        { yOff:  0, hwSh: 11.4, hwWaist:  9.4, hwHem: 13.4, slR: 2.9, slLen: 12.5 },
-    petite:       { yOff:  5, hwSh:  8.0, hwWaist:  6.0, hwHem: 10.4, slR: 2.2, slLen: 11.0 },
-    grand_robe:   { yOff:  0, hwSh: 10.4, hwWaist:  8.4, hwHem: 16.4, slR: 4.5, slLen: 15.0, grandSleeve: true },
-    agile_beast:  { yOff:  0, hwSh: 10.2, hwWaist:  7.4, hwHem: 11.4, slR: 2.4, slLen: 12.0, athleticWrap: true },
-    giant_ursine: { yOff: -2, hwSh: 13.7, hwWaist: 11.5, hwHem: 15.4, slR: 3.2, slLen: 13.0 },
-    mech_chassis: { yOff:  0, hwSh: 10.8, hwWaist:  8.4, hwHem: 12.6, slR: 2.6, slLen: 12.5, mechJoints: true },
+    stocky:       { yOff:  5, hwSh: 13.0, hwWaist: 13.6, hwHem: 15.8, slR: 3.8, slLen: 10.5, pace: 0.78 },
+    willowy:      { yOff: -4, hwSh:  7.6, hwWaist:  5.4, hwHem:  9.5, slR: 1.9, slLen: 15.5, pace: 1.19 },
+    strongback:   { yOff: -2, hwSh: 15.2, hwWaist:  7.0, hwHem: 10.8, slR: 3.5, slLen: 14.5, pace: 1.15, athleticWrap: true },
+    slim:         { yOff: -1, hwSh:  8.5, hwWaist:  6.6, hwHem: 11.3, slR: 2.3, slLen: 13.5, pace: 1.02 },
+    balanced:     { yOff:  0, hwSh: 10.0, hwWaist:  8.0, hwHem: 12.4, slR: 2.6, slLen: 12.5, pace: 1.00 },
+    burly:        { yOff:  0, hwSh: 12.8, hwWaist: 10.5, hwHem: 13.8, slR: 3.2, slLen: 13.5, pace: 0.95 },
+    petite:       { yOff:  7, hwSh:  7.6, hwWaist:  5.8, hwHem:  9.6, slR: 2.0, slLen: 10.0, pace: 0.83 },
+    grand_robe:   { yOff:  1, hwSh: 10.4, hwWaist:  8.8, hwHem: 18.0, slR: 5.0, slLen: 15.5, pace: 0.88, grandSleeve: true },
+    agile_beast:  { yOff:  2, hwSh: 10.7, hwWaist:  7.0, hwHem: 10.4, slR: 2.5, slLen: 11.5, pace: 1.24, athleticWrap: true },
+    giant_ursine: { yOff: -4, hwSh: 15.5, hwWaist: 12.7, hwHem: 16.5, slR: 4.0, slLen: 15.0, pace: 1.10 },
+    mech_chassis: { yOff: -1, hwSh: 11.8, hwWaist:  8.4, hwHem: 12.8, slR: 2.8, slLen: 13.0, pace: 0.97, mechJoints: true },
   };
   const m = { ...(specMap[bid] || specMap.balanced) };
   if (isKunlun) {
@@ -4887,31 +5278,42 @@ function getChibi64Metrics(P, wf) {
     m.hwWaist -= 0.7;
   }
 
+  if (P.stage < 0 || P.stage > 1) {
+    m.yOff += P.stage === 3 ? 2 : 1;
+    if (P.stage < 0) m.hwSh -= 0.7;
+    else m.pace *= P.stage === 3 ? 0.74 : 0.86;
+  }
   // 4 帧行走物理：0 站立 / 1 左步(+1px轻弹) / 2 过渡 / 3 右步(+1px轻弹)
   const w4 = wf & 3;
   const bob = (w4 === 1 || w4 === 3) ? -1 : 0;
-  const sway = w4 === 1 ? 1.8 : (w4 === 3 ? -1.8 : (w4 === 2 ? 0.5 : 0));
+  const sway = (w4 === 1 ? 1.8 : (w4 === 3 ? -1.8 : (w4 === 2 ? 0.5 : 0))) * m.pace;
 
   const fid = P.faceDef?.id || 'oval';
   const fMap = {
     oval:    { rx: 11.0, ry:  9.5, cheek: 0.70, jawPow: 1.75, nose: 1.5 },
     square:  { rx: 11.8, ry:  9.5, cheek: 0.94, jawPow: 3.45, nose: 1.8 },
-    sharp:   { rx: 10.8, ry: 10.1, cheek: 0.50, jawPow: 1.20, nose: 2.4 },
-    round:   { rx: 12.3, ry:  8.5, cheek: 0.82, jawPow: 2.10, nose: 1.0 },
-    gaunt:   { rx: 10.2, ry: 10.4, cheek: 0.48, jawPow: 1.65, nose: 2.6, gaunt: true },
+    sharp:   { rx: 10.7, ry: 10.6, cheek: 0.52, jawPow: 1.12, nose: 2.5 },
+    round:   { rx: 12.7, ry:  8.6, cheek: 0.95, jawPow: 2.20, nose: 1.0, flare: 0.64 },
+    gaunt:   { rx:  9.8, ry: 10.8, cheek: 0.42, jawPow: 1.65, nose: 2.8, gaunt: true },
     broad:   { rx: 13.2, ry:  9.8, cheek: 0.97, jawPow: 3.80, nose: 1.6 },
     heart:   { rx: 12.0, ry:  8.8, cheek: 0.58, jawPow: 1.18, nose: 1.3 },
-    long:    { rx: 10.2, ry: 11.3, cheek: 0.71, jawPow: 2.30, nose: 2.2 },
+    long:    { rx: 10.0, ry: 12.0, cheek: 0.71, jawPow: 2.50, nose: 2.2 },
     pear:    { rx: 11.5, ry:  9.6, cheek: 1.15, jawPow: 2.90, nose: 1.3, flare: 1.25 },
     diamond: { rx: 11.8, ry: 10.5, cheek: 0.44, jawPow: 1.20, nose: 2.1, flare: 0.8 },
   };
   const face = fMap[fid] || fMap.oval;
+  if (P.stage < 0) {
+    face.ry -= 0.3;
+    face.cheek += 0.12;
+  }
 
-  const headY = 27.5 + m.yOff + bob; // 头部球心（发顶 y≈13，下巴 y≈43！）
+  // 高冠、龙角和斗笠在迈步抬头时也保留画布余量。
+  const headY = Math.max(23.5, 27.5 + m.yOff + bob);
   const chinY = Math.round(headY + face.ry + 5.2);
   const bodyTop = chinY + 1;
-  const waistY = Math.min(58, bodyTop + 10);
-  const hemY = 69 + Math.round(bob * 0.5);
+  const waistY = Math.min(60, bodyTop + (m.yOff < -1 ? 12 : 10));
+  m.slLen = Math.min(m.slLen, (m.grandSleeve ? 59.5 : 62) - bodyTop);
+  const hemY = (m.grandSleeve ? 70 : m.athleticWrap ? 67 : 69) + bob;
   const bootY = 73;
 
   return {
@@ -4966,7 +5368,7 @@ function drawChibiLingyuWings64(B, P, M, dir) {
     // 贴合副羽团簇（无缝叠压主翼下方，形成饱满仙羽轮廓）
     B.curveCluster(
       [[bx, y0 + 2.4], [bx + side * 4.6, y0 + 1.4], [bx + side * 7.6, y0 - 0.8 + sway]],
-      k => [2.1 * (1 - k * 0.55) + 0.5, 1.8 * (1 - k * 0.52) + 0.4],
+      k => [2.5 * (1 - k * 0.48) + 0.5, 2.05 * (1 - k * 0.50) + 0.5],
       (x, y, u, v, k) => (k > 0.74 ? tip : (v < -0.2 ? feather.lt : (v > 0.35 ? feather.dk : feather.md))),
       C_ACC
     );
@@ -4978,14 +5380,15 @@ function drawChibiLingyuWings64(B, P, M, dir) {
 // ── 64×80 流云仙帛（平滑 S 形宽飘带，随步态滞后飘动！） ──
 function drawChibiSilkRibbon64(B, P, M, dir) {
   const { bodyTop, sway } = M;
+  const trailingEnd = Math.min(66, bodyTop + 20);
   const hi = '#f0fffd', mid = '#7ef2e2', dk = '#30a4a2';
   const CX = 31.5;
   if (dir === 'east' || dir === 'west') {
     const s = dir === 'east' ? 1 : -1;
     const xOf = dx => CX + s * dx;
     B.curveCluster(
-      [[xOf(5.5), bodyTop + 5], [xOf(-4), bodyTop - 1], [xOf(-15), bodyTop + 3], [xOf(-19) - s * sway * 0.7, bodyTop + 12], [xOf(-17) - s * sway, bodyTop + 20]],
-      k => [1.45 - k * 0.35, 1.35 - k * 0.3],
+      [[xOf(5.5), bodyTop + 5], [xOf(-4), bodyTop - 1], [xOf(-15), bodyTop + 3], [xOf(-19) - s * sway * 0.7, bodyTop + 12], [xOf(-17) - s * sway, trailingEnd]],
+      k => [2.5 - k * 0.7, 2.45 - k * 0.7],
       (x, y, u, v) => (v < -0.2 ? hi : (v > 0.35 ? dk : mid)),
       C_BACK
     );
@@ -4994,15 +5397,15 @@ function drawChibiSilkRibbon64(B, P, M, dir) {
   // 过肩月牙主弧
   B.curveCluster(
     [[11, bodyTop + 5], [19, bodyTop - 2], [CX, bodyTop - 4], [44, bodyTop - 2], [52, bodyTop + 5]],
-    [1.4, 1.4],
+    [2.0, 1.9],
     (x, y, u, v) => (v < -0.25 ? hi : (v > 0.35 ? dk : mid)),
     C_BACK
   );
   // 两侧滞后飘落衣带
   for (const side of [-1, 1]) {
     B.curveCluster(
-      [[CX + side * 20.5, bodyTop + 5], [CX + side * 22.5 + sway * 0.5, bodyTop + 12], [CX + side * 19.8 + sway, bodyTop + 19]],
-      k => [1.4 - k * 0.4, 1.4 - k * 0.3],
+      [[CX + side * 20.5, bodyTop + 5], [CX + side * 22.5 + sway * 0.5, bodyTop + 12], [CX + side * 19.8 + sway, trailingEnd - 1]],
+      k => [2.05 - k * 0.65, 2.0 - k * 0.65],
       (x, y, u, v) => (u * side < 0 ? hi : (v > 0.3 ? dk : mid)),
       C_BACK
     );
@@ -5059,7 +5462,7 @@ function drawChibiSleeveSouth64(B, P, M, side, isBack = false) {
   const faceSk = isJiou ? porcelain : sk;
   const handPal = isJiou ? bronze : (outDef.armor ? iron : faceSk);
 
-  const swingY = (w4 === 1 ? (side < 0 ? -2.4 : 2.4) : (w4 === 3 ? (side < 0 ? 2.4 : -2.4) : 0));
+  const swingY = M.pace * (w4 === 1 ? (side < 0 ? -2.4 : 2.4) : (w4 === 3 ? (side < 0 ? 2.4 : -2.4) : 0));
   const swingX = (w4 === 1 ? side * 0.9 : (w4 === 3 ? -side * 0.9 : 0));
   const x0 = CX + side * (hwSh - 0.6);
   const y0 = bodyTop + 2.4;
@@ -5110,9 +5513,9 @@ function drawChibiSleeveSide34_64(B, P, M, dir, isFarArm = false) {
   const faceSk = isJiou ? porcelain : sk;
   const handPal = isJiou ? bronze : (outDef.armor ? iron : faceSk);
   // 侧面双臂清晰前后层次：近臂居中于侧肩 (dx=-1.2) 垂落并大幅摆动，远臂自胸前缘 (dx=+5.2) 清晰前探
-  const swing = isFarArm
+  const swing = M.pace * (isFarArm
     ? (w4 === 1 ? 3.8 : (w4 === 3 ? -2.6 : 0.8))
-    : (w4 === 1 ? -4.2 : (w4 === 3 ? 4.4 : 0));
+    : (w4 === 1 ? -4.2 : (w4 === 3 ? 4.4 : 0)));
   const dx0 = isFarArm ? 5.2 : -1.2;
   const y0 = bodyTop + (isFarArm ? 2.2 : 2.5);
   const dx1 = dx0 + swing + (isFarArm ? 2.2 : 2.2);
@@ -5152,15 +5555,27 @@ function drawChibiBoots64(B, P, M, dir) {
   const { bootY, w4 } = M;
   const CX = 31.5;
   const bootPal = ramp(mix(robe.dk, '#252e40', 0.72), '#080b14', '#94a6c4');
+  // 短打、收腰衣装抬足时，靴筒从裙下连到鞋面。前后脚在侧视时有独立重心。
+  const shin = (foot, y, far) => {
+    const top = M.hemY - 3, bottom = Math.round(y);
+    for (let py = top; py <= bottom; ++py) {
+      const dx = (bottom - py) / (bottom - top) * (CX - foot) * 0.28;
+      const x = Math.round(foot + dx);
+      B.rect(x-2, py, 5, 1, far ? bootPal.dk : bootPal.md, C_BOOT);
+      if (!far) B.rect(x-2, py, 2, 1, py === bottom - 2 ? bootPal.lt : bootPal.b, C_BOOT);
+    }
+  };
   if (dir === 'east' || dir === 'west') {
     const s = dir === 'east' ? 1 : -1;
     const xOf = dx => CX + s * dx;
     // 侧面双脚清晰错位与大步迈进（朝前靴尖高光点亮朝向感！）
-    const farDx = w4 === 1 ? 5.6 : (w4 === 3 ? -4.0 : 3.6);
-    const nearDx = w4 === 1 ? -4.6 : (w4 === 3 ? 5.2 : -2.2);
+    const farDx = M.pace * (w4 === 1 ? 5.6 : (w4 === 3 ? -4.0 : 3.6));
+    const nearDx = M.pace * (w4 === 1 ? -4.6 : (w4 === 3 ? 5.2 : -2.2));
     const farY = bootY - 2.2 - (w4 === 1 ? 1.4 : 0);
     const nearY = bootY - 1.4 - (w4 === 3 ? 1.5 : 0);
+    shin(xOf(farDx), farY, true);
     B.ell(xOf(farDx), farY, 3.3, 2.0, (x, y, u, v) => (v > 0.45 ? '#0c101a' : bootPal.dk), C_BOOT);
+    shin(xOf(nearDx), nearY, false);
     B.ell(xOf(nearDx), nearY, 3.6, 2.2, (x, y, u, v) => (v > 0.45 ? '#0c101a' : (u * s > 0.2 && v < 0.15 ? bootPal.hi : (u * s < -0.35 ? bootPal.dk : bootPal.b))), C_BOOT);
     return;
   }
@@ -5170,8 +5585,9 @@ function drawChibiBoots64(B, P, M, dir) {
   const dxR = w4 === 3 ? -0.8 : 0;
   const baseY = dir === 'north' ? (bootY - 2.1) : (bootY - 1.6);
   for (const [side, dy, dx] of [[-1, dyL, dxL], [1, dyR, dxR]]) {
-    const cx = CX + side * 4.5 + dx;
+    const cx = CX + side * (4.5 + (M.hwWaist - 7.8) * 0.38) + dx;
     const cy = baseY + dy;
+    shin(cx, cy, dir === 'north');
     B.ell(cx + side * 0.4, cy, 3.0, dir === 'north' ? 1.9 : 2.2, (x, y, u, v) => {
       if (v > 0.45) return '#0c101a';
       if (dir === 'north') return u < -0.2 ? bootPal.b : bootPal.dk;
@@ -5481,7 +5897,7 @@ function drawChibiHeadSouth64(B, P, M) {
 
   // 3) 眉形锚点与双眼同步随步态移动。
   const browCol = isFem ? mix(hair.dk, faceSk.md, 0.25) : hair.xd;
-  const by = Math.round(headY + 2.5);
+  const by = Math.round(headY + (P.stage < 0 ? 1.5 : 2.5));
   const bid = browDef.id;
   if (BRUSH_STAMPS[bid]) {
     stampBrow(B, bid, by, browCol, i => 23 + i);
@@ -5516,6 +5932,7 @@ function drawChibiHeadSouth64(B, P, M) {
 
   // 4) 低眼位 6×6 手绘像素萌眸（ey = headY + 4.5，眼底距下巴仅 5px，瞬间显出萌系日漫 Q 感！）
   const ey = Math.round(headY + 4.5);
+  const gap = Math.sign(P.f.eyeGap);
   const irisHex = isJiou ? jiouIris : eyeColDef.hex;
   const lashCol = isFem ? '#1a1024' : '#100c1c';
   const pal = makeChibiEyePal(irisHex, lashCol, faceSk.b);
@@ -5527,13 +5944,13 @@ function drawChibiHeadSouth64(B, P, M) {
     for (let c = 0; c < pat[r].length; c++) {
       const ch = pat[r][c];
       // 左眼 (x=23..28) 原序，右眼 (x=35..40) 镜像但保持高光 H 恒在左上角！
-      if (ch !== '.') B.p(23 + c, ey + r, pal[ch], C_EYE);
+      if (ch !== '.') B.p(23 + c - gap, ey + r, pal[ch], C_EYE);
       const mr = pat[r][5 - c];
       if (mr !== '.') {
         let rCol = pal[mr];
         // 统一左上受光：右眼把 H 放在 c=1..2 偏左位置
         if (eid !== 'zen' && eid !== 'crescent' && eid !== 'fierce' && r === 2 && c === 1) rCol = '#ffffff';
-        B.p(35 + c, ey + r, rCol, C_EYE);
+        B.p(35 + c + gap, ey + r, rCol, C_EYE);
       }
     }
   }
@@ -5554,7 +5971,8 @@ function drawChibiHeadSouth64(B, P, M) {
       if (mood === 'smile') B.p(29, my - 1, lip, C_SKIN);
       B.rect(31, my + 1, 2, 1, faceSk.hi, C_SKIN);
     } else if (mood === 'soft') B.rect(31, my + 1, 2, 1, faceSk.blush, C_SKIN);
-    if (P.f.bridge >= 2) B.rect(31, ey + 5, 2, 1, faceSk.md, C_SKIN);
+    if (P.f.bridge >= 2) B.rect(31, ey + 5, P.f.bridge === 2 ? 3 : 2, 1, faceSk.dk, C_SKIN, 0.68);
+    if (P.f.bridge & 1) B.rect(31, ey + 3, 1, 2, faceSk.hi, C_SKIN);
   }
 
   // 5) 灵裔专属面部灵印 / 暗金半面甲
@@ -5593,13 +6011,8 @@ function drawChibiHeadSouth64(B, P, M) {
   // 6) 面部特征（下颌胡须/刀疤/泪痣/面巾/战纹/灵纹/青茬）
   if (feat.id === 'cheek_scar' && !isXuanjia) B.line(23, ey + 4, 27, ey + 8, '#9f1239', C_ACC);
   else if (feat.id === 'tear_mole') B.rect(39, ey + 5, 2, 1, '#241820', C_ACC);
-  else if (!isXuanjia && feat.id === 'goatee') B.rect(30, ey + 8, 4, 5, hair.b, C_HAIRF);
-  else if (!isXuanjia && (feat.id === 'full_beard' || feat.id === 'sage_whiskers')) {
-    const endY = feat.id === 'sage_whiskers' ? chinY + 9 : chinY + 2;
-    for (let y = ey + 7; y <= endY; y++) {
-      const hw = Math.max(2, 6.2 - (y - (ey + 7)) * 0.35);
-      for (let x = Math.round(CX - hw); x <= Math.round(CX + hw); x++) B.p(x, y, x > 33 ? hair.dk : hair.b, C_HAIRF);
-    }
+  else if (!isXuanjia && ['goatee','full_beard','sage_whiskers'].includes(feat.id)) {
+    drawFrontBeard(B, P, M);
   } else if (feat.id === 'eyepatch') {
     B.rect(22, ey, 7, 5, '#181824', C_ACC); B.line(20, ey - 1, 43, ey + 3, '#27273a', C_ACC);
   } else if (!isXuanjia && feat.id === 'veil') {
@@ -5782,14 +6195,14 @@ function drawChibiHeadgearSouth64(B, P, M) {
 
   if (tb === 'hat_cone') {
     const bamboo = ramp('#c89c54', '#38200a', '#fff0be');
-    const topY = Math.round(headY - 22), rimY = Math.round(headY - 8);
+    const topY = Math.max(3, Math.round(headY - 22)), rimY = Math.round(headY - 8);
     for (let y = topY; y <= rimY; y++) {
       const k = (y - topY) / Math.max(1, rimY - topY);
       const hw = Math.round(3.0 + Math.pow(k, 0.88) * 23.0);
       for (let x = Math.round(CX - hw); x <= Math.round(CX + hw); x++) {
         const ex = (x - CX) / Math.max(1, hw);
         let c = ex < -0.35 ? bamboo.lt : (ex > 0.35 ? bamboo.dk : bamboo.b);
-        if (Math.abs(((ex * 6 + 6) % 1) - 0.5) < 0.09 && k > 0.2) c = bamboo.md;
+        if (k > 0.18 && Math.abs(ex * 3.5 - Math.round(ex * 3.5)) < 0.14) c = ex > 0.35 ? bamboo.xd : bamboo.md;
         if (y === rimY) c = GOLD.hi;
         B.p(x, y, c, C_HAT);
       }
@@ -5926,6 +6339,7 @@ function drawChibiSouth64(B, P, wf, wKind) {
   }
   if (isLingyu) drawChibiSilkRibbon64(B, P, M, 'south');
   drawChibiTail64(B, P, M, 'south');
+  drawTradeKit(B, P, 'south', P.kit, M);
   if (hairDef.backLen >= 3 && tb !== 'band' && tb !== 'short') {
     const endY = hairDef.backLen >= 4 ? hemY - 5 : waistY + 4;
     for (let y = Math.round(headY + 4); y <= endY; y++) {
@@ -6177,7 +6591,7 @@ function drawChibiEyesSide34_64(B, eyeDef, pal, isFem, ey, s) {
 function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
   const { isFem, lin, sk, hairDef, hair, browDef, eyeDef, eyeColDef, eyeGlint, jiouIris, feat, outDef, robe, trim, inner, iron, maskIron, cape, bronze, foxFur, tigerFur, snowFur, horn, plume, porcelain } = P;
   const M = getChibi64Metrics(P, wf);
-  const { headY, chinY, bodyTop, waistY, hemY, hwSh, w4, sway, face } = M;
+  const { headY, chinY, bodyTop, waistY, hemY, hwSh, hwWaist, w4, sway, face } = M;
   const CX = 31.5;
   const s = dir === 'east' ? 1 : -1;
   const xOf = dx => CX + s * dx;
@@ -6185,7 +6599,7 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
   const isXuanjia = lin === 'xuanjia', isKunlun = lin === 'juxiong', isJiou = lin === 'jiou', isLingyu = lin === 'lingyu';
   const isCowl = tb === 'cowl', isHat = tb === 'hat_cone', isShaved = tb === 'band', isShortCrop = tb === 'short';
   const faceSk = isJiou ? porcelain : sk;
-  const wAdd = Math.max(0, (hwSh - 9.8) * 0.45);
+  const wAdd = (hwSh - 9.8) * 0.42 + (hwWaist - 7.8) * 0.28;
   const charRightIsNear = dir === 'east';
 
   // 1) 背后披风 / 流云仙帛 / 蓬松灵尾 / 远侧前探广袖 / 侧面错位双靴
@@ -6201,6 +6615,7 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
   }
   if (isLingyu) drawChibiSilkRibbon64(B, P, M, dir);
   drawChibiTail64(B, P, M, dir);
+  drawTradeKit(B, P, dir, P.kit, M);
   drawChibiSleeveSide34_64(B, P, M, dir, true);
   drawChibiBoots64(B, P, M, dir);
 
@@ -6249,7 +6664,8 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
     const t = y - bodyTop, k = Math.min(1, t / Math.max(1, waistY - bodyTop));
     const sh = t < 3 ? Math.pow(t / 3, 0.55) : 1;
     const dxL = -(6.2 + wAdd) * sh + k * 0.8;
-    const dxR = (6.8 + wAdd) * sh - k * 0.8;
+    const belly = Math.max(0, hwWaist - 9) * 0.55 * Math.sin(k * Math.PI);
+    const dxR = (6.8 + wAdd) * sh - k * 0.8 + belly;
     const xA = Math.round(xOf(dxL)), xB = Math.round(xOf(dxR));
     const lo = Math.min(xA, xB), hi = Math.max(xA, xB);
     for (let x = lo; x <= hi; x++) {
@@ -6273,7 +6689,7 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
       B.p(x, y, c, tag);
     }
   }
-  const strideOpen = (w4 === 1 || w4 === 3) ? 2.8 : 0.9;
+  const strideOpen = (w4 === 1 || w4 === 3 ? 2.8 * M.pace : 0.9) + (M.hwHem - 12.4) * 0.4;
   for (let y = waistY + 1; y <= hemY; y++) {
     const k = (y - waistY) / Math.max(1, hemY - waistY);
     const dxL = -(5.6 + wAdd * 0.5) - (3.4 + strideOpen) * k;
@@ -6322,7 +6738,7 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
 
   // 4) 日系/国风萌系 Q 版横颜侧脸轮廓（圆润 1:1 颅形 + 精致 1.5px 俏鼻尖 + 柔圆下巴 + 居中耳位！）
   const faceCY = headY + 4.8;
-  const profileWidth = (face.rx - 11) * 0.43;
+  const profileWidth = (face.rx - 11) * 0.61;
   const fRy = face.ry + 0.3;
   for (let y = Math.floor(faceCY - fRy - 1); y <= Math.ceil(chinY); y++) {
     const v = (y - faceCY) / fRy;
@@ -6594,7 +7010,7 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
 
   if (isHat) {
     const bamboo = ramp('#c89c54', '#38200a', '#fff0be');
-    const topY = Math.round(headY - 22), rimY = Math.round(headY - 8);
+    const topY = Math.max(3, Math.round(headY - 22)), rimY = Math.round(headY - 8);
     const hx = xOf(-1.6);
     for (let y = topY; y <= rimY; y++) {
       const k = (y - topY) / Math.max(1, rimY - topY), hw = Math.round(3 + Math.pow(k, 0.88) * 22);
@@ -6932,6 +7348,7 @@ function drawChibiNorth64(B, P, wf, wKind) {
     B.ell(CX, bodyTop + 7, 1.9, 1.9, jiouIris, C_ACC); B.p(31, bodyTop + 6, '#ffffff', C_ACC);
   }
   drawChibiTail64(B, P, M, 'north');
+  drawTradeKit(B, P, 'north', P.kit, M);
 }
 
 // ── 64×80 像素艺术精修后处理：分部折痕 + 额前发影 + 左上暖光 + 色相偏移选色外描边 (Sel-Out) ──
@@ -6986,8 +7403,8 @@ function finishChibi64x80(B, P) {
     // 侧脸用分段天光平衡发帘的投影；明暗带按屏幕坐标固定，随朝向保持一致。
     if (tags[idx] !== C_EYE) {
       const fall = x * 0.6 + y * 0.7;
-      if (fall < 35) blendPx(idx, warm, fall < 27 ? 0.17 : 0.065);
-      else if (fall > 45) blendPx(idx, deepAnchor, fall > 60 ? 0.16 : 0.08);
+      if (fall < 35) blendPx(idx, warm, fall < 27 ? 0.23 : 0.09);
+      else if (fall > 45) blendPx(idx, deepAnchor, fall > 60 ? 0.20 : 0.11);
     }
     if (eL || (eU && (x === 0 || y === 0 || src[(idx - w - 1) * 4 + 3] < 20))) {
       blendPx(idx, rimCol, 0.40);
@@ -7020,15 +7437,21 @@ function finishChibi64x80(B, P) {
   }
 }
 
-function renderChibiSurface64x80(ap, wf, dir, wKind) {
+function renderChibiSurface64x80(ap, wf, dir, wKind, details) {
   const P = buildPortraitPack(ap);
+  P.stage = details.stage;
+  P.kit = details.kit;
   const d = normalizeDir(dir);
   const w4 = wf ? (wf & 3) : 0;
   const B = new ChibiCanvas64(MAP_SPRITE_W, MAP_SPRITE_H);
   if (d === 'north') drawChibiNorth64(B, P, w4, wKind);
   else if (d === 'east' || d === 'west') drawChibiSide34_64(B, P, w4, wKind, d);
   else drawChibiSouth64(B, P, w4, wKind);
-  if (ORNAMENTS.has(P.hairDef.id)) drawHeadOrnament(B, P, d, getChibi64Metrics(P, w4));
+  if (P.stage || ORNAMENTS.has(P.hairDef.id)) {
+    const M = getChibi64Metrics(P, w4);
+    drawAgeMarks(B, P, d, M);
+    drawHeadOrnament(B, P, d, M);
+  }
   finishChibi64x80(B, P);
   const surface = B.surface;
   for (let i = 0; i < surface.len; i++) {
@@ -7050,7 +7473,8 @@ export function getCharacterMapSprite(entity, walkFrame = 0, opts = null) {
   const wf = walkFrame ? (walkFrame & 3) : 0;
   const dir = normalizeDir(opts?.dir || entity?.facingDir || 'south');
   const wKind = opts?.weaponKind || resolveWeaponVisualKind(entity);
-  const cacheKey = makeKey(ap, `m64x80_${wf}_${dir}_${wKind}`);
+  const details = characterDetails(entity);
+  const cacheKey = makeKey(ap, `m64x80_${wf}_${dir}_${wKind}_${details.key}`);
   const hit = _mapSpriteCache.get(cacheKey);
   if (hit) return hit;
 
@@ -7061,7 +7485,7 @@ export function getCharacterMapSprite(entity, walkFrame = 0, opts = null) {
   c.hdScale = 2;
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const { rgba } = renderChibiSurface64x80(ap, wf, dir, wKind);
+  const { rgba } = renderChibiSurface64x80(ap, wf, dir, wKind, details);
   ctx.putImageData(new ImageData(rgba, W, H), 0, 0);
 
   if (_mapSpriteCache.size >= MAX_MAP_CACHE) {
@@ -7085,9 +7509,9 @@ export function renderAppearanceSurface(entity, kind = 'portrait', dir = 'south'
   if (kind === 'map') {
     const wf = walkFrame ? (walkFrame & 3) : 0;
     const wKind = resolveWeaponVisualKind(entity);
-    return renderChibiSurface64x80(ap, wf, d, wKind);
+    return renderChibiSurface64x80(ap, wf, d, wKind, characterDetails(entity));
   }
-  return renderPortraitSurface128(ap, d);
+  return renderPortraitSurface128(ap, d, characterDetails(entity));
 }
 
 // =========================================================================

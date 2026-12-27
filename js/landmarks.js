@@ -8,7 +8,9 @@
 import { TILE_SIZE, REALMS } from './config.js';
 import { createDisciple, createEnemy } from './entities.js';
 import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
-import { drawFoundation, drawStations, workPanel, operationLabel } from './wonderScene.js';
+import { wonderMonument } from './wonderArt.js';
+import { overlapsTown } from './townBounds.js';
+import { drawFoundation, drawStations, drawRailway, workPanel, operationLabel } from './wonderScene.js';
 import { WORKS, siteActor, instrumentHere, workAt, nextInstrument, runWorkshop } from './wonderWorkshop.js';
 import * as World from './world.js';
 import {
@@ -166,90 +168,6 @@ function softShadow(g, cx, cy, rx, ry, color = 'rgba(8,10,14,0.30)') {
 }
 
 // ============================== 奇观像素画 ==============================
-
-// 1) 千年灵桃古树 (64×64)
-function buildPeachTree() {
-  const [c, g] = mk(64, 64);
-  const r = rng(1101);
-  softShadow(g, 32, 59, 27, 4.5);
-
-  // 盘根虬结
-  const bark = (x, y) => { const v = r(); return v < 0.15 ? '#3a2214' : v < 0.55 ? '#6b4329' : '#7d5133'; };
-  line(g, 29, 56, 17, 61, bark, 3);
-  line(g, 35, 56, 47, 61, bark, 3);
-  line(g, 31, 57, 25, 62, bark, 2);
-  line(g, 33, 57, 39, 62, bark, 2);
-
-  // 古树主干（基部宽、蜿蜒向上）
-  for (let y = 30; y <= 59; y++) {
-    const hw = 3.2 + (y - 30) * 0.17;
-    const cx = 32 + Math.sin(y * 0.24) * 1.6;
-    for (let x = Math.floor(cx - hw); x <= Math.ceil(cx + hw); x++) {
-      const t = (x - (cx - hw)) / (2 * hw);
-      let col = t < 0.22 ? '#9a6a45' : t < 0.68 ? '#6b4329' : '#432818';
-      if (r() < 0.13) col = '#2f1b10';
-      px(g, x, y, col);
-    }
-  }
-  // 树洞与年轮疤
-  ellipse(g, 31, 47, 1.6, 2.4, '#1c0f08');
-  px(g, 34, 40, '#2f1b10'); px(g, 34, 41, '#2f1b10'); px(g, 29, 37, '#9a6a45');
-
-  // 枝桠
-  const branch = (x, y) => (r() < 0.3 ? '#432818' : '#6b4329');
-  line(g, 31, 38, 15, 26, branch, 3);
-  line(g, 33, 36, 49, 24, branch, 3);
-  line(g, 32, 34, 30, 16, branch, 2);
-  line(g, 22, 31, 12, 33, branch, 2);
-  line(g, 42, 30, 53, 32, branch, 2);
-
-  // 粉霞树冠（后层暗 → 前层亮，左上受光）
-  const blobs = [
-    [32, 24, 15, 11, -0.25], [15, 28, 10, 8, -0.15], [49, 28, 10, 8, -0.15],
-    [22, 16, 11, 9, 0.05], [42, 16, 11, 9, 0.05], [32, 11, 11, 8, 0.15],
-    [20, 30, 8, 6, 0.0], [44, 31, 8, 6, 0.0], [32, 30, 10, 6, 0.08],
-  ];
-  for (const [bx, by, rx, ry, bias] of blobs) {
-    ellipse(g, bx, by, rx, ry, (x, y, nx, ny) => {
-      const l = -(nx * 0.55 + ny * 0.85) * 0.6 + bias + (r() - 0.5) * 0.35;
-      if (l > 0.5) return '#fde2ef';
-      if (l > 0.18) return '#f9a8d4';
-      if (l > -0.22) return '#f472b6';
-      if (l > -0.55) return '#db2777';
-      return '#9d174d';
-    });
-  }
-  // 桃花簇（五瓣小花）
-  for (let i = 0; i < 46; i++) {
-    const b = blobs[Math.floor(r() * blobs.length)];
-    const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.85;
-    const x = Math.round(b[0] + Math.cos(a) * b[2] * rr);
-    const y = Math.round(b[1] + Math.sin(a) * b[3] * rr);
-    const petal = r() < 0.5 ? '#fff0f6' : '#fecdd3';
-    px(g, x - 1, y, petal); px(g, x + 1, y, petal); px(g, x, y - 1, petal); px(g, x, y + 1, petal);
-    px(g, x, y, '#facc15');
-  }
-
-  outline(c, '#2a0f1a');
-
-  // 红绸祈愿带（描边之后绘制，保持轻盈）
-  const ribbons = [[13, 34, 8], [22, 37, 9], [41, 37, 8], [51, 33, 7], [30, 36, 6]];
-  for (const [rx, ry, len] of ribbons) {
-    px(g, rx, ry - 1, '#facc15'); px(g, rx + 1, ry - 1, '#e9c46a');
-    for (let k = 0; k < len; k++) {
-      const wob = Math.round(Math.sin(k * 0.9 + rx) * 0.8);
-      px(g, rx + wob, ry + k, '#f87171');
-      px(g, rx + 1 + wob, ry + k, k > len - 3 ? '#991b1b' : '#dc2626');
-    }
-    rect(g, rx - 1 + Math.round(Math.sin(len * 0.9 + rx) * 0.8), ry + len, 3, 2, '#fde68a');
-  }
-  // 落英缤纷满地
-  for (let i = 0; i < 34; i++) {
-    const a = r() * Math.PI * 2, rr = Math.sqrt(r());
-    px(g, 32 + Math.cos(a) * 24 * rr, 59 + Math.sin(a) * 3.6 * rr, r() < 0.5 ? '#f9a8d4' : '#fbcfe8');
-  }
-  return { canvas: c, w: 64, h: 64 };
-}
 
 // 2) 上古青铜剑冢 (64×64)
 function buildSwordTomb() {
@@ -446,98 +364,6 @@ function buildJadePavilion() {
     px(g, lx, ly + 6, '#facc15');
   }
   return { canvas: c, w: 80, h: 56, lanterns: lanterns.map(([x, y]) => [x, y + 3]) };
-}
-
-// 4) 旧世高铁残桥 (80×56)
-function buildRailOverpass() {
-  const [c, g] = mk(80, 56);
-  const r = rng(4404);
-  softShadow(g, 34, 53, 34, 3.5);
-
-  // 承台立柱
-  const pillar = (x0) => {
-    for (let y = 25; y <= 54; y++) {
-      for (let x = x0; x < x0 + 10; x++) {
-        const t = (x - x0) / 9;
-        let col = t < 0.2 ? '#c4c9cf' : t < 0.75 ? '#9ca3af' : '#6b7280';
-        if (r() < 0.06) col = '#57534e';
-        px(g, x, y, col);
-      }
-    }
-    for (let k = 0; k < 4; k++) { const sx = x0 + 1 + Math.floor(r() * 8); rect(g, sx, 26, 1, 4 + Math.floor(r() * 10), '#78716c'); }
-    line(g, x0 + 3, 34, x0 + 6, 39, '#4b5563'); line(g, x0 + 6, 39, x0 + 4, 44, '#4b5563');
-    for (let x = x0; x < x0 + 10; x++) { if (r() < 0.6) px(g, x, 54, '#4d7c0f'); if (r() < 0.35) px(g, x, 53, '#65a30d'); }
-  };
-  pillar(9); pillar(41);
-
-  // 桥面（右端断裂 + 外露钢筋）
-  for (let y = 18; y <= 25; y++) {
-    const end = 58 + Math.floor(r() * 5) - (y > 22 ? 2 : 0);
-    for (let x = 0; x <= end; x++) {
-      let col = y === 18 ? '#e4e4e7' : y === 25 ? '#52525b' : y === 24 ? '#71717a' : '#a1a1aa';
-      if (y > 18 && y < 24 && x % 10 === 0) col = '#71717a';
-      if (r() < 0.04) col = '#78716c';
-      px(g, x, y, col);
-    }
-  }
-  line(g, 60, 20, 67, 16, '#9a3412'); line(g, 59, 23, 66, 25, '#b45309'); line(g, 61, 21, 69, 21, '#9a3412');
-  px(g, 67, 16, '#c2410c'); px(g, 69, 21, '#c2410c');
-
-  // 坍落的高速列车车厢（流线车头在左）
-  for (let y = 5; y <= 17; y++) {
-    const t = (y - 5) / 12;
-    const left = 3 + Math.round(15 * (1 - t) * (1 - t));
-    for (let x = left; x <= 55; x++) {
-      let col;
-      if (y === 5 || x === left) col = '#f8fafc';
-      else if (y <= 11) col = '#e5e7eb';
-      else if (y <= 15) col = '#cbd5e1';
-      else col = '#94a3b8';
-      if (y === 13 || y === 14) col = y === 13 ? '#22d3ee' : '#0891b2';
-      if (r() < 0.05) col = r() < 0.5 ? '#b45309' : '#9a3412';
-      px(g, x, y, col);
-    }
-  }
-  // 驾驶舱风挡
-  for (let y = 7; y <= 10; y++) { const t = (y - 5) / 12; const left = 3 + Math.round(15 * (1 - t) * (1 - t)); rect(g, left + 1, y, 5, 1, '#1e293b'); }
-  px(g, 13, 7, '#7dd3fc'); px(g, 12, 8, '#bae6fd');
-  // 车窗（部分破碎）+ 锈迹流淌
-  for (let wx = 22; wx <= 50; wx += 6) {
-    rect(g, wx, 8, 4, 3, '#1e293b');
-    if (r() < 0.6) px(g, wx, 8, '#7dd3fc');
-    if (r() < 0.35) { px(g, wx + 3, 10, '#e5e7eb'); px(g, wx + 2, 9, '#475569'); }
-    if (r() < 0.7) rect(g, wx + 1 + Math.floor(r() * 2), 11, 1, 2 + Math.floor(r() * 3), '#b45309');
-  }
-  // 车顶苔痕 + 转向架
-  for (let x = 12; x <= 55; x++) if (r() < 0.3) px(g, x, 5, '#4d7c0f');
-  rect(g, 12, 17, 8, 1, '#27272a'); rect(g, 42, 17, 8, 1, '#27272a');
-  // 尾端断裂风挡
-  rect(g, 55, 6, 2, 11, '#475569'); px(g, 57, 9, '#334155'); px(g, 57, 12, '#334155');
-
-  // 藤蔓垂落
-  for (let i = 0; i < 16; i++) {
-    const vx = 2 + Math.floor(r() * 56);
-    const len = 3 + Math.floor(r() * 11);
-    for (let k = 0; k < len; k++) {
-      px(g, vx + (k % 4 === 3 ? 1 : 0), 26 + k, k % 3 === 0 ? '#65a30d' : '#3f7d32');
-    }
-    px(g, vx + 1, 26 + len, '#84cc16');
-  }
-
-  // 旧世全息广告牌
-  rect(g, 66, 37, 3, 18, '#52525b'); rect(g, 66, 37, 1, 18, '#71717a');
-  rect(g, 57, 24, 23, 14, '#3f3f46');
-  rect(g, 58, 25, 21, 12, '#0b1220');
-  rect(g, 57, 24, 23, 1, '#71717a');
-  // 暗淡残字（底稿）
-  const glyphs = [[60, 27], [64, 27], [68, 27], [72, 27], [60, 32], [64, 32], [70, 32]];
-  for (const [gx, gy] of glyphs) for (let k = 0; k < 6; k++) px(g, gx + Math.floor(r() * 3), gy + Math.floor(r() * 3), '#155e75');
-
-  // 地面瓦砾
-  for (let i = 0; i < 14; i++) rect(g, r() * 76, 51 + r() * 4, 1 + Math.floor(r() * 3), 1 + Math.floor(r() * 2), r() < 0.5 ? '#78716c' : '#a8a29e');
-
-  outline(c, '#111318');
-  return { canvas: c, w: 80, h: 56, board: { x: 58, y: 25, w: 21, h: 12 }, rebar: [[67, 16], [69, 21], [66, 25]] };
 }
 
 // 5) 昆仑寒玉冰晶柱 (64×72)
@@ -781,16 +607,17 @@ function buildNpcFallback(kind) {
 
 const _spriteCache = {};
 const BUILDERS = {
-  peach_tree: buildPeachTree,
+  peach_tree: () => wonderMonument('peach_tree'),
   sword_tomb: buildSwordTomb,
   jade_pavilion: buildJadePavilion,
-  rail_overpass: buildRailOverpass,
+  rail_overpass: () => wonderMonument('rail_overpass'),
   frost_monolith: buildFrostMonolith,
   volcano_forge: buildVolcanoForge,
   abyss_stele: buildAbyssStele,
 };
 
-export function getLandmarkSprite(id) {
+export function getLandmarkSprite(id,restored=false) {
+  if (restored && (id==='rail_overpass' || id==='peach_tree') && typeof document!=='undefined') return wonderMonument(id,true);
   if (_spriteCache[id]) return _spriteCache[id];
   const b = BUILDERS[id];
   if (!b || typeof document === 'undefined') return null;
@@ -828,7 +655,7 @@ export const LANDMARK_DEFS = [
   },
   {
     id: 'rail_overpass', name: '旧世高铁残桥', icon: '桥', biome: 'ruins', pref: [19, -9],
-    blurb: '崩塌前的高速铁路高架，一节锈蚀车厢仍横卧桥上，广告牌忽明忽灭。',
+    blurb: '旧路上方悬着半截斜拉桥。矿、粮、药、客四节车厢都在等道岔复位。',
     tagColor: '#38f9d7', glow: '56,249,215',
     npc: { portraitKey: 'lin_shuang', spriteKey: 'engineer_girl', name: '旧世机甲工匠·林霜', title: '旧世高铁机甲维修班', sealText: '天工', ox: -50, oy: 8, aura: '56,249,215' },
   },
@@ -992,6 +819,8 @@ function _siteOk(world, def, tx, ty, placed, relaxed=false) {
   const W = world.width, H = world.height;
   const fp = footprintOf(def.id, tx, ty);
   if (fp.x0 < 1 || fp.y0 < 1 || fp.x1 >= W - 1 || fp.y1 >= H - 1) return false;
+  const radius=def.id==='rail_overpass'?5:Math.max(2,tx-fp.x0);
+  if (overlapsTown(tx-radius-world.spawnX,fp.y0-world.spawnY,tx+radius-world.spawnX,ty+3-world.spawnY)) return false;
   for (const [dx,dy,rx,ry] of WILD_SITES) {
     if (Math.abs(tx-world.spawnX-dx)<=rx+2 && Math.abs(ty-world.spawnY-dy)<=ry+2) return false;
   }
@@ -1041,13 +870,25 @@ function approachProtected(t) {
 }
 
 // 按天然阻挡数分层寻路，只给孤岛补桥面或山口。只检查初始地表，不请求新区块，不穿玩家造物。
-function connectSites(world,list) {
-  const w=world.width,h=world.height,sx=world.spawnX,sy=world.spawnY;
-  if (![w,h,sx,sy].every(Number.isInteger) || w*h>65536 || sx<0 || sy<0 || sx>=w || sy>=h) return;
-  const targets=new Set(list.filter(lm=>lm && DEF_BY_ID[lm.id] && lm.tx>0 && lm.tx<w-1 && lm.ty>0 && lm.ty<h-1)
-    .map(lm=>lm.ty*w+lm.tx));
+// 城墙可能封住原路径。只穿过无主的天然障碍，不挪动已落地的城墙、玩家设施和奇观。
+export function reconnectLandmarkPaths(world) {
+  if (Array.isArray(world?.towns)) connectSites(world,world.landmarks||[],world.towns);
+}
+
+function connectSites(world,list,towns=[]) {
+  const sx=world.spawnX,sy=world.spawnY;
+  const left=Math.min(0,...towns.map(t=>t.cx-t.halfW-3));
+  const top=Math.min(0,...towns.map(t=>t.cy-t.halfH-3));
+  const w=Math.max(world.width,...towns.map(t=>t.cx+t.halfW+4))-left;
+  const h=Math.max(world.height,...towns.map(t=>t.cy+t.halfH+4))-top;
+  if (![w,h,sx,sy].every(Number.isInteger) || w*h>65536 || sx<left || sy<top || sx>=w+left || sy>=h+top) return;
+  const index=(x,y)=>(y-top)*w+x-left;
+  const at=n=>World.getTile(world,n%w+left,Math.floor(n/w)+top,false);
+  const targets=new Set(list.filter(lm=>lm && DEF_BY_ID[lm.id] && lm.tx>0 && lm.tx<world.width-1 && lm.ty>0 && lm.ty<world.height-1)
+    .map(lm=>index(lm.tx,lm.ty)));
+  for (const t of towns) targets.add(index(t.cx+1,t.cy+1));
   const from=new Int32Array(w*h).fill(-1);
-  let frontier=[sy*w+sx];
+  let frontier=[index(sx,sy)];
   from[frontier[0]]=-2;
   for (let cost=0;cost<=12 && frontier.length && targets.size;cost++) {
     const next=[];
@@ -1055,16 +896,17 @@ function connectSites(world,list) {
       const a=frontier[i],x=a%w;
       if (targets.delete(a) && cost) {
         for (let k=a;k>=0;k=from[k]) {
-          const t=_getTileAt(world,k%w,Math.floor(k/w));
+          const t=at(k);
           if (approachProtected(t) || !World.isTileSolid(t)) continue;
           if (t.ground==='water') { t.ground='stone_floor'; t.isBridge=true; }
           else if (t.rock || t.resource?.isMountainRock) { _clearTileRock(t); t.isMountainPass=true; }
           else if (t.resource) t.resource=null;
+          if (towns.length) World.markTileDirty(world,t);
         }
       }
       for (const b of [x?a-1:-1,x<w-1?a+1:-1,a-w,a+w]) {
         if (b<0 || b>=from.length || from[b]!==-1) continue;
-        const t=_getTileAt(world,b%w,Math.floor(b/w));
+        const t=at(b);
         if (!t) continue;
         if (World.isTileSolid(t)) {
           if (approachProtected(t) || t.ruin || !(t.ground==='water'||t.rock||t.resource)) continue;
@@ -1318,23 +1160,6 @@ function drawPixelRipple(ctx, cx, cy, rx, ry, color, alpha) {
   ctx.restore();
 }
 
-function drawPixelLightning(ctx, x0, y0, x1, y1, seed, color) {
-  const mx1 = x0 + (x1 - x0) * 0.35 + (h1(seed * 3.1) - 0.5) * 10;
-  const my1 = y0 + (y1 - y0) * 0.35 + (h1(seed * 5.7) - 0.5) * 8;
-  const mx2 = x0 + (x1 - x0) * 0.70 + (h1(seed * 7.3) - 0.5) * 10;
-  const my2 = y0 + (y1 - y0) * 0.70 + (h1(seed * 9.1) - 0.5) * 8;
-  const pts = [[x0, y0], [mx1, my1], [mx2, my2], [x1, y1]];
-  ctx.fillStyle = color;
-  for (let s = 0; s < pts.length - 1; s++) {
-    const [ax, ay] = pts[s], [bx, by] = pts[s + 1];
-    const n = Math.max(3, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
-    for (let k = 0; k <= n; k++) {
-      const t = k / n;
-      ctx.fillRect(Math.floor(ax + (bx - ax) * t), Math.floor(ay + (by - ay) * t), 2, 2);
-    }
-  }
-}
-
 function drawDiamondCrystal(ctx, x, y, size, color, coreColor) {
   const X = Math.floor(x), Y = Math.floor(y);
   ctx.fillStyle = color;
@@ -1511,88 +1336,6 @@ function drawFx(ctx, lm, spr, ox, oy, elapsed) {
       glow(ctx, x, y, 8, i % 2 === 0 ? '190,242,100' : '94,234,212', a * 0.46);
       ctx.fillStyle = i % 2 === 0 ? `rgba(236,252,203,${a.toFixed(2)})` : `rgba(165,243,252,${a.toFixed(2)})`;
       ctx.fillRect(Math.floor(x), Math.floor(y), 2, 2);
-    }
-  } else if (id === 'rail_overpass') {
-    const b = spr.board;
-    // 桥头破损霓虹灯牌高频微闪 + 偶发故障熄灭与色差撕裂
-    const fastTick = Math.floor(elapsed * 22);
-    const hf = h1(fastTick + seed);
-    const burstCycle = (elapsed * 0.65 + h1(seed + 9)) % 2.4;
-    const inGlitchBurst = burstCycle < 0.38;
-    const on = inGlitchBurst ? hf > 0.42 : hf > 0.08;
-
-    if (b) {
-      const bx = ox + b.x * S, by = oy + b.y * S;
-      const bw = b.w * S, bh = b.h * S;
-      if (on) {
-        const intensity = inGlitchBurst ? (0.45 + hf * 0.55) : (0.85 + 0.15 * Math.sin(elapsed * 28));
-        glow(ctx, bx + bw * 0.5, by + bh * 0.5, 52, '56,249,215', 0.25 * intensity);
-        // 桥下霓虹余光映射
-        glow(ctx, bx + bw * 0.5, oy + H - 6, 36, '34,211,238', 0.10 * intensity);
-
-        const jitterX = inGlitchBurst && hf > 0.72 ? (hf > 0.86 ? 2 : -2) : 0;
-        const lines = ['灵枢', '高铁', '欢迎乘坐'];
-        const txt = lines[Math.floor(elapsed / 2.6) % lines.length];
-        ctx.font = 'bold 8px Microsoft YaHei';
-        ctx.textAlign = 'center';
-        if (inGlitchBurst && jitterX !== 0) {
-          ctx.fillStyle = 'rgba(244,114,182,0.85)';
-          ctx.fillText(txt, bx + b.w - jitterX, by + 11);
-        }
-        ctx.fillStyle = hf > 0.88 ? '#ffffff' : '#67e8f9';
-        ctx.fillText(txt, bx + b.w + jitterX, by + 11);
-
-        // 故障水平扫描条纹
-        ctx.fillStyle = 'rgba(103,232,249,0.88)';
-        const scroll = (elapsed * 24) % (bw - 6);
-        ctx.fillRect(Math.floor(bx + 3 + scroll), Math.floor(by + bh - 6), 6, 2);
-        ctx.fillStyle = 'rgba(244,114,182,0.78)';
-        ctx.fillRect(Math.floor(bx + 2), Math.floor(by + 14), bw - 4, 1);
-        if (inGlitchBurst) {
-          const tearY = by + 2 + Math.floor(hf * (bh - 5));
-          ctx.fillStyle = 'rgba(236,254,255,0.72)';
-          ctx.fillRect(bx + 1, tearY, bw - 2, 1);
-        }
-      }
-
-      // 霓虹灯牌断线角故障电弧 & 溅射电火花
-      const sparkOriginX = bx + 2;
-      const sparkOriginY = by + bh - 2;
-      if (inGlitchBurst && hf > 0.52) {
-        glow(ctx, sparkOriginX, sparkOriginY, 18, '56,249,215', 0.45);
-        drawPixelLightning(ctx, sparkOriginX, sparkOriginY, sparkOriginX - 10, sparkOriginY + 12, fastTick, '#ecfeff');
-      }
-      for (let i = 0; i < 8; i++) {
-        const T = 0.95 + h1(seed + i * 13) * 0.9;
-        const t = ((elapsed + h1(seed + i * 19) * T) % T) / T;
-        if (t > 0.58) continue;
-        const vx = -14 + (h1(seed + i * 29 + Math.floor(elapsed / T)) - 0.3) * 28;
-        const vy = -18 - h1(seed + i * 31) * 22;
-        const x = sparkOriginX + vx * t;
-        const y = sparkOriginY + vy * t + 145 * t * t;
-        ctx.fillStyle = t < 0.16 ? '#ffffff' : t < 0.34 ? '#67e8f9' : '#fb923c';
-        ctx.fillRect(Math.floor(x), Math.floor(y), 2, 2);
-      }
-    }
-
-    // 断桥外露钢筋周期性电火花溅落
-    for (let idx = 0; idx < (spr.rebar || []).length; idx++) {
-      const [rx, ry] = spr.rebar[idx];
-      const oxR = ox + rx * S, oyR = oy + ry * S;
-      const cycle = (elapsed * 1.05 + h1(rx + seed + idx * 5)) % 1.45;
-      if (cycle < 0.16) {
-        glow(ctx, oxR, oyR, 12, '254,240,138', 0.5);
-        drawPixelLightning(ctx, oxR, oyR, oxR + 8, oyR + 6, fastTick + idx * 7, '#fef08a');
-      }
-      for (let k = 0; k < 2; k++) {
-        const t = (cycle + k * 0.12) % 1.45;
-        if (t > 0.55) continue;
-        const dir = k === 0 ? 1 : -0.6;
-        const x = oxR + dir * t * 18;
-        const y = oyR - t * 10 + t * t * 115;
-        ctx.fillStyle = t < 0.18 ? '#ffffff' : t < 0.34 ? '#fef08a' : '#fb923c';
-        ctx.fillRect(Math.floor(x), Math.floor(y), 2, 2);
-      }
     }
   } else if (id === 'frost_monolith') {
     const cxP = ox + 32 * S;
@@ -1849,8 +1592,9 @@ export function drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed = 
     const def = DEF_BY_ID[lm.id];
     if (!def) continue;
     const fp = footprintOf(lm.id, lm.tx, lm.ty);
-    if (fp.x1 + 2 < minTx || fp.x0 - 2 > maxTx || fp.y1 + 2 < minTy || fp.y0 - 4 > maxTy) continue;
-    const spr = getLandmarkSprite(lm.id);
+    const margin=lm.id==='rail_overpass'?6:2;
+    if (fp.x1 + margin < minTx || fp.x0 - margin > maxTx || fp.y1 + 2 < minTy || fp.y0 - 4 > maxTy) continue;
+    const spr = getLandmarkSprite(lm.id,world.wonderWorks?.[lm.id]?.grade>0);
     if (!spr) continue;
     const W = spr.w * SCALE, H = spr.h * SCALE;
     const ox = Math.floor(lm.x - W / 2);
@@ -1861,7 +1605,8 @@ export function drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed = 
     if (near) glow(ctx, lm.x, lm.y + 10, 60, def.glow, 0.18 + 0.08 * Math.sin(elapsed * 3));
     drawFoundation(ctx,game,lm);
     ctx.drawImage(spr.canvas, ox, oy, W, H);
-    drawFx(ctx, lm, spr, ox, oy, elapsed);
+    if (lm.id==='rail_overpass') drawRailway(ctx,game,lm,elapsed);
+    else drawFx(ctx, lm, spr, ox, oy, elapsed);
 
     // 奇观名牌
     const bob = Math.floor(Math.sin(elapsed * 2.4 + lm.tx) * 1.5);
@@ -2311,7 +2056,7 @@ export function renderUltimateQuestPanel(container, game) {
   lmSec.className = 'lslm-sec';
   const lmPct = Math.round((guide.discoveredCount / Math.max(1, guide.total)) * 100);
   const bannerHtml = guide.allDiscovered
-    ? `<div class="lslm-compass-banner"><span><b>九州七大奇观已尽数踏遍！</b>每日仍可重游领取赐福与灵材。</span><span>7 / 7</span></div>`
+    ? `<div class="lslm-compass-banner"><span><b>九州七大奇观已尽数踏遍！</b>修复工坊，每日蓄一批产能。</span><span>7 / 7</span></div>`
     : guide.nearestUndiscovered
       ? `<div class="lslm-compass-banner"><span>最近未探奇观（<b>${_escHtml(guide.nearestUndiscovered.biomeName)}</b>）：<b>${guide.nearestUndiscovered.arrow} ${_escHtml(guide.nearestUndiscovered.compassText)}</b></span><span>尚余 ${guide.undiscovered.length} 处</span></div>`
       : '';
@@ -2325,7 +2070,9 @@ export function renderUltimateQuestPanel(container, game) {
     <div class="lslm-grid">
       ${guide.items.map((it) => {
         if (it.discovered) {
-          const blessLabel = it.blessedToday ? '✓ 今日已参访' : '今日可领赐福';
+          const station = workAt(game,it.id);
+          const workshop = station.board ? '修复中 · '+station.board.moves+'步'
+            : station.grade ? station.line.name+' · 存'+station.stock+'/'+station.grade+'批' : '待修复';
           const npcTag = it.npcName ? ` · 驻地：${_escHtml(it.npcName)}` : '';
           return `
             <div class="lslm-card found">
@@ -2336,7 +2083,7 @@ export function renderUltimateQuestPanel(container, game) {
               <div class="lslm-c-blurb">${_escHtml(it.blurb)}</div>
               <div class="lslm-c-foot">
                 <span class="lslm-c-compass">${it.arrow} ${_escHtml(it.compassText)}</span>
-                <span class="${it.blessedToday ? '' : 'lslm-c-bless'}">${blessLabel}${npcTag}</span>
+                <span class="${station.grade && !station.stock ? '' : 'lslm-c-bless'}">${_escHtml(workshop)}${npcTag}</span>
               </div>
             </div>`;
         }

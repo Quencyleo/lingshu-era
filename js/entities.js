@@ -1,4 +1,5 @@
 import { siteAt, restoreAt } from './frontierSites.js';
+import { isCavernChest, operateCavernChest, registerCavernTrials } from './cavernTrials.js';
 // 实体系统：掌门修仙与生存(潜行/篝火温暖)、门人自治AI(修缮/等级/顿悟/青云游商)、山海灵兽契约与灵脉共鸣、旧世尸潮、镇界妖王二阶段、城防与亲征攻城战
 import * as CFG from './config.js';
 import {
@@ -69,6 +70,7 @@ import { isTileProtectedFromDestruction } from './terrainOps.js';
 import * as CombatAnim from './combatAnim.js';
 
 bindArsenalCombatAnims(EQUIPMENT?.weapons);
+registerCavernTrials(spawnLootBurst);
 
 const MAX_MOVE_STEPS = 16;
 const MAX_TRACE_TILES = 256;
@@ -5357,6 +5359,7 @@ export function appointElder(game, discipleOrId, titleId) {
 
 // 开启地下古墓秘室金箱 (tomb_chest)：掉落珍稀功法卷轴、玄晶龙鳞、虚空结晶与大量灵币！
 export function lootTombChest(game, tile) {
+  if (isCavernChest(game,tile)) return operateCavernChest(game,tile);
   if (siteAt(game,tile)) return restoreAt(game,tile);
   if (game.activeLayer === 'siege' && game.worlds?.siege?.operation) return SiegeCampaign.openVault(game, tile);
   const b = tile?.building;
@@ -8012,6 +8015,10 @@ export function isTerritorialBoss(en) {
 // 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现；巨型世界首领仅在 22 格内遇敌时显现血条。
 export function showsBossBar(game, en) {
   if (!en?.isBoss || en.hp <= 0) return false;
+  if (game?.activeLayer === 'cavern' && en.typeId === 'boss_crystal_dragon' && !en.isRiftBoss) {
+    const p=game.player;
+    return !!p && Math.hypot(en.x-p.x,en.y-p.y)<=12*TILE_SIZE;
+  }
   if (en.isColossalTitan && game?.activeLayer === 'surface') {
     const p = game.player;
     if (!p) return false;
@@ -9835,7 +9842,10 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
   // v3.2.3 #11：秘境 Boss / 带 skipWorldBossFlags 的临时怪绝不污染永久表世界/地下洞窟 game.bossesDefeated 标记！
   if (enemy.isBoss && !enemy.isRiftEnemy && !enemy.skipWorldBossFlags) {
     if (!game.bossesDefeated || typeof game.bossesDefeated !== 'object') game.bossesDefeated = {};
-    if (enemy.typeId === 'boss_crystal_dragon') game.bossesDefeated.crystal_dragon = true;
+    if (enemy.typeId === 'boss_crystal_dragon') {
+      game.bossesDefeated.crystal_dragon = true;
+      if (deathLayer==='cavern' && game.worlds?.cavern) (game.worlds.cavern._trials??={}).dragon=true;
+    }
     if (enemy.typeId) game.bossesDefeated[enemy.typeId] = true;
   }
   // P1-07：太古守护山灵实战击杀走单一权威结算与掉落，彻底杜绝 guardian loot 2× 双发奖与 [M] 斩杀后二次补领！

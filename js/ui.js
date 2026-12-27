@@ -1,5 +1,5 @@
 import * as SiegeView from './siegeView.js';
-import { mountFieldHud, refreshFieldHud } from './fieldSignals.js';
+import { mountFieldHud, refreshFieldHud, showFieldMessage, clearFieldMessages } from './fieldSignals.js';
 import { renderWatch, watchSignal } from './nightWatch.js';
 // 全系统交互 UI 控制器 (93%视野极简古风边角HUD + 统一[E]宗门卷轴 + 行囊同步10格快捷栏 + 天工军团整编 + 三大演化树 + 诸天星图)
 import { ITEMS, CROPS, BUILDINGS, EQUIPMENT, ERAS, REALMS, BEAST_SPECIES, SEASONS, WEATHERS,
@@ -1921,22 +1921,13 @@ export class UIManager {
 
   // 限制同时最多展示 2 条克制轻提示，2.2s 自动淡出，保持视野通透
   toast(msg, kind = '') {
-    const box = document.getElementById('toastContainer');
-    if (!box) return;
-    while (box.children.length >= 2) {
-      box.firstElementChild?.remove();
-    }
-    const el = document.createElement('div');
-    el.className = `toast ${kind}`;
-    el.textContent = this._cleanUiText(msg);
-    box.appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      setTimeout(() => el.remove(), 220);
-    }, 2200);
+    showFieldMessage(this, document.getElementById('toastContainer'), this._cleanUiText(msg), kind);
   }
 
-  // v3.2.2 克制解锁提示：收束为单条轻提示，不再弹大横幅遮挡视野
+  clearToasts() {
+    clearFieldMessages(this);
+  }
+
   showUnlockBanner(ch, { newlyUnlocked = [], completedAll = false, skipped = false } = {}) {
     const el = document.getElementById('unlockBanner');
     if (el) el.classList.add('hidden');
@@ -2526,29 +2517,33 @@ export class UIManager {
           zTip = '荒野险境：野怪出没，分布高阶矿脉、异兽与古遗迹';
         }
       }
+      if (g.activeLayer === 'surface') {
+        const sw = g.worlds?.surface;
+        const tx = Math.floor(p.x / TILE_SIZE), ty = Math.floor(p.y / TILE_SIZE);
+        const town = LivingWorld.getTownAt(sw,tx,ty);
+        const eco = town ? null : LivingWorld.getEcologyZoneAt(sw,tx,ty);
+        if (town) {
+          zLabel = town.name;
+          zTip = town.subtitle+' · 找'+town.npcName+' 按 F';
+          zCls = 'town';
+          zKey = 'town-' + town.id;
+          zIcon = 'market';
+        } else if (eco) {
+          zTip = zLabel + ' · ' + eco.desc;
+          zLabel = eco.name;
+          zKey += '-' + eco.id;
+        }
+      }
       if (zoneBadgeEl.dataset.zoneSig !== zKey) {
+        const changed = !!zoneBadgeEl.dataset.zoneSig;
         zoneBadgeEl.dataset.zoneSig = zKey;
-        zoneBadgeEl.className = `hud-zone-badge ${zCls}`;
+        zoneBadgeEl.className = 'hud-zone-badge ' + zCls;
         zoneBadgeEl.title = zTip;
         zoneBadgeEl.dataset.zoneIcon = zIcon;
-        zoneBadgeEl.innerHTML = `<span>${zLabel}</span>`;
-      }
-      if (g.running && g.activeLayer === 'surface') {
-        const prev = this._lastZoneTierKey;
-        if (prev && prev !== zKey) {
-          const nowMs = Date.now();
-          if (nowMs - (this._lastZoneToastAt || 0) >= 10000) {
-            this._lastZoneToastAt = nowMs;
-            if (zKey === 'safe') {
-              g.toast('已返回宗门安全区：灵脉庇佑，无随机野怪刷出，可安心种田营造', 'good');
-            } else {
-              g.toast(`已踏入【${zLabel}】：野怪出没，分布高阶矿脉、异兽与古遗迹`, 'warn');
-            }
-          }
-        }
-        this._lastZoneTierKey = zKey;
-      } else if (g.running) {
-        this._lastZoneTierKey = zKey;
+        const name = document.createElement('span');
+        name.textContent = zLabel;
+        zoneBadgeEl.replaceChildren(name);
+        if (changed) name.classList.add('field-arrival');
       }
     }
 
@@ -3250,7 +3245,8 @@ export class UIManager {
       // 隐藏未解锁矿井提示
       if (!(near.primary.kind === 'mine_shaft' && !g.isUnlocked('cavern'))) {
         const cls = near.primary.variant ? `prompt-pill ${near.primary.variant}` : 'prompt-pill';
-        pills.push(`<div class="${cls}"><kbd>${near.primary.key}</kbd><span>${this._esc(near.primary.label)}</span></div>`);
+        const goods = near.primary.kind === 'town' && near.primary.itemKey ? this._pxIconHtml(near.primary.itemKey) : '';
+        pills.push(`<div class="${cls}"><kbd>${near.primary.key}</kbd>${goods}<span>${this._esc(near.primary.label)}</span></div>`);
       }
     }
     if (near.beastSkill) {
@@ -3346,7 +3342,7 @@ export class UIManager {
     if (bIdx && typeof bIdx.values === 'function') {
       for (const tile of bIdx.values()) {
         const b = tile?.building;
-        if (!b || b.hostile || b.ancient || b.blueprint) continue;
+        if (!b || b.hostile || b.ancient || b.blueprint || b.townOwned || b.dormant) continue;
         const dist = Math.hypot((tile.x ?? sx) - sx, (tile.y ?? sy) - sy);
         if (dist > 18) continue;
         const id = b.id || '';

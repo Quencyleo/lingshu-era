@@ -1,5 +1,6 @@
 // 三处自由航区共用本航次货舱。工装和返航记录进入星港存档，现场位置与载荷不跨档。
 import { orbitSprite } from './orbitArt.js';
+import { firstCollision, impactTime } from './spaceFront.js';
 import { dispatchNetCommand } from './coreRegistry.js';
 
 export const FIELD_KITS = Object.freeze({
@@ -112,7 +113,8 @@ export function prepareOperation(game,sb,summary,armed=false) {
     op.mines=fields.map(([u,offset])=>({
       x:op.point.x+dx*u, y:op.point.y+dy*u+offset, hp:95, fuse:null,
     }));
-    op.integrity=2;
+    op.integrity=sb.postSupport?.forge?3:2;
+    if (sb.postSupport?.forge) op.load.power_cell=1;
   }
   if (isTrade) {
     op.route=convoyRoutes[leg].map(([dx,dy])=>({x:port.x+dx,y:port.y+dy}));
@@ -285,7 +287,7 @@ function drill(game,sb,op,stow,hit) {
   }
   const layer=op.layers[op.depth];
   if (!layer || op.time*op.speed<layer[0]) return;
-  const [,id,base,label]=layer, n=Math.max(1,Math.round(base*op.yield));
+  const [,id,base,label]=layer, n=Math.max(1,Math.round(base*op.yield))+(op.depth===4 && sb.postSupport?.mirror?1:0);
   if (n>sb.cargoCapacity-sb.cargoUsed-op.reserve) {
     if (!recoverSample(game,sb,stow)) finish(game,sb,false,'余舱不足');
     return;
@@ -301,8 +303,8 @@ function drill(game,sb,op,stow,hit) {
 export function hitMagnet(game,sb,shot) {
   const op=sb.fieldOp;
   if (!op?.mines || op.phase!=='active' || !shot?.fromFlagship || shot.fromRemoteCoop || !(shot.dmg>0)) return false;
-  for (const mine of op.mines) {
-    if (mine.hp<=0 || distance(shot,mine)>23+(shot.r||0)) continue;
+  const mine=firstCollision(shot,op.mines,23);
+  if (mine) {
     mine.hp-=shot.dmg;
     if (mine.hp<=0) {
       sb.floats?.push({x:mine.x,y:mine.y-24,text:'引信击破',col:'#98eed9',life:0.9,maxLife:0.9});
@@ -368,7 +370,7 @@ function escort(game,sb,op,dt,stow) {
   ship.y+=Math.sin(op.angle)*step;
   if (step<d || ++op.waypoint<op.route.length) return;
   const rating=Math.ceil(op.hp/op.maxHp*100);
-  const reward=140+Math.round(rating*2.2);
+  const reward=140+Math.round(rating*2.2)+(sb.postSupport?.lance?120:0);
   op.reserve=0;
   if (!stow(game,sb,{...op.load,credits:80+reward})) return finish(game,sb,false,'入舱失败 · 余舱不足');
   finish(game,sb,true,'护航完成 · 退押另奖 '+reward+' 币',rating);
@@ -389,7 +391,7 @@ export function courierTarget(sb) {
 
 export function hitCourier(sb,shot) {
   const op=sb.fieldOp;
-  if (!isEscort(op) || shot.team!=='enemy' || op.hp<=0 || distance(op.point,shot)>(shot.r||0)+(op.guard>0?67:29)) return false;
+  if (!isEscort(op) || shot.team!=='enemy' || op.hp<=0 || impactTime(shot,op.point,op.guard>0?67:29)===Infinity) return false;
   if (op.guard<=0) {
     op.hp=Math.max(0,op.hp-Math.max(1,Math.round(shot.dmg||1)));
     op.impact=0.18;

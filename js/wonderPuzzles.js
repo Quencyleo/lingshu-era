@@ -59,7 +59,7 @@ export const INSTRUMENTS = Object.freeze({
     level: (a,i) => i===0 ? a[0]/5 : i===2 ? a[1]/3 : Math.min(a[0],3-a[1])/3,
   },
   rail_overpass: {
-    title: '调车编组', tools: labels('换前两节','车头转尾','换后两节'),
+    title: '调车编组', tools: labels('换前两节','首节转尾','换后两节'),
     help: '两端道岔交换车厢，中间回车道把第一节转到队尾。按站序重新编组。',
     initial: (r,k) => shuffle([0,1,2,3],k),
     target: (r,k) => {

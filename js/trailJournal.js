@@ -1,4 +1,6 @@
 // 行囊里的札记只记录个人选中的方向。进度直接读取真实田地、仓库、营造和远航记录。
+import { planTram, tramStatus, tramHint, layRail } from './mineTram.js';
+import { readGauge, rotateGauge, useGauge } from './cavernSurvey.js';
 import { registerModuleState } from './saveMigrator.js';
 import { ITEMS, CROPS, SEASONS } from './config.js';
 import { getTile } from './world.js';
@@ -80,6 +82,9 @@ function food(g) {
 }
 
 function works(g) {
+  const line=tramStatus(g);
+  if(line && g.activeLayer==='surface' && (line.total>line.qty || !g.stats?.industrialDelivered))
+    return task(line.title,line.hint,line.id,line.qty,Math.max(1,line.total),track('找井口',line.shaft),build);
   if(!g.stats?.buildingsPlaced)return task('给山门添一座工坊','从营造选址，留出通往仓库的路。','field_build',0,1,build,warehouse);
   if(!g.stats?.craftsDone)return task('第一件手作','工坊配方显示材料与产物。','steel_bearing',0,1,nav('制作','craft'),warehouse);
   const watts=Math.floor(g.power?.gen||0);
@@ -149,6 +154,33 @@ function main(g) {
 
 export function journeyTarget(g){
   const pref=state(g.trailJournal);
+  if(g.activeLayer==='cavern' && (pref.page==='main'||pref.page==='works')){
+    const sensor=readGauge(g);
+    if(sensor){
+      const {id,point,range,hidden}=sensor;
+      if(pref.page==='works'){
+        const status=tramStatus(g);
+        const mining={label:'回到勘脉',page:'main'};
+        const preview=planTram(g,point&&{...point,type:id});
+        if(preview.ok){
+          const {iron,wood,copper}=preview.cost;
+          const plan=task('矿车 · '+preview.route.length+' 格','精铁 '+iron+'　木材 '+wood+'　铜线 '+copper,id,0,1,
+            {label:status?'付料改线':'付料铺轨',lay:preview},mining);
+          plan.tip='由井底铺至矿脉。地表井口接传送带、熔炉或仓库，需 8 灵能。';
+          return plan;
+        }
+        if(status && (!point||preview.reason==='active'||preview.reason==='loaded'||!status.hint))
+          return task(status.title,status.hint,status.id,status.qty,Math.max(1,status.total),mining,build);
+        return task('架设矿车',tramHint(preview.reason),id,0,1,mining,preview.reason==='tech'?tech:null);
+      }
+      const title='井下勘脉 · '+ITEMS[id].name;
+      const hint=point?'余矿 '+point.amount+' · 持镐开采或点百工铺轨。':'探测周围 '+range+' 格，探空不扣线。';
+      const row=task(title,hint,id,point?1:0,1,
+        {label:point?(hidden?'重显路标':'收起路标'):'测脉 · 赤铜线 1',sample:id}, {label:'换矿样',rotate:true});
+      row.tip='离开仓库后需随身携带赤铜线。同一条矿脉的标记可反复查看。';
+      return row;
+    }
+  }
   if(pref.page==='food')return food(g);
   if(pref.page==='works')return works(g);
   if(pref.page==='arms')return arms(g);
@@ -159,7 +191,11 @@ export function journeyTarget(g){
 function invoke(ui,a){
   if(!a)return;
   const g=ui.game;
-  if(a.next) {
+  if(a.lay)layRail(g,a.lay);
+  else if(a.page)g.trailJournal={...state(g.trailJournal),page:a.page};
+  else if(a.sample) useGauge(g,a.sample);
+  else if(a.rotate) rotateGauge(g);
+  else if(a.next) {
     g.trailJournal={page:'road',site:a.next};
     g._trailBearing=null;
   } else if(a.menu){

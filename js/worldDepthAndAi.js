@@ -3241,8 +3241,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     const mech = SPACE_SECTOR_MECHANICS[zn.id] || SPACE_SECTOR_MECHANICS.asteroid_belt;
     const launcher = resolveSpaceBattleLauncher(ui, g, startSpaceBattleFn);
     const hasShipAccess = StarportIndustry.hasSpaceTransport(g, zn.id);
-
-    infoBox.innerHTML = `
+    const isFront=zn.id==='blockade_fleet';
+    if (isFront) dock.classList.add('ls-space-front');
+    else infoBox.innerHTML = `
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <b style="font-size:14px;color:${zn.color};">${escHtml(zn.name)}</b>
         <span class="ls-astro-tag">${escHtml(zn.badge)} · 危险度 ${zn.danger} 阶</span>
@@ -3257,7 +3258,8 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
 
     StarportIndustry.mountFlightWorkshop?.(g, infoBox, zn.id);
     actBox.appendChild(mkBtn(
-      hasShipAccess ? (zn.id === 'trade_starport' && !fleetSummary.totalShips ? '搭乘商盟接驳船' : '率领编队出征深空') : '需造舰或购入一艘星舰',
+      isFront ? (hasShipAccess?'舰队出航':'需造舰或购舰') :
+        hasShipAccess ? (zn.id === 'trade_starport' && !fleetSummary.totalShips ? '搭乘商盟接驳船' : '率领编队出征深空') : '需造舰或购入一艘星舰',
       hasShipAccess ? 'btn-primary' : 'btn-secondary',
       () => {
         if (!hasShipAccess) {
@@ -3275,7 +3277,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     ));
 
     actBox.appendChild(mkBtn(
-      canBodyCrossSpace ? '化神肉身横渡直入' : '化神肉身横渡直入 (需化神境)',
+      isFront ? (canBodyCrossSpace?'肉身御剑':'御剑需化神') : canBodyCrossSpace ? '化神肉身横渡直入' : '化神肉身横渡直入 (需化神境)',
       canBodyCrossSpace ? 'btn-primary' : 'btn-secondary',
       () => {
         if (!canBodyCrossSpace) {

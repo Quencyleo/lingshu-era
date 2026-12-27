@@ -1549,6 +1549,7 @@ function applyTileBuildPatch(game, payload, actorId = '') {
   const anchor = WorldMod.getBuildingAnchorTile(w, tx, ty);
   if (payload.removed) {
     if (!anchor) return true; // 已经收到完整的地块移除包
+    if (anchor.building?.townOwned) return false;
     if (bId && anchor.building.id !== bId) return false;
     return WorldMod.removeMultiTileBuilding(w, tx, ty).ok;
   }
@@ -1559,6 +1560,7 @@ function applyTileBuildPatch(game, payload, actorId = '') {
       dir: Math.round(Number(payload.dir || 0)) & 3,
       recipeIdx: 0,
       builtByCoop: actorId,
+      playerBuilt: true,
       ...(isBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
     });
     if (placed.ok && placed.tiles.length > 1) rememberFootprint(placed.tiles);

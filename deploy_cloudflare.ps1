@@ -30,20 +30,21 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 
 $CoreJs = @(
     "achievements.js","anatomy.js","armory.js","armoryArt.js","arsenalCatalog.js","artisanMachines.js","audio.js","blueprints.js","bonds.js",
-    "bossPatterns.js","characterAppearance.js","cityQuarter.js","cityScene.js","cityStewardship.js","colonyHud.js","colonySim.js","colonyZones.js","combatAnim.js",
-    "combatRewards.js","config.js","coopProduction.js","coreOverhaul.js","coreRegistry.js","cosmos.js","cultivationPath.js","devBotPeer.js","devconsole.js",
-    "districtArt.js","duel.js","duelForge.js","dwarfFortress.js","ecology.js","encounterArt.js","enemyAI.js","entities.js","eventBus.js",
-    "expeditions.js","factions.js","factory.js","farmEconomy.js","farming.js","feedback.js","fieldArms.js","fieldAtlas.js","fieldDials.js",
-    "fieldSignals.js","formation.js","fortressCatalog.js","fortressSprites.js","frontierSites.js","game.js","gpuRenderer.js","hdBuildingsIndustry.js","hdBuildingsSect.js",
-    "hdSprites.js","insigniaArt.js","intro.js","kinship.js","kitchen.js","kitchenCatalog.js","kitchenPanel.js","landmarks.js","landscapeArt.js",
-    "livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js","machineArt.js","meadowArt.js","megastructures.js","mountainScroll.js","multiplayer.js",
-    "netAuthority.js","nightWatch.js","orbitArt.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelCraft.js","pixelKernel.js",
-    "planetGlobe.js","portArt.js","portraits.js","produceArt.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js",
-    "realmPowers.js","renderer.js","researchSystem.js","resonance.js","sandboxFusion.js","saveMigrator.js","scavengeMod.js","sectLives.js","siegeArt.js",
-    "siegeCampaign.js","siegeOrders.js","siegeView.js","spaceOperations.js","spacebattle.js","sprites.js","starportIndustry.js","strategy.js","tacticalBar.js",
-    "terrainOps.js","townResidents.js","traditions.js","trailJournal.js","ui.js","uiIcons.js","vehicles.js","vergeArt.js","visualUiCodex.js",
-    "visualUiComplete.js","visualUiOverhaul.js","waterwayArt.js","wildlife.js","wildlifeArt.js","wonderArt.js","wonderPuzzles.js","wonderScene.js","wonderWorkshop.js",
-    "world.js","worldDepthAndAi.js"
+    "bossPatterns.js","cavernArt.js","cavernGeology.js","cavernSurvey.js","cavernTrials.js","characterAppearance.js","cityQuarter.js","cityScene.js","cityStewardship.js",
+    "colonyHud.js","colonySim.js","colonyZones.js","combatAnim.js","combatRewards.js","config.js","coopProduction.js","coreOverhaul.js","coreRegistry.js",
+    "cosmos.js","courtyardArt.js","cultivationPath.js","devBotPeer.js","devconsole.js","districtArt.js","duel.js","duelForge.js","dwarfFortress.js",
+    "ecology.js","encounterArt.js","enemyAI.js","entities.js","eventBus.js","expeditions.js","factions.js","factory.js","farmEconomy.js",
+    "farming.js","feedback.js","fieldArms.js","fieldAtlas.js","fieldDials.js","fieldSignals.js","formation.js","fortressCatalog.js","fortressSprites.js",
+    "frontierSites.js","game.js","gpuRenderer.js","hdBuildingsIndustry.js","hdBuildingsSect.js","hdSprites.js","insigniaArt.js","intro.js","kinship.js",
+    "kitchen.js","kitchenCatalog.js","kitchenPanel.js","landmarks.js","landscapeArt.js","livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js",
+    "machineArt.js","meadowArt.js","megastructures.js","mineTram.js","mountainScroll.js","multiplayer.js","netAuthority.js","nightWatch.js","orbitArt.js",
+    "orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelCraft.js","pixelKernel.js","planetGlobe.js","portArt.js","portraits.js",
+    "produceArt.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","renderer.js","researchSystem.js",
+    "resonance.js","sandboxFusion.js","saveMigrator.js","scavengeMod.js","sectLives.js","siegeArt.js","siegeCampaign.js","siegeOrders.js","siegeView.js",
+    "spaceFront.js","spaceFrontArt.js","spaceOperations.js","spacebattle.js","sprites.js","starportIndustry.js","strataArt.js","strategy.js","tacticalBar.js",
+    "terrainOps.js","townArt.js","townBounds.js","townDistricts.js","townFavors.js","townFavorsPanel.js","townResidents.js","traditions.js","trailJournal.js",
+    "tramArt.js","ui.js","uiIcons.js","vehicles.js","vergeArt.js","visualUiCodex.js","visualUiComplete.js","visualUiOverhaul.js","waterwayArt.js",
+    "wildlife.js","wildlifeArt.js","wonderArt.js","wonderPuzzles.js","wonderScene.js","wonderWorkshop.js","world.js","worldDepthAndAi.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -97,7 +98,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.0', coreJsCount: 128, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.0', coreJsCount: 143, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -150,7 +151,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 128/128 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 143/143 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

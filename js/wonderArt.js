@@ -1,7 +1,7 @@
 // 古迹操作台与修缮构件均使用半格精度的表面材质。亮面留给高光，不占夜间发光缓存。
 import { MAT, ramp } from './pixelKernel.js';
 import { art, box, face, stroke, gem, rivet, bronze, jade, gold, stone, timber, ink, ice, ember, crystal,
-  water, lacquer, organic, metal } from './pixelCraft.js';
+  water, lacquer, organic, metal, noiseSource } from './pixelCraft.js';
 
 const moss = ramp('#658855');
 const rose = ramp('#ed8caa');
@@ -51,8 +51,35 @@ function apron(s,rebuilt) {
   }
 }
 
+const monuments=new Map();
+
+export function wonderMonument(id,restored=false) {
+  const key=id+(restored?'_restored':'_ruin');
+  if (!monuments.has(key)) {
+    const canvas= id==='rail_overpass' ? art(320,224,s=>viaduct(s,restored))
+      : id==='peach_tree' ? art(256,256,s=>ancientTree(s,restored)) : null;
+    if (!canvas) return null;
+    monuments.set(key,{canvas,w:canvas.drawW/2,h:canvas.drawH/2});
+  }
+  return monuments.get(key);
+}
+
 export function registerWonderArt(bank) {
   const props=bank.props ??= {};
+  props.wonder_ledger=art(424,264,ledger);
+  for (let n=0;n<5;n++) {
+    const key=['ore','grain','herb','riders','head'][n];
+    props['wonder_car_'+key]=art(n===4?72:46,62,s=>carriage(s,n));
+  }
+  for (const restored of [false,true]) {
+    props['wonder_peach_'+(restored?'restored':'ruin')]=wonderMonument('peach_tree',restored).canvas;
+    props['wonder_rail_'+(restored?'restored':'ruin')]=wonderMonument('rail_overpass',restored).canvas;
+    props['wonder_rail_'+(restored?'pier':'buffer')]=art(72,144,s=>railExtension(s,restored));
+  }
+  for (const [name,p] of [['ready',jade],['idle',stone],['focus',gold]]) {
+    props['wonder_dial_'+name]=art(72,40,s=>dial(s,p));
+    props['wonder_pip_'+name]=art(16,16,s=>gem(s,8,8,4,p,1,false));
+  }
   const mechanisms={peach_tree:graft,sword_tomb:chime,jade_pavilion:sluice,rail_overpass:switchyard,
     frost_monolith:mirror,volcano_forge:foundry,abyss_stele:rubbing};
   props.wonder_pointer=art(24,24,s=>{
@@ -296,4 +323,368 @@ function rubbing(s,i,f) {
   s.box25D(15,y,34,4,2,bronze,10,metal);
   for (const x of [12,46]) box(s,x,y-1,5,8,gold,10,metal);
   if (f) gem(s,31,44,5,plum,11,false);
+}
+
+function ledger(s) {
+  // 深墨夹板，顶端留镶嵌位置，装置和目标值由实景界面按当前存档填入。
+  const outer=[5,24,23,6,398,6,417,24,417,237,398,256,24,256,5,237];
+  face(s,outer,ink.dk,1);
+  stroke(s,[...outer,5,24],bronze.md,5,1,metal);
+  stroke(s,[6,229,6,24,23,6,397,6],bronze.lt,3,1,metal);
+  stroke(s,[13,224,13,27,26,14,392,14,409,28,409,231,392,247,28,247,13,232],ink.b,2,1);
+  for (const x of [23,400]) for (const y of [24,236]) {
+    gem(s,x,y,7,bronze,2,false);
+  }
+  for (const y of [63,171]) {
+    stroke(s,[30,y,390,y],ink.b,2,2);
+    for (const x of [30,390]) gem(s,x,y,4,bronze,2,false);
+  }
+  for (const x of [92,163,234,305]) {
+    stroke(s,[x,73,x,160],ink.md,2,2);
+  }
+}
+
+function dial(s,p) {
+  face(s,[4,11,9,6,61,6,67,12,67,29,61,34,10,34,4,29],ink.dk,1);
+  stroke(s,[4,27,4,11,9,6,61,6,67,12,67,29,61,34,10,34,4,29],p.b,2,2,metal);
+  stroke(s,[8,13,12,9,56,9],p.hi,1,2,metal);
+  for (const x of [8,63]) rivet(s,x,21,p,3);
+}
+
+// 高架桥在旧世公路肩部落墩。桥端与延伸节的轨面、翼缘和枕木统一按轨顶基准定位。
+const cream=ramp('#dcdecc');
+const oxide=ramp('#985039');
+const railAlloy=ramp('#4d757c');
+
+function sleepers(s,x,y,w,repair) {
+  s.box25D(x,y,w,8,9,stone,6,metal);
+  s.rect(x,y+5,w,8,ink.md,6);
+  for (let a=x+3;a<x+w-2;a+=9) {
+    box(s,a-2,y+1,5,12,repair?railAlloy:timber,6,metal,1);
+  }
+  for (const b of [0,10]) {
+    box(s,x,y+b,w,4,repair?stone:bronze,7,metal,1);
+    s.rect(x,y+b,w,1,stone.hi,7,metal);
+  }
+  box(s,x,y+16,w,5,repair?railAlloy:oxide,7,metal,1);
+  s.rect(x+1,y+21,w-1,9,ink.md,7);
+  for (let a=x+1;a<x+w-2;a+=16) {
+    const b=Math.min(x+w-2,a+15);
+    stroke(s,[a,y+28,Math.floor((a+b)/2),y+20,b,y+28],repair?railAlloy.lt:oxide.b,3,8,metal);
+    rivet(s,a,y+28,bronze,8);
+  }
+  box(s,x,y+29,w,5,repair?railAlloy:oxide,8,metal);
+  for (let a=x+3;a<x+w-10;a+=24) {
+    s.rect(a,y+18,8,2,repair?jade.hi:gold.b,8,MAT.SPARKLE);
+  }
+}
+
+function pier(s,x,y,w,repair) {
+  s.box25D(x-w-9,y-20,2*w+18,12,8,stone,1);
+  for (const dx of [-w-4,w-2]) box(s,x+dx,y-16,7,12,ink,2,metal);
+  face(s,[x-w,y-13,x-w+4,y-68,x+w-4,y-68,x+w,y-13],stone.md,2);
+  face(s,[x-w,y-13,x-w+4,y-68,x+1,y-68,x+w-8,y-13],stone.b,2);
+  stroke(s,[x-w+1,y-14,x-w+5,y-61],stone.lt,2,2);
+  box(s,x-w+5,y-59,Math.max(8,2*w-14),43,ink,3,metal);
+  box(s,x-w+7,y-55,Math.max(5,2*w-18),34,railAlloy,3,metal);
+  for (let n=0;n<3;n++) {
+    const y0=y-30-n*5;
+    stroke(s,[x-w+7,y0,x-2,y0+3,x+w-11,y0],repair?jade.lt:bronze.b,2,3,metal);
+  }
+  for (const dy of [65,22]) box(s,x-w-2,y-dy,2*w+4,6,stone,4,metal);
+  s.box25D(x-w-8,y-82,2*w+16,14,7,stone,5);
+  if (!repair) {
+    stroke(s,[x+w-7,y-58,x+w-3,y-48,x+w-10,y-42,x+w-4,y-34],ink.md,2,4);
+    for (let j=0;j<5;j++) {
+      s.disc(x+w+j-2,y-7-j%3,4,3,j%2?moss.b:moss.md,5,organic);
+    }
+  }
+}
+
+function viaduct(s,repair) {
+  const p=repair?railAlloy:oxide;
+  // 抛物线吊索与拱肋。下部开口留给车站下方通行的人。
+  for (const x of [49,272]) {
+    const dir=x<160?1:-1;
+    box(s,x-5,19,10,93,p,1,metal);
+    for (let j=0;j<5;j++) {
+      const y=30+14*j;
+      stroke(s,[x-2,y,x+3,y+9],p.lt,2,1,metal);
+      s.rect(x-5,y+10,10,3,p.md,1,metal);
+    }
+    s.box25D(x-8,14,16,7,5,bronze,2,metal);
+    gem(s,x,12,5,repair?jade:stone,3,false);
+    box(s,x-9,83,18,20,p,2,metal);
+    if (repair || dir>0) {
+      for (let j=0;j<3;j++) {
+        const end=x+dir*(38+31*j);
+        stroke(s,[x,24+j*6,end,106],ink.b,3,3,metal);
+        stroke(s,[x-1,23+j*6,end-1,105],stone.lt,1,3,metal);
+      }
+    } else {
+      stroke(s,[x,26,x-9,49,x-16,73,x-24,86,x-22,94],ink.b,3,3,metal);
+      stroke(s,[x-3,26,x-12,47,x-17,69,x-24,85],stone.lt,1,3,metal);
+    }
+  }
+  stroke(s,[6,27,49,22,98,29,154,32,204,29,repair?272:219,repair?22:43],stone.md,2,3,metal);
+  if (repair) stroke(s,[272,22,314,27],stone.md,2,3,metal);
+  for (const x of [49,272]) {
+    pier(s,x,218,23,repair);
+    const dir=x<160?1:-1;
+    const arch=[x+dir*7,188,x+dir*45,153,x+dir*81,141,160,137];
+    if (repair || dir>0) {
+      stroke(s,arch,ink.b,15,5,metal);
+      stroke(s,arch,p.b,10,5,metal);
+      stroke(s,arch,p.lt,2,5,metal);
+      for (const d of [28,44,60]) box(s,x+dir*d-3,128,6,53-Math.round(d*0.58),p,5,metal);
+    }
+  }
+  if (repair) {
+    sleepers(s,3,104,314,true);
+    box(s,146,127,28,22,bronze,9,metal);
+    gem(s,160,137,9,jade,10,false);
+  } else {
+    sleepers(s,3,104,222,false);
+    sleepers(s,260,104,57,false);
+    for (let i=0;i<3;i++) {
+      stroke(s,[221,105+i*8,232+i*2,112+i*10,237,115+i*11],p.lt,2,9,metal);
+      stroke(s,[260,110+i*8,249,112+i*9,245,121+i*13],p.b,2,9,metal);
+    }
+    for (const x of [176,182,188,199,211,260,266]) {
+      const y=144+Math.abs(184-x)%27;
+      stroke(s,[x,131,x+2,y,x-2,y+9],moss.md,2,9,organic);
+      for (let i=0;i<3;i++) s.disc(x-1+i*2,y+i*3,3,2,i%2?moss.b:moss.lt,9,organic);
+    }
+  }
+  for (const x of [28,287]) {
+    s.box25D(x-9,133,18,20,4,ink,9,metal);
+    for (let i=0;i<2;i++) {
+      const lit=repair===!!i;
+      s.disc(x,143+i*9,5,4,!lit?ink.dk:i?jade.b:ember.b,10,metal);
+      if (lit) s.disc(x-1,142+i*9,3,2,i?jade.hi:gold.hi,10,MAT.SPARKLE);
+    }
+  }
+}
+
+function railExtension(s,supported) {
+  if (supported) pier(s,36,138,16,true);
+  else {
+    // 端部的旧制缓冲器与护栏。
+    s.box25D(25,113,22,16,9,stone,1);
+    box(s,31,49,9,75,ink,2,metal);
+    stroke(s,[19,41,35,69,52,39],railAlloy.b,5,3,metal);
+    for (let j=0;j<4;j++) box(s,30,86+j*5,11,3,j%2?gold:ink,3,metal);
+  }
+  sleepers(s,3,24,66,true);
+}
+
+// 四款车厢在编组时按站序直接换位。车头单独绘制，复通后与货厢一起运行。
+function carriage(s,n) {
+  const engine=n===4;
+  const p=[stone,bronze,lacquer,jade,cream][n];
+  const w=s.w;
+  for (const x of [12,w-13]) {
+    s.disc(x,49,6,6,ink.dk,1,metal);
+    s.disc(x,49,4,4,stone.md,1,metal);
+    rivet(s,x,48,stone,1);
+  }
+  box(s,3,41,w-6,7,ink,2,metal);
+  if (engine) {
+    stroke(s,[18,20,34,11,25,5,42,5],stone.lt,3,3,metal);
+    s.box25D(13,16,28,6,4,railAlloy,3,metal);
+    face(s,[5,38,5,24,13,17,40,17,62,32,67,41,63,44,8,44],cream.b,4,metal);
+    stroke(s,[6,35,6,24,14,18,38,18,53,27],cream.hi,2,4,metal);
+    face(s,[34,20,42,20,59,32,38,32],ink.b,5,metal);
+    stroke(s,[39,21,44,29,51,29],ice.lt,2,5,metal);
+    stroke(s,[6,35,33,35,39,39,63,39],railAlloy.b,4,5,metal);
+    for (let j=0;j<4;j++) s.rect(9+j*5,23,3,9,ink.md,5);
+    s.rect(56,35,8,2,gold.hi,5,MAT.SPARKLE);
+  } else {
+    if (n===0) {
+      for (let j=0;j<6;j++) {
+        const x=11+j*5,y=29-j%3*3;
+        s.disc(x,y,6,6,ink.b,4);
+        s.disc(x-1,y-2,4,3,stone.b,4);
+      }
+    } else if (n===1) {
+      for (let j=0;j<3;j++) {
+        const x=12+j*10,y=27-j%2*4;
+        s.disc(x,y,7,10,timber.md,4,organic);
+        s.disc(x-1,y-2,6,9,bronze.lt,4,organic);
+        s.rect(x-4,y-9,7,2,timber.md,4,organic);
+      }
+    } else if (n===2) {
+      s.box25D(7,16,31,16,4,cream,4,metal);
+      s.rect(10,23,24,7,jade.md,5);
+      gem(s,22,26,7,jade,5,false);
+    } else {
+      s.box25D(5,16,35,18,5,cream,4,metal);
+      for (const x of [8,18,28]) {
+        box(s,x,22,9,10,ink,5,metal,1);
+        s.rect(x+1,23,6,5,water.lt,5);
+        s.rect(x+1,23,2,3,water.hi,5);
+      }
+    }
+    s.box25D(5,32,35,9,3,p,6,metal);
+    for (const x of [8,31]) box(s,x,33,5,11,railAlloy,7,metal,1);
+    rivet(s,22,39,cream,7);
+  }
+}
+
+// 老树的根、主轴、横枝各自有扭转方向。枝端的花叶以扇形簇生，枝条间留出透天的罅隙。
+const bark=ramp('#865041');
+const blossom=ramp('#f296a2');
+const petalShade=ramp('#ad4e69');
+
+function bough(s,path,p=4) {
+  for (let i=3;i<path.length;i+=3) {
+    const [x,y,r,tx,ty,tr]=path.slice(i-3,i+3);
+    const length=Math.hypot(tx-x,ty-y);
+    for (let j=0;j<=length;j++) {
+      const t=j/length;
+      const ax=Math.round(x+t*(tx-x)),ay=Math.round(y+t*(ty-y)),d=r+t*(tr-r);
+      s.disc(ax,ay,d,d,bark.dk,p,organic);
+      s.disc(ax-1,ay-1,d*0.90,d*0.86,bark.md,p,organic);
+      s.disc(ax-d*0.38,ay-d*0.39,d*0.52,d*0.45,bark.b,p,organic);
+      if (d>4) s.disc(ax-d*0.62,ay-d*0.63,d*0.20,d*0.19,bark.lt,p,organic);
+    }
+  }
+}
+
+function bloomCluster(s,x,y,r,p,part,seed) {
+  const rng=noiseSource(seed);
+  // 顺着朝光面生长的横向花簇。近处的五瓣花以色块成组，暗面不撒白噪点。
+  const pads=[];
+  for (let i=0;i<13;i++) {
+    const f=i/12*Math.PI*2;
+    const u=Math.round(x+Math.cos(f)*r*(0.73+rng()*0.16));
+    const v=Math.round(y+Math.sin(f)*r*(0.31+rng()*0.18));
+    const w=Math.round(r*(0.31+rng()*0.23));
+    pads.push([u,v,w,Math.round(w*0.72)]);
+  }
+  pads.push([x,y,r,Math.round(r*0.48)]);
+  for (const [u,v,w,h] of pads) s.disc(u+1,v+3,w,h,p.dk,part,organic);
+  for (const [u,v,w,h] of pads) s.disc(u,v+1,w,h,p.md,part,organic);
+  for (const [u,v,w,h] of pads) {
+    if (v>=y+4 && u>x && rng()>0.38) continue;
+    s.disc(u-2,v-2,w*0.83,h*0.82,p.b,part,organic);
+    s.disc(u-4,v-4,w*0.52,h*0.51,p.lt,part,organic);
+  }
+  for (let i=0;i<r*1.6;i++) {
+    const a=rng()*Math.PI*2,d=Math.sqrt(rng());
+    const u=Math.round(x+d*Math.cos(a)*r*1.12),v=Math.round(y+d*Math.sin(a)*r*0.68);
+    const lit=v+(u-x)*0.33<y;
+    const c=lit ? (rng()>0.55?p.hi:p.lt) : (rng()>0.52?p.b:p.md);
+    s.disc(u-2,v,3,2,c,part,organic);
+    s.disc(u,v-3,2,3,c,part,organic);
+    s.disc(u+2,v,2,2,c,part,organic);
+    if (i%3===0) s.rect(u-1,v-1,2,2,lit?gold.hi:p.lt,part,organic);
+  }
+}
+
+function votive(s,x,y,length,lit,lantern) {
+  const yy=y+length;
+  stroke(s,[x,y,x+1,yy],bronze.b,2,12,organic);
+  if (lantern) {
+    s.disc(x,yy+6,10,11,lacquer.md,13,organic);
+    s.disc(x-2,yy+5,8,10,lit?ember.b:lacquer.b,13,organic);
+    s.disc(x-3,yy+4,5,8,lit?gold.lt:lacquer.lt,13,organic);
+    for (const y1 of [yy-5,yy+15]) box(s,x-6,y1,13,4,bronze,14,metal,1);
+    for (let i=0;i<4;i++) stroke(s,[x,yy+18,x-5+i*2,yy+27+i%2*2],lacquer.lt,1,14,organic);
+  } else {
+    box(s,x-4,yy,10,17,lit?lacquer:timber,13,organic);
+    for (let j=0;j<3;j++) s.rect(x-1,yy+3+j*4,3+j%2*2,2,lit?gold.lt:timber.hi,13);
+    stroke(s,[x,yy+16,x+1,yy+21,x-4,yy+26],lit?lacquer.lt:bronze.md,2,14,organic);
+  }
+}
+
+function ancientTree(s,restored) {
+  const rng=noiseSource(39781);
+  // 八角围堰与许愿台，石缝有浅苔，树根越出围堰。
+  const rim=[38,211,68,194,181,194,211,213,195,233,171,244,78,244,43,231];
+  face(s,[...rim.map((n,i)=>i%2?n+6:n)],stone.md,1);
+  face(s,rim,stone.b,1);
+  stroke(s,[39,211,68,194,181,194,210,213],stone.lt,4,1);
+  face(s,[48,214,72,199,175,199,202,214,189,228,168,238,82,238,52,227],moss.md,1,organic);
+  for (let i=0;i<36;i++) {
+    const x=56+Math.floor(rng()*130),y=208+Math.floor(rng()*18);
+    s.disc(x,y,5,3,i%2?moss.b:moss.lt,1,organic);
+  }
+  for (const x of [48,195]) {
+    s.box25D(x-9,211,24,13,5,stone,2);
+    box(s,x-5,188,16,29,lacquer,2);
+    s.box25D(x-10,184,26,8,4,bronze,2,metal);
+    gem(s,x+3,190,5,restored?jade:stone,3,false);
+  }
+  stroke(s,[50,203,92,211,153,213,198,203],lacquer.b,5,3);
+  stroke(s,[50,202,92,210,153,212,198,202],lacquer.lt,1,3);
+  for (const [x,y,r] of [[62,210,4],[178,208,3],[180,233,4],[144,241,5],[82,239,4],[49,229,3]]) {
+    bough(s,[120,196,19,125+(x-125)*0.55,y-11,11,x,y,r],4);
+  }
+  bough(s,[117,207,27,123,183,25,111,157,24,114,138,22,131,115,20,147,97,16,133,72,13,112,47,8,99,22,3],5);
+  bough(s,[123,140,19,90,121,15,74,97,10,77,66,6,53,53,2],6);
+  bough(s,[92,122,14,68,126,10,43,121,6,29,96,2],6);
+  bough(s,[139,105,15,179,104,11,194,90,7,195,65,5,218,53,2],6);
+  bough(s,[134,135,13,161,141,10,196,130,7,217,129,4,239,107,2],6);
+  bough(s,[129,69,9,151,52,7,168,22,2],6);
+  stroke(s,[120,205,130,179,120,164,110,152,114,133,140,108,150,87],bark.md,4,7,organic);
+  stroke(s,[113,204,122,184,116,169,104,155,106,133,130,109],timber.lt,2,7,organic);
+  stroke(s,[101,191,103,179,96,158,99,144],bark.lt,3,7,organic);
+  s.disc(125,145,9,13,bark.lt,7,organic);
+  s.disc(127,146,8,11,bark.md,7,organic);
+  s.disc(130,145,5,8,bark.dk,7,organic);
+  for (let n=0;n<3;n++) {
+    stroke(s,[93,163+n*4,112,171+n*4,132,169+n*4,139,165+n*4],n===1?gold.b:bronze.lt,4,8,organic);
+  }
+  gem(s,115,176,8,restored?jade:gold,9,false);
+  for (const path of [
+    [106,184,100,197,93,210,76,220,62,222],
+    [112,198,109,212,102,218,93,223,80,237],
+    [116,207,118,220,129,229,138,234],
+    [136,180,128,195,132,205,142,215,160,216,170,223],
+    [135,189,136,201,144,207,158,210,169,214],
+  ]) {
+    stroke(s,path,bark.b,4,9,organic);
+    stroke(s,path.map((v,i)=>i%2?v-1:v-2),bark.lt,2,9,organic);
+  }
+  for (let k=0;k<4;k++) {
+    s.disc(109+k*5,217+k%2*4,4,3,k%2?moss.b:moss.md,9,organic);
+  }
+  for (let k=0;k<10;k++) {
+    s.disc(k*4+50,127-k%3*2,4,3,k%2?moss.b:moss.lt,9,organic);
+  }
+  const growth=[
+    [89,70,32],[144,76,40],[185,62,29],[51,103,24],[138,104,20],[166,93,20],
+    [73,54,26],[111,31,33],[151,37,30],[195,72,32],[68,88,25],[104,65,24],
+    [32,112,18],[87,107,21],[179,119,18],[216,115,21],
+  ];
+  for (let i=0;i<growth.length;i++) {
+    const [x,y,r]=growth[i];
+    const p=i<6 ? petalShade : i%3===0 ? rose : blossom;
+    if (!restored && [9,14,15].includes(i)) continue;
+    bloomCluster(s,x,y,r,p,10+(i>6?1:0),253+i*347);
+  }
+  for (const [x,y,len,lantern] of [[38,119,19,true],[78,121,25,false],[168,137,21,false],[204,129,12,true]]) {
+    if (!restored && lantern) continue;
+    votive(s,x,y,len,restored,lantern);
+  }
+  if (restored) {
+    votive(s,57,125,14,true,false);
+    votive(s,190,129,15,true,false);
+    for (const [x,y] of [[29,118],[83,99],[161,52],[137,75],[187,86],[229,119]]) {
+      s.disc(x,y+3,9,7,lacquer.md,14,organic);
+      s.disc(x-4,y,6,7,lacquer.lt,14,organic);
+      s.disc(x+4,y+1,5,7,lacquer.b,14,organic);
+      face(s,[x-7,y+4,x+7,y+4,x,y+12],lacquer.lt,14,organic);
+      s.disc(x-4,y-2,4,4,blossom.hi,14,organic);
+      stroke(s,[x+1,y-3,x+3,y,x+1,y+5],lacquer.md,1,14,organic);
+      face(s,[x,y-4,x+6,y-12,x+15,y-11,x+11,y-5,x+3,y-3],moss.b,14,organic);
+      stroke(s,[x+1,y-4,x+10,y-10],moss.lt,2,14,organic);
+    }
+  } else {
+    stroke(s,[184,97,202,95,220,79,224,66],bark.md,4,14,organic);
+    stroke(s,[218,81,232,82,238,76],bark.md,3,14,organic);
+    stroke(s,[210,126,221,124,230,110,229,98],bark.b,3,14,organic);
+    s.disc(230,98,3,3,rose.b,14,organic);
+  }
 }

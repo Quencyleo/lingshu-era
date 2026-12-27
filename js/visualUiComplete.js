@@ -29,6 +29,8 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as Ranching from './ranching.js';
 import { RANGES, trail, wild } from './wildlife.js';
 import * as LivingWorld from './livingWorld.js';
+import * as TownFavors from './townFavors.js';
+import * as TownFavorsPanel from './townFavorsPanel.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { PASTORAL_ITEMS, PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
 import * as ColonyZones from './colonyZones.js';
@@ -3709,6 +3711,11 @@ export function renderGraphicalTownServices(ui, bodyEl) {
     bodyEl.innerHTML = '<div class="v6-empty-hint">请先在九州聚落中与城邦执事交谈开启城邦服务</div>';
     return;
   }
+  if (!npc.isLeader && npc.role==='citizen') return TownFavorsPanel.renderTrade(ui,bodyEl,npc,pxUrl);
+  const submit=(action,titan)=>{
+    const payload=TownFavors.servicePayload(g,npc,action,titan);
+    return ()=>TownFavors.submitService(g,payload);
+  };
 
   const shell = document.createElement('div');
   shell.className = 'v6-constellation-shell';
@@ -3731,10 +3738,11 @@ export function renderGraphicalTownServices(ui, bodyEl) {
     </div>
   `;
   shell.appendChild(heroBar);
+  TownFavorsPanel.appendTownSummary(ui,shell,npc,pxUrl);
 
   const titans = LivingWorld.getTitanIntelSummary?.(g) || [];
   const healCost = Math.max(0, Number(npc.healCost) || 0);
-  const recCost = Math.max(0, Number(npc.recruitCost) || 60);
+  const { cost:recCost, specialist } = TownFavors.townHiring(g,npc);
 
   const services = [
     {
@@ -3757,24 +3765,24 @@ export function renderGraphicalTownServices(ui, bodyEl) {
         ? `支付 ${healCost} 灵币沐浴灵泉，瞬间回满气血、灵气与道心，并驱散全部流血与尸毒病灶。`
         : '城主礼遇贵客：免费沐浴灵泉回满气血、灵气与道心，并净除流血与尸毒。',
       btnLabel: healCost > 0 ? `休整疗伤 (${healCost}币)` : '免费沐浴休整',
-      run: () => { LivingWorld.performTownHeal?.(g, npc); ui.renderModal?.(); },
+      run: submit('heal'),
     },
     {
       id: 'svc_recruit',
       kind: 'service',
-      name: npc.recruitLabel || '招揽城中奇才',
+      name: specialist ? '引荐'+specialist.skill : npc.recruitLabel || '招揽城中奇才',
       badge: `${recCost}币`,
       iconKey: 'steel_sword',
-      desc: '从城邦武馆与百工坊招揽一位身怀十二艺专长与独门特性的永久门人归入宗门。',
+      desc: specialist ? specialist.place+'的熟客享八五折，新门人带有'+specialist.skill+'的出身与专长。' : '街坊两户各做一笔买卖，再完成一次合做，就能招揽指定出身的行家，招募价也会打折。',
       btnLabel: `招揽入宗 (${recCost}币)`,
-      run: () => { LivingWorld.performTownRecruit?.(g, npc); ui.renderModal?.(); },
+      run: submit('hire'),
     },
     {
       id: 'svc_rumor',
       kind: 'service',
       name: '茶肆九州风闻',
       badge: '秘讯',
-      iconKey: 'waystone',
+      iconKey: 'artisan_green_tea',
       desc: ui._vcTownRumorText || '向往来游侠与行商打听近期荒野天象、古迹秘藏与跨海巨兽的出没方位。',
       btnLabel: '探听最新风闻',
       run: () => {
@@ -3794,7 +3802,7 @@ export function renderGraphicalTownServices(ui, bodyEl) {
       titan: t,
       name: t.name,
       badge: t.bountyClaimed ? '已领赏' : t.isDefeated ? '可领赏' : `${t.dir}·${t.distTiles}格`,
-      iconKey: 'realm_core',
+      iconKey: t.id,
       desc: `${t.desc || '震荡一方山海的跨海巨兽'}（斥候定位：${t.dir}方 ${t.distTiles} 格 · 坐标 ${t.tx},${t.ty} · 讨伐赏金 ${t.bountyCredits} 灵币）`,
     })),
   ];
@@ -3808,6 +3816,9 @@ export function renderGraphicalTownServices(ui, bodyEl) {
   const dock = document.createElement('div');
   dock.className = 'v6-tech-inspector-dock';
 
+  stage.style.cssText='min-height:0;padding:15px 12px 12px;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px 6px';
+  stage.setAttribute('aria-label','城邦服务与悬赏');
+  dock.setAttribute('aria-live','polite');
   const renderTownDock = (sid) => {
     const item = services.find(s => s.id === sid) || services[0];
     if (!item) return;
@@ -3839,10 +3850,7 @@ export function renderGraphicalTownServices(ui, bodyEl) {
         ui.closeModal?.();
         g.panCameraToTile?.(t.tx, t.ty, t.name);
       });
-      dock.querySelector('#vcClaimTitanBtn')?.addEventListener('click', () => {
-        LivingWorld.claimTitanBounty?.(g, t.id);
-        ui.renderModal?.();
-      });
+      dock.querySelector('#vcClaimTitanBtn')?.addEventListener('click',submit('bounty',t.id));
       return;
     }
 
@@ -3866,22 +3874,42 @@ export function renderGraphicalTownServices(ui, bodyEl) {
     const u = pxUrl(g, s.iconKey);
     const isClaimReady = s.kind === 'titan' && s.titan.isDefeated && !s.titan.bountyClaimed;
     const isDone = s.kind === 'titan' && s.titan.bountyClaimed;
-    const node = document.createElement('div');
+    const node = document.createElement('button');
+    node.type='button';
+    node.style.cssText='font:inherit;background:transparent;border:0;min-width:0;padding:2px 0';
+    node.setAttribute('aria-label',s.name+' · '+s.badge);
+    node.setAttribute('aria-pressed',String(ui._vcTownSelId===s.id));
     node.className = `v6-vault-orb ${isClaimReady || isDone ? 'done' : 'ready'} ${ui._vcTownSelId === s.id ? 'selected' : ''}`;
     node.innerHTML = `
       <div class="v6-star-medallion">
         <div class="v6-star-ring"></div>
         ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : `<span class="v6-star-glyph">${s.kind === 'titan' ? '讨' : '城'}</span>`}
-        <span class="v6-star-cost-badge">${esc(ui, s.badge)}</span>
+        <span class="v6-star-cost-badge" style="white-space:nowrap;right:50%;transform:translateX(50%);bottom:-6px">${esc(ui, s.badge)}</span>
       </div>
-      <div class="v6-star-label">${esc(ui, s.name)}</div>
+      <div class="v6-star-label" style="margin-top:10px;padding:1px 2px;white-space:normal">${esc(ui, s.titan ? s.name.split('·')[0] : s.name)}</div>
     `;
     node.addEventListener('click', () => {
       const same = ui._vcTownSelId === s.id;
       ui._vcTownSelId = s.id;
       renderTownDock(s.id);
-      stage.querySelectorAll('.v6-vault-orb').forEach((el, idx) => el.classList.toggle('selected', services[idx]?.id === s.id));
+      stage.querySelectorAll('.v6-vault-orb').forEach(el=>{
+        el.classList.toggle('selected',el===node);
+        el.setAttribute('aria-pressed',String(el===node));
+      });
       if (same && s.kind === 'service') s.run();
+    });
+    node.addEventListener('keydown',event=>{
+      if (event.key==='Enter' || event.key===' ') {
+        event.stopPropagation();
+        if (event.repeat) event.preventDefault();
+        return;
+      }
+      const step=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+      if (!step) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const index=(services.indexOf(s)+step+services.length)%services.length;
+      stage.children[index]?.focus();
     });
     stage.appendChild(node);
   }

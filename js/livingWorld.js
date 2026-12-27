@@ -4,6 +4,13 @@ import * as World from './world.js';
 import { createEnemy, createDisciple, damageEnemy } from './entities.js';
 import { styleResident, greetResident, raiseGuardWeapon, walkResident } from './townResidents.js';
 import { openNpcDialogue } from './portraits.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
+import { ensureDiscipleProfile, applyColonistProfileEdits, rollRandomDiscipleName } from './colonySim.js';
+import * as TownFavors from './townFavors.js';
+import { talk as townDialogue } from './townFavorsPanel.js';
+import { clearTownWalls, stampTownDistrict, protectedTownTile } from './townDistricts.js';
+import { TOWN_BOUNDS } from './townBounds.js';
+import { reconnectLandmarkPaths } from './landmarks.js';
 
 export const ECOLOGY_BIOMES = Object.freeze({
   hot_spring_valley: Object.freeze({
@@ -41,7 +48,7 @@ export const ECOLOGY_BIOMES = Object.freeze({
 export const TOWN_DEFS = Object.freeze([
   Object.freeze({
     id: 'qingyun_town', name: '青云镇', subtitle: '田园集市与古井商镇',
-    dx: 36, dy: -8, halfW: 11, halfH: 9, walled: false, style: 'pastoral',
+    ...TOWN_BOUNDS.qingyun_town, walled: false, style: 'pastoral',
     npcName: '镇长·林伯', npcRole: 'market', npcSprite: 'npc_mayor',
     greeting: '远客光临青云镇！镇中集市四季货丰，古井酒馆一应俱全，也可在此招揽踏实勤快的门人。',
     recruitCost: 50, recruitRole: 'worker', recruitLabel: '招募农工门人', healCost: 0,
@@ -61,7 +68,7 @@ export const TOWN_DEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'ironforge_city', name: '铁炉堡', subtitle: '重工城防与百炼钢城',
-    dx: -44, dy: -16, halfW: 12, halfH: 10, walled: true, style: 'industrial',
+    ...TOWN_BOUNDS.ironforge_city, walled: true, style: 'industrial',
     npcName: '铸造总管·铁山', npcRole: 'smith', npcSprite: 'npc_blacksmith',
     greeting: '铁炉堡百炉齐鸣、城墙固若金汤！城中可直购军备矿材、整编铁甲卫士，或打探北境巨兽悬赏。',
     recruitCost: 75, recruitRole: 'soldier', recruitLabel: '招募铁炉精兵', healCost: 15,
@@ -87,7 +94,7 @@ export const TOWN_DEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'herb_valley', name: '百草药谷', subtitle: '天然温泉与丹药圣谷',
-    dx: -28, dy: 36, halfW: 10, halfH: 9, walled: false, hotSpring: true, style: 'spring',
+    ...TOWN_BOUNDS.herb_valley, walled: false, hotSpring: true, style: 'spring',
     npcName: '药谷长老·白芷', npcRole: 'healer', npcSprite: 'npc_herbalist',
     greeting: '百草药谷地热温润，灵泉涤荡疲惫与伤毒。掌门可免费沐泉疗伤，亦能采购丹草秘药。',
     recruitCost: 55, recruitRole: 'worker', recruitLabel: '招募丹谷药师', healCost: 0,
@@ -97,14 +104,14 @@ export const TOWN_DEFS = Object.freeze([
       [6, 2, 'med_bed'], [0, 5, 'campfire'], [2, -5, 'town_banner'],
     ],
     flora: [
-      [-8, -6, 'blossom_tree'], [8, -6, 'blossom_tree'], [-8, 6, 'blossom_tree'], [8, 6, 'blossom_tree'],
+      [-8, -6, 'blossom_tree'], [9, -6, 'blossom_tree'], [-8, 6, 'blossom_tree'], [8, 6, 'blossom_tree'],
       [-5, -1, 'hot_spring_rock'], [-1, 3, 'hot_spring_rock'],
     ],
     guardCount: 2,
   }),
   Object.freeze({
     id: 'frost_citadel', name: '北境雪城', subtitle: '极北冰原边防要塞',
-    dx: 8, dy: -56, halfW: 11, halfH: 9, walled: true, style: 'frost',
+    ...TOWN_BOUNDS.frost_citadel, walled: true, style: 'frost',
     npcName: '镇北都尉·萧寒', npcRole: 'bounty', npcSprite: 'npc_captain',
     greeting: '风雪边关之外三尊撞山跨海的太古巨兽屡屡震动地脉！斩杀任意一尊，北境雪城必奉重赏。',
     recruitCost: 80, recruitRole: 'soldier', recruitLabel: '招募北境锐士', healCost: 10,
@@ -121,7 +128,7 @@ export const TOWN_DEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'ember_port', name: '赤炎港城', subtitle: '沧澜远航水陆商港',
-    dx: 52, dy: 42, halfW: 11, halfH: 9, walled: false, harbor: true, style: 'harbor',
+    ...TOWN_BOUNDS.ember_port, walled: false, harbor: true, style: 'harbor',
     npcName: '港城掌柜·海万金', npcRole: 'trade', npcSprite: 'npc_harbormaster',
     greeting: '沧澜商船日夜靠岸！在此可做远洋买卖、休整补给，也可打探沧海巨兽的行踪。',
     recruitCost: 65, recruitRole: 'worker', recruitLabel: '招募港城水手', healCost: 10,
@@ -249,7 +256,7 @@ export function stampTownsAndEcology(game) {
         const tx = ecx + dx, ty = ecy + dy;
         if (World.isInSafeZone(world, tx, ty, true) || nearAnyTown(tx, ty)) continue;
         const t = World.getTile(world, tx, ty, true);
-        if (!t || t.building) continue;
+        if (protectedTownTile(t) || t.building || t.terraformed) continue;
         const h = hash2(tx, ty);
 
         if (eco.id === 'blossom_grove') {
@@ -315,10 +322,12 @@ export function stampTownsAndEcology(game) {
       for (let dx = -halfW; dx <= halfW; dx++) {
         const tx = cx + dx, ty = cy + dy;
         const t = World.getTile(world, tx, ty, true);
-        if (!t) continue;
-        t.rock = null; t.resource = null; t.ruin = null; t.crop = null;
+        if (protectedTownTile(t)) continue;
+        t.rock = null; t.resource = null; t.ruin = null; t.ruinBuilding = null;
         t.overheadMountain = false;
         t.townId = town.id;
+        delete t.cityHouse;
+        delete t.townAwning;
         t.building = null;
         t.isBridge = false;
 
@@ -331,8 +340,10 @@ export function stampTownsAndEcology(game) {
           // 赤炎港城南侧深水商港 + 三条木质栈桥
           t.ground = 'water';
           t.isCourtyard = false;
-          if (dx === 0 || dx === -5 || dx === 5) {
-            if (dy <= 7) t.isBridge = true;
+          // 两条侧桥止于船舷，中央吊货桥独立伸向水面，避免船身后方留下孤立踏板。
+          if (dx === 0 && dy <= 7 || Math.abs(dx) === 5 && dy <= 5) {
+            t.ground = 'stone_floor';
+            t.isBridge = true;
           }
         } else if (style === 'pastoral') {
           t.ground = (isBoulevard || isCenterPlaza) ? 'courtyard' : 'grass';
@@ -344,12 +355,16 @@ export function stampTownsAndEcology(game) {
           t.ground = (isBoulevard || isCenterPlaza) ? 'stone_floor' : 'tundra';
           t.isCourtyard = isBoulevard || isCenterPlaza;
         } else if (style === 'harbor') {
-          t.ground = (isBoulevard || isCenterPlaza) ? 'courtyard' : 'ruins_plain';
-          t.isCourtyard = isBoulevard || isCenterPlaza;
+          const dock=dy>=2;
+          t.ground = dock ? 'stone_floor' : (isBoulevard || isCenterPlaza) ? 'courtyard' : 'ruins_plain';
+          t.isCourtyard = !dock && (isBoulevard || isCenterPlaza);
         } else {
           // 铁炉堡：厚重石板大道 + 工业锻造地坪
-          t.ground = isBoulevard ? 'stone_floor' : 'courtyard';
-          t.isCourtyard = true;
+          const workshop = dx < -2 && dy <= 0;
+          const barracks = dy >= 4 && Math.abs(dx) >= 3 && !isBorder;
+          const tram = dx === -3 && dy >= -8 && dy <= 3;
+          t.ground = tram ? 'ruins' : workshop ? 'ruins_plain' : barracks ? 'courtyard' : 'stone_floor';
+          t.isCourtyard = barracks;
         }
 
         if (walled && isBorder && !isGate) {
@@ -367,7 +382,7 @@ export function stampTownsAndEcology(game) {
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -4; dx <= -1; dx++) {
           const st = World.getTile(world, cx + dx, cy + dy, true);
-          if (!st) continue;
+          if (protectedTownTile(st)) continue;
           st.ground = 'water'; st.isCourtyard = false; st.hotSpring = true; st.building = null;
           World.markTileDirty(world, st);
         }
@@ -379,7 +394,7 @@ export function stampTownsAndEcology(game) {
       const def = BUILDINGS[bId];
       if (!def) continue;
       const bt = World.getTile(world, cx + bx, cy + by, true);
-      if (!bt) continue;
+      if (protectedTownTile(bt)) continue;
       bt.building = {
         id: bId,
         hp: def.hp || 200,
@@ -394,10 +409,26 @@ export function stampTownsAndEcology(game) {
     // 铺设城内园林植物与景观石
     for (const [fx, fy, fType] of (town.flora || [])) {
       const ft = World.getTile(world, cx + fx, cy + fy, true);
-      if (!ft || ft.building) continue;
+      if (protectedTownTile(ft) || ft.building) continue;
       ft.resource = { type: fType, hp: 50, maxHp: 50 };
       World.markTileDirty(world, ft);
     }
+
+    if (town.harbor) {
+      // 生态区在城界外留了三格缓冲。将港口接回天然海湾，两侧保留防波堤。
+      for (const [dy,left,right] of [[10,-7,7],[11,-5,6],[12,-6,8]]) {
+        for (let dx=left;dx<=right;dx++) {
+          const t=World.getTile(world,cx+dx,cy+dy,true);
+          if (protectedTownTile(t) || t.isBridge || t.terraformed || t.beltItem) continue;
+          t.ground='water';
+          t.rock=t.resource=t.ruin=t.ruinBuilding=null;
+          t.overheadMountain=t.isCourtyard=false;
+          t.townId=town.id;
+          World.markTileDirty(world,t);
+        }
+      }
+    }
+    stampTownDistrict(world,town);
 
     // 生成差异化城主 NPC + 镇民 + 主动清怪的巡城守卫！
     const existing = game.townNpcs.find(n => n.townId === town.id && n.isLeader);
@@ -448,7 +479,9 @@ export function stampTownsAndEcology(game) {
       }
 
       // 城防巡城守卫（主动打击靠近城池的一切野怪，彻底杜绝怪混进城内！）
-      const gSpots = [[-6, -3], [6, -3], [-6, 4], [6, 4]];
+      // 留出装配坊正门和港口上下船的栈桥。
+      const gSpots = [style === 'industrial' ? [-6, -1] : [-6, -3],
+        [6, -3], town.harbor ? [-7, 2] : [-6, 4], [6, 4]];
       for (let gIdx = 0; gIdx < (town.guardCount || 2); gIdx++) {
         const [gx, gy] = gSpots[gIdx % gSpots.length];
         addResident(gIdx + 3, {
@@ -473,6 +506,8 @@ export function stampTownsAndEcology(game) {
     }
   }
 
+  reconnectLandmarkPaths(world);
+  clearTownWalls(game);
   ensureColossalTitans(game);
 }
 
@@ -757,8 +792,15 @@ export function updateLivingWorld(game, dt) {
   const zoneKey = town ? `town:${town.id}` : (eco ? `eco:${eco.id}` : null);
   if (zoneKey && game._lastLivingZoneKey !== zoneKey) {
     game._lastLivingZoneKey = zoneKey;
-    if (town) game.toast?.(`踏入城池 · ${town.name}（${town.subtitle}）— 靠近 ${town.npcName} 按 [F] 打开城邦服务`, 'good');
-    else if (eco) game.toast?.(`踏入生态区 · ${eco.name}（${eco.desc}）`, 'good');
+    if (game._livingVisitDay !== game.day || !(game._livingVisits instanceof Set)) {
+      game._livingVisitDay = game.day;
+      game._livingVisits = new Set();
+    }
+    if (!game._livingVisits.has(zoneKey)) {
+      game._livingVisits.add(zoneKey);
+      if (town) game.addLog?.(town.name + ' · ' + town.subtitle + '。找' + town.npcName + ' 按 F。', 'good');
+      else if (eco) game.addLog?.(eco.name + ' · ' + eco.desc, 'info');
+    }
   } else if (!zoneKey) {
     game._lastLivingZoneKey = null;
   }
@@ -836,12 +878,13 @@ export function updateLivingWorld(game, dt) {
 // =========================================================================
 // 4. 聚落城主交互（支持直接打开城邦服务面板 + 兼容无 UI 测试环境）
 // =========================================================================
-export function performTownHeal(game, npc) {
+export function performTownHeal(game, npc, opts = {}) {
+  if (!hasSimulationAuthority(game)) return { ok:false, reason:'host_only' };
   const p = game?.player;
   if (!p) return { ok: false };
   const cost = Math.max(0, Number(npc?.healCost) || 0);
   if (cost > 0 && (game.inv?.credits || 0) < cost) {
-    game.toast?.(`疗伤休整需要 ${cost} 币`, 'warn');
+    if (!opts.silent) game.toast?.(`疗伤休整需要 ${cost} 币`, 'warn');
     return { ok: false, reason: 'no_credits' };
   }
   if (cost > 0) game.inv.credits -= cost;
@@ -850,6 +893,7 @@ export function performTownHeal(game, npc) {
   p.sanity = 100;
   p.bleeding = 0;
   p.infected = 0;
+  if (opts.silent) return { ok:true };
   game.audio?.play?.('gong');
   game.spawnParticles?.(p.x, p.y, '#4ade80', 16);
   game.toast?.(`在【${npc?.townName || '聚落'}】休整完毕，气血、灵气与道心已全满！`, 'good');
@@ -857,18 +901,26 @@ export function performTownHeal(game, npc) {
   return { ok: true };
 }
 
-export function performTownRecruit(game, npc) {
-  const cost = Math.max(30, Number(npc?.recruitCost) || 60);
+export function performTownRecruit(game, npc, opts = {}) {
+  if (!hasSimulationAuthority(game)) return { ok:false, reason:'host_only' };
+  if (!Array.isArray(game.disciples)) return { ok:false, reason:'no_roster' };
+  const { cost, specialist } = TownFavors.townHiring(game,npc);
   if ((game.inv?.credits || 0) < cost) {
-    game.toast?.(`招募需要 ${cost} 币`, 'warn');
+    if (!opts.silent) game.toast?.(`招募需要 ${cost} 币`, 'warn');
     return { ok: false, reason: 'no_credits' };
   }
-  game.inv.credits -= cost;
   const role = npc?.recruitRole || 'worker';
-  const namePool = role === 'soldier' ? ['铁甲卫·石岳', '北境锐士·林骁', '城防枪手·赵锋'] : ['青云农工·周安', '药谷学徒·青禾', '港城巧匠·陈木'];
-  const name = namePool[(game.disciples?.length || 0) % namePool.length];
+  const seed = Math.floor((game.worlds?.surface?.seed || 0) + (game.disciples.length+1)*997 + npc.x*23 + npc.y);
+  const name = rollRandomDiscipleName(seed,'',game.disciples.map(d=>d.name));
   const d = createDisciple(npc.x + 28, npc.y + 24, role, name);
+  if (specialist) {
+    ensureDiscipleProfile(d);
+    applyColonistProfileEdits(d,{ adulthoodId:specialist.career });
+    d.colonyWorkPriorities={...d.workPriorities};
+  }
+  game.inv.credits -= cost;
   game.disciples.push(d);
+  if (opts.silent) return { ok:true, disciple:d };
   game.audio?.play?.('build');
   game.toast?.(`成功招募【${name}】加入宗门！`, 'good');
   game.ui?.updateHud?.();
@@ -888,7 +940,7 @@ export function getTitanIntelSummary(game) {
     const dx = p ? (tx - Math.floor(p.x / TILE_SIZE)) : def.dx;
     const dy = p ? (ty - Math.floor(p.y / TILE_SIZE)) : def.dy;
     const distTiles = Math.round(Math.hypot(dx, dy));
-    const dir = (dy < -8 ? '北' : dy > 8 ? '南' : '') + (dx < -8 ? '西' : dx > 8 ? '东' : '') || '附近';
+    const dir = (dx < -8 ? '西' : dx > 8 ? '东' : '') + (dy < -8 ? '北' : dy > 8 ? '南' : '') || '附近';
     return {
       ...def,
       tx, ty, distTiles, dir,
@@ -899,29 +951,49 @@ export function getTitanIntelSummary(game) {
   });
 }
 
-export function claimTitanBounty(game, titanId) {
+export function claimTitanBounty(game, titanId, opts = {}) {
+  if (!hasSimulationAuthority(game)) return { ok:false, reason:'host_only' };
   const def = COLOSSAL_TITAN_DEFS.find(d => d.id === titanId);
   if (!def) return { ok: false };
   game.stats ??= {};
   const defeated = game.stats.titansDefeated || {};
   const claimed = game.stats.titanBountiesClaimed ??= {};
   if (!defeated[titanId] || claimed[titanId]) return { ok: false };
+  const next = (game.inv?.credits || 0) + def.bountyCredits;
+  if (!game.inv || !Number.isSafeInteger(next)) return { ok:false, reason:'inventory_overflow' };
   claimed[titanId] = true;
-  game.inv.credits = (game.inv.credits || 0) + def.bountyCredits;
+  game.inv.credits = next;
+  if (opts.silent) return { ok:true, credits:def.bountyCredits };
   game.audio?.play?.('gong');
   game.toast?.(`领取【${def.name}】城邦悬赏 +${def.bountyCredits} 币！`, 'good');
   game.ui?.updateHud?.();
   return { ok: true, credits: def.bountyCredits };
 }
 
-export function interactNearestTownNpc(game) {
-  if (!game || game.activeLayer !== 'surface' || !game.player) return false;
+// 提示、手柄、交谈共用同一套索敌顺序。柜台固定，店家巡街时仍可就近交货。
+export function nearestTownInteraction(game) {
+  if (!game || game.activeLayer !== 'surface' || !game.player || game.player.downed || game.player.hp<=0) return null;
   let best = null;
   let bestD = 96;
   for (const npc of (game.townNpcs || [])) {
-    const d = Math.hypot(npc.x - game.player.x, npc.y - game.player.y);
+    const d = Math.min(Math.hypot(npc.x - game.player.x, npc.y - game.player.y),
+      TownFavors.counterDistance(game,npc,game.player.x,game.player.y));
     if (d < bestD) { bestD = d; best = npc; }
   }
+  if (!best) return null;
+  const slot=TownFavors.slotOf(best), shop=TownFavors.TOWN_STALLS[best.townId]?.[slot];
+  const row=TownFavors.townLedger(game,best.townId);
+  const booking=shop && row?.booked?.slot===slot;
+  const ready=!!(booking && row.ready);
+  const itemKey=shop ? (booking ? shop.joint : shop.quick).item : '';
+  const text=best.isLeader ? '城邦服务' : best.isGuard ? '问路探敌' : ready ? '合做可取' :
+    booking ? row.readyLabel+'取货' : (shop?.place||'交谈');
+  return {kind:'town', key:'F', label:best.name+' · '+text, variant:'merchant',
+    target:best, distance:bestD, ready, itemKey};
+}
+
+export function interactNearestTownNpc(game) {
+  const best=nearestTownInteraction(game)?.target;
   if (!best) return false;
   const greeting = greetResident(best, game);
   if (!best.isLeader) {
@@ -930,8 +1002,7 @@ export function interactNearestTownNpc(game) {
       name: best.name,
       title: best.townName || best.townId,
       sealText: best.isGuard ? '巡守' : '街坊',
-      text: greeting,
-      choices: [{ label: '告辞', style: 'ghost' }],
+      ...townDialogue(game,best,greeting),
     })) return true;
     game.spawnFloat?.(best.x, best.y - 26, best.name, '#fde68a');
     game.toast?.(`${best.name}说「${greeting}」`, 'good');
@@ -943,7 +1014,7 @@ export function interactNearestTownNpc(game) {
   }
   // 无 UI 环境直接按职责结算（保持自动化测试兼容）
   if (best.role === 'healer') {
-    performTownHeal(game, best);
+    TownFavors.submitService(game,TownFavors.servicePayload(game,best,'heal'));
     return true;
   }
   game.toast?.(`${best.name}：${best.greeting}`, 'good');

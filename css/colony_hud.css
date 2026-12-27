@@ -4120,3 +4120,53 @@ body #bottomHud .field-receipts {
   #hudQuestCompact .trail-goal .trail-icon {width:25px; height:25px;}
   #hudQuestCompact .trail-line strong {font-size:12px;}
 }
+
+/* 地名随行，发现记录留在日志；保留中央视野供走位与机关预警。 */
+body #hudZoneBadge.town { color: #a1e5d6; }
+body #hudZoneBadge.town > span::before { background: #69d1c0; }
+@keyframes field-arrive {
+  0%,20% { color: #fff4be; text-shadow: 0 0 9px #fbbf68; transform: translateY(-2px); }
+  100% { color: inherit; text-shadow: none; transform: none; }
+}
+body #hudZoneBadge .field-arrival { animation: field-arrive 1.9s ease-out; }
+body #toastContainer .signal-ribbon {
+  --ribbon-ink: #d9bb81;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: #fff3da;
+  font-weight: 550;
+  text-wrap: pretty;
+  background: linear-gradient(90deg,transparent,rgba(13,28,31,.91) 18px,rgba(15,30,33,.92) calc(100% - 18px),transparent);
+  text-shadow: 1px 1px 1px #090e10;
+  border: 0;
+  box-shadow: none;
+  padding: 5px 23px;
+  transition: opacity .16s ease-out;
+}
+body #toastContainer .signal-ribbon.good { --ribbon-ink:#79e9c8; }
+body #toastContainer .signal-ribbon.warn { --ribbon-ink:#ff996c; }
+body #toastContainer .signal-ribbon b { color: var(--ribbon-ink); font: bold 12px var(--cz-mono); }
+body #toastContainer .signal-ribbon b:empty { display: none; }
+body #toastContainer .signal-ribbon::before, body #toastContainer .signal-ribbon::after {
+  content: "";
+  flex: 0 0 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  background: var(--ribbon-ink);
+}
+body #toastContainer .signal-ribbon.signal-out { opacity: 0; }
+@media (prefers-reduced-motion:reduce) {
+  body #hudZoneBadge .field-arrival, body #toastContainer .signal-ribbon { animation: none; transition: none; }
+}
+
+/* 黄铜印章保留在成就页，航行与秘境的临场指令优先。 */
+body:is(.space-battle-active,.secret-realm-active) #lsachStack {
+  visibility: hidden;
+  pointer-events: none;
+}
+body:is(.space-battle-active,.secret-realm-active) #lsachStack .lsach-toast { pointer-events: none; }

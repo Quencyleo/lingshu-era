@@ -1,5 +1,6 @@
 // 常住人物的发冠、体格和衣料固定。眉眼等细节由世界种子和人物编号派生。
 import { TILE_SIZE } from './config.js';
+import { attachTownCounter } from './townFavors.js';
 import { isTileBlocked, getTile } from './world.js';
 import { angleToCardinalDir, triggerStrike } from './combatAnim.js';
 import { ensureEntityAppearance, setEntityAppearanceField } from './characterAppearance.js';
@@ -71,6 +72,7 @@ const features = ['hair', 'hairCol', 'body', 'face', 'brow', 'eye', 'skin', 'fea
 export function styleResident(npc, slot, world) {
   const profile = locals[npc.townId]?.[slot];
   if (!profile) return npc;
+  attachTownCounter(npc,world);
   if (profile.name) npc.name = profile.name;
   npc.gender = profile.gender;
   npc.age = profile.age || 29;
@@ -115,7 +117,7 @@ export function raiseGuardWeapon(npc, angle) {
 function passable(world, x, y) {
   const tx = Math.floor(x / TILE_SIZE), ty = Math.floor(y / TILE_SIZE);
   const tile = getTile(world, tx, ty, false);
-  return tile && !tile.building && !tile.buildingPartOf && !isTileBlocked(world, tx, ty, false, false, false);
+  return tile && !tile.townAwning && !tile.building && !tile.buildingPartOf && !isTileBlocked(world, tx, ty, false, false, false);
 }
 
 export function walkResident(npc, world, dt) {

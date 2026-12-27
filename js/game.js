@@ -2,6 +2,7 @@ import * as Kitchen from './kitchen.js';
 import { containSiegeCamera } from './vergeArt.js';
 import { queueFieldText, receiveNotice, stepReceipts } from './fieldSignals.js';
 import { connectFrontier, sitePrompt } from './frontierSites.js';
+import { nearbyTrial, operateTrial } from './cavernTrials.js';
 // 灵枢纪元：万象宗门 — 主游戏引擎入口与输入/存档/状态循环
 import {
   TILE_SIZE, DEFAULT_CAMERA_ZOOM, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
@@ -15,7 +16,7 @@ import { SoundEngine } from './audio.js';
 import { PixelRenderer } from './renderer.js';
 import { createSurfaceWorld, createCavernWorld, createSiegeWorld, getBiomeName } from './world.js';
 import * as World from './world.js';
-import { getAssemblerRecipe, ASSEMBLER_RECIPES } from './factory.js';
+import { getAssemblerRecipe } from './factory.js';
 import * as Factory from './factory.js';
 import {
   createDisciple, createBeast, createEnemy, spawnInitialEcosystem, updatePlayer,
@@ -1531,6 +1532,9 @@ export class LingShuGame {
     this._advanceSaveSession('autosave');
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this.ui?.clearToasts?.();
+    this._livingVisits = null;
+    this._lastLivingZoneKey = null;
     this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;
@@ -2044,6 +2048,7 @@ export class LingShuGame {
     this.cultivationPath = null;
     this.nightWatch = this._watchSignal = null;
     this.frontierSites = [];
+    this.weaponTempering = {};
     this.astrolabeCompassTarget = null;
     if (this.ui) this.ui._astrolabeSelection = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
@@ -4779,6 +4784,11 @@ export class LingShuGame {
 
       // 叙事抉择弹窗或立绘对话激活时屏蔽游戏快捷键
       if (this.activeEvent || this.npcDialogueOpen) return;
+      // 弹窗可用方向键、空格和 Tab 操作，不能同时发出地面命令。
+      if (this.hasBlockingModal && /^(Tab|Space|Home|Key[TCXZFBRQ]|Arrow(Up|Down|Left|Right))$/.test(code)) {
+        this.keys[code] = false;
+        return;
+      }
 
       if (!this.hasBlockingModal && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (code === 'F3') {
@@ -4862,7 +4872,9 @@ export class LingShuGame {
             }
           }
         }
-      } else if (code === 'KeyF') this._handleInteractKey();
+      } else if (code === 'KeyF') {
+        if (!e.repeat || this.activeLayer !== 'cavern' || !nearbyTrial(this)) this._handleInteractKey();
+      }
       else if (code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
         const unlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
@@ -5343,6 +5355,10 @@ export class LingShuGame {
       const anchorTile = resolved?.tile || tile;
       const anchorX = resolved?.tx ?? tx;
       const anchorY = resolved?.ty ?? ty;
+      if (anchorTile?.building?.townOwned) {
+        this.toast('这是城里的公产。靠近店家按 F 可看货。');
+        return;
+      }
       if (anchorTile?.building && !anchorTile.building.hostile) {
         const removedSnap = { ...anchorTile.building };
         Factory.salvageFactoryBuilding(this, anchorTile, world);
@@ -6151,7 +6167,7 @@ export class LingShuGame {
       }
       return;
     }
-    if (anchorTile?.building && !anchorTile.building.hostile && distTile <= 128) {
+    if (anchorTile?.building && !anchorTile.building.hostile && !anchorTile.building.townOwned && distTile <= 128) {
       if (anchorTile.building.blueprint) {
         this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
         return;
@@ -6166,12 +6182,7 @@ export class LingShuGame {
         return;
       }
       if (anchorTile.building.id === 'assembler') {
-        const recLen = Math.max(1, ASSEMBLER_RECIPES?.length || 8);
-        anchorTile.building.recipeIdx = ((anchorTile.building.recipeIdx || 0) + 1) % recLen;
-        this._markDirty(world, anchorTile);
-        const rec = getAssemblerRecipe(anchorTile.building.recipeIdx);
-        this.audio.play('click');
-        this.toast(`装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
+        Factory.configureMachine(this,anchorTile,'recipe');
         return;
       }
       if (anchorTile.building.id === 'mine_shaft') {
@@ -6668,6 +6679,11 @@ export class LingShuGame {
       }
     }
 
+    // 城内先处理联机救援、掉落和副驾请求，再与最近的店家或固定柜台交互。
+    if (!result.primary && this.activeLayer === 'surface') {
+      result.primary = LivingWorld.nearestTownInteraction?.(this) || null;
+    }
+
     // 0.5 附近可登乘的陆行灵能战车（仅地表）
     if (!result.primary && this.activeLayer === 'surface') {
       const nearVeh = Vehicles.findNearestVehicle?.(this, p.x, p.y, 118);
@@ -6747,6 +6763,7 @@ export class LingShuGame {
     }
 
     // 2. 周围 2 格内的废墟、地脉矿井、装配机、成熟灵植
+    if (!result.primary && this.activeLayer === 'cavern') result.primary = nearbyTrial(this);
     if ((!result.primary || result.primary.kind === 'merchant') && world?.tiles) {
       const ptx = Math.floor(p.x / TILE_SIZE);
       const pty = Math.floor(p.y / TILE_SIZE);
@@ -6760,7 +6777,7 @@ export class LingShuGame {
           let act = null;
           const bAnchor = this._resolveBuildingAnchor(world, t);
           const bTile = bAnchor?.tile || t;
-          const bId = bTile?.building?.id || null;
+          const bId = !bTile?.building?.townOwned && bTile?.building?.id || null;
           if (bId === 'tomb_chest' && !bTile.building.looted) {
             act = { kind: 'tomb_chest', key: 'F', label: sitePrompt(this,bTile), target: bTile, variant: 'merchant', prio: 1 };
           } else if (this.activeLayer === 'surface' && Megastructures.getWreckAt?.(this, ptx + dx, pty + dy)) {
@@ -6985,10 +7002,11 @@ export class LingShuGame {
       this.ui?.updateHud?.();
       return;
     }
-    if (LivingWorld.interactNearestTownNpc?.(this)) {
+    const { primary } = this.getNearbyInteractables();
+    if (primary?.kind === 'town') {
+      LivingWorld.interactNearestTownNpc?.(this);
       return;
     }
-    const { primary } = this.getNearbyInteractables();
     if (!primary) {
       this.toast('附近没有可交互的秘境传送阵、游商、战车、宗门大殿、星舰坠骸、废墟、成熟灵植、矿井、装配机或野生灵兽。');
       return;
@@ -7061,6 +7079,7 @@ export class LingShuGame {
       ResearchSystem.startPlayerResearchAtBench(this, primary.tx, primary.ty);
       return;
     }
+    if (primary.kind === 'cavern_trial') { operateTrial(this, primary); return; }
     if (primary.kind === 'tomb_chest') {
       if (typeof Entities.lootTombChest === 'function') {
         Entities.lootTombChest(this, primary.target);
@@ -7165,13 +7184,7 @@ export class LingShuGame {
       return;
     }
     if (primary.kind === 'assembler') {
-      const b = primary.target.building;
-      const recLen = Math.max(1, ASSEMBLER_RECIPES?.length || 8);
-      b.recipeIdx = ((b.recipeIdx || 0) + 1) % recLen;
-      this._markDirty(this.getCurrentWorld(), primary.target);
-      const rec = getAssemblerRecipe(b.recipeIdx);
-      this.audio.play('click');
-      this.toast(`装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
+      Factory.configureMachine(this,primary.target,'recipe');
       return;
     }
     if (primary.kind === 'collector') {
@@ -10305,6 +10318,9 @@ export class LingShuGame {
     this.camera.x = this.player.x; this.camera.y = this.player.y;
     if (!this.backpackSlots) this._initBackpack(!this.tutorialDone);
     else this.syncBackpack();
+    this.ui?.clearToasts?.();
+    this._livingVisits = null;
+    this._lastLivingZoneKey = null;
     this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.running = true;
@@ -10780,6 +10796,9 @@ export class LingShuGame {
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this.ui?.clearToasts?.();
+    this._livingVisits = null;
+    this._lastLivingZoneKey = null;
     this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;

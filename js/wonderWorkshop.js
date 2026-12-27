@@ -143,6 +143,7 @@ function record(game,lm) {
   return {
     known:!!lm.discovered, recruit:!!lm.npcRecruited, visits:clamp(lm.visits),
     used:typeof lm.lastBlessKey==='string' ? lm.lastBlessKey.slice(0,32) : null,
+    challenge:typeof lm.lastChallenge==='string' ? lm.lastChallenge.slice(0,48) : null,
     row:row ? savedRow(row) : null,
   };
 }
@@ -151,12 +152,16 @@ function restore(game,id,raw,remote) {
   const lm=siteFor(game,id);
   if (!lm || !raw) return;
   const rows=game.worlds.surface.wonderWorks ??= {};
-  if (raw.row && (!remote || !rows[id] || clamp(raw.row.seq)>rows[id].seq)) rows[id]=readRow(id,raw.row);
+  // 进房后的完整状态覆盖客机同一地点的单机进度。延迟应答不能回滚后来收到的盘面。
+  if (remote==='ack' && rows[id] && (!raw.row || clamp(raw.row.seq)<rows[id].seq)) return;
+  if (raw.row) rows[id]=readRow(id,raw.row);
+  else if (remote==='sync') delete rows[id];
   if (remote) {
     lm.discovered=!!raw.known || !!game.worldDepth?.tiers?.[id];
     lm.visits=clamp(raw.visits);
     lm.lastBlessKey=typeof raw.used==='string' ? raw.used.slice(0,32) : null;
     lm.npcRecruited=!!raw.recruit;
+    lm.lastChallenge=typeof raw.challenge==='string' ? raw.challenge.slice(0,48) : null;
   }
 }
 
@@ -199,7 +204,7 @@ registerSyncChannel('wonder_workshop',{
   },
   hydrateGuest(game,data) {
     if (!data?.sites || !game.worlds?.surface) return;
-    for (const id of SITE_IDS) restore(game,id,data.sites[id],true);
+    for (const id of SITE_IDS) restore(game,id,data.sites[id],'sync');
     applySummary(game,data.stats);
   },
 });
@@ -447,7 +452,7 @@ registerNetCommand('wonder:work',{
   },
   executeHost:operateWorkshop,
   applyAck(game,result,input) {
-    restore(game,input.id,result.state,true);
+    restore(game,input.id,result.state,'ack');
     applySummary(game,result.stats);
     payActor(game,result,input,true);
   },

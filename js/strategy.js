@@ -1,3 +1,4 @@
+import { hasSimulationAuthority } from './coreRegistry.js';
 import { operatingSite } from './frontierSites.js';
 import { collectTribute } from './siegeCampaign.js';
 // 战略与经济引擎：节气昼夜、青云灵市、宗门科技与国策、天道奇遇导演、九州外交与诸天星域朝贡、废墟周期刷新、任务系统
@@ -3437,11 +3438,16 @@ function bondState(game) {
   return s;
 }
 
+// 城镇、废墟、赠送的开局场景都在同一张地表，不能替本宗完成营造目标。
+function completeColonyBuilding(b) {
+  return !!(b && (b.playerBuilt === true || b.builtByCoop) && !b.ancient && !b.hostile && !b.blueprint);
+}
+
 function countSurfaceBuildings(game, pred) {
   let n = 0;
   forEachSurfaceBuilding(game, (t) => {
     const b = t.building;
-    if (b && !b.blueprint && !b.hostile && pred(b)) n++;
+    if (completeColonyBuilding(b) && pred(b)) n++;
   });
   return n;
 }
@@ -6216,8 +6222,8 @@ export function getIndustryTutorialStatus(game) {
   let collectorCount = 0;
   forEachSurfaceBuilding(game, (t) => {
     const b = t?.building;
-    if (!b || b.hostile) return;
-    if (b.id === 'sect_palace' && !b.blueprint) hasPalace = true;
+    if (!completeColonyBuilding(b)) return;
+    if (b.id === 'sect_palace') hasPalace = true;
     if (!b.blueprint) {
       if (b.id === 'drill') drillCount++;
       if (b.id === 'belt' || b.id === 'splitter' || b.id === 'drone_hub') beltCount++;
@@ -6502,17 +6508,15 @@ export function evaluateTutorial(game) {
 export function evaluateQuests(game) {
   const world = game.worlds.surface;
   if (!world) return;
-  let planted = 0, lights = 0, factoryCount = 0;
-  forEachSurfaceCrop(game, () => { planted++; });
+  let lights = 0, factoryCount = 0;
   forEachSurfaceBuilding(game, (t) => {
-    if (t.building && !t.building.blueprint && !t.building.hostile) {
-      if (t.building.id === 'campfire' || t.building.id === 'spirit_lamp') lights++;
-      const def = BUILDINGS[t.building.id];
-      if (def && def.cat === 'factory') factoryCount++;
-    }
+    const b = t.building;
+    if (!completeColonyBuilding(b)) return;
+    if (b.id === 'campfire' || b.id === 'spirit_lamp') lights++;
+    if (BUILDINGS[b.id]?.cat === 'factory') factoryCount++;
   });
   const progress = {
-    q_farm: planted,
+    q_farm: Math.max(0, Math.floor(game.stats?.cropsPlanted || 0)),
     q_light: lights,
     q_scavenge: game.stats.ruinsLooted,
     q_realm: game.stats.breakthroughs,
@@ -6522,6 +6526,7 @@ export function evaluateQuests(game) {
     q_conquer: game.settlements.filter(s => s.faction === 'player' && s.id !== 'capital').length,
   };
   game.questProgress = progress;
+  if (!hasSimulationAuthority(game)) return;
 
   for (const q of QUESTS) {
     if (game.completedQuests.includes(q.id)) continue;
@@ -6532,7 +6537,7 @@ export function evaluateQuests(game) {
       }
       game.audio?.play('gong');
       recordRoutine(game, `达成目标【${q.title}】！已发放丰厚奖励！`,
-        `完成纪元目标【${q.title}】，宗门声望大涨！`);
+        `纪元目标 · ${q.title}　${Object.entries(q.reward).map(([id,n])=>(ITEMS[id]?.name||id)+' ×'+n).join('、')}`);
     }
   }
 }

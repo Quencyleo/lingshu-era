@@ -213,3 +213,82 @@ export function refreshFieldHud(ui, realm, atPeak) {
   face.style.setProperty('--progress', pct.toFixed(1) + '%');
   face.classList.toggle('in-peril', p.hp < p.maxHp * .3);
 }
+
+// 战斗中只保留一行提示位。普通提示不顶掉警报，短时间的同文消息只计一次时间。
+const dispatches=new WeakMap();
+export function showFieldMessage(ui, box, message, kind='') {
+  if (!message || !box) return;
+  let st=dispatches.get(ui);
+  if (!st || st.source!==ui._logBuffer || st.box!==box) {
+    if(st)clearTimeout(st.timer);
+    st={source:ui._logBuffer,box,active:null,pending:[],timer:null};
+    dispatches.set(ui,st);
+    box.replaceChildren();
+    box.setAttribute('role','status');
+    box.setAttribute('aria-live','polite');
+    box.setAttribute('aria-atomic','true');
+  }
+  const archive=note=>{
+    if(!note||!ui.game?.running||!st.source||ui._logBuffer!==st.source)return;
+    if(!st.source.slice(0,4).some(e=>e.msg===note.msg&&e.day===ui.game.day))ui.addLogEntry?.(note.msg,note.kind);
+  };
+  const modal=box.classList.contains('modal-active');
+  const action={msg:message,kind,count:1,born:Date.now(),modal};
+  function pump() {
+    clearTimeout(st.timer);
+    if(st.source!==ui._logBuffer||dispatches.get(ui)!==st)return;
+    while(st.pending.length){
+      const next=st.pending.shift();
+      if(Date.now()-next.born>5500 || next.modal!==box.classList.contains('modal-active')){
+        archive(next);continue;
+      }
+      st.active=next;
+      const node=document.createElement('div'),label=document.createElement('span');
+      node.className='toast signal-ribbon '+next.kind;
+      label.textContent=next.msg;
+      node.appendChild(label);
+      next.badge=document.createElement('b');
+      if(next.count>1)next.badge.textContent='×'+next.count;
+      node.appendChild(next.badge);
+      box.replaceChildren(node);
+      const time=Math.max(next.kind==='warn'?2400:1760,Math.min(4600,880+next.msg.length*60));
+      st.timer=setTimeout(()=>{
+        node.classList.add('signal-out');
+        st.timer=setTimeout(()=>{node.remove();st.active=null;pump();},160);
+      },time);
+      return;
+    }
+    st.active=null;
+    box.replaceChildren();
+  }
+  if(st.active&&st.active.modal!==modal){
+    archive(st.active);
+    st.pending.forEach(archive);
+    st.active=null;st.pending=[];
+  }
+  const merge=st.active?.msg===message?st.active:st.pending.find(entry=>entry.msg===message);
+  if(merge){
+    merge.count+=1;
+    if(merge.badge)merge.badge.textContent='×'+merge.count;
+    return;
+  }
+  if(kind==='warn'){
+    st.pending.unshift(action);
+    if(st.active&&st.active.kind!=='warn'){
+      archive(st.active);
+      st.active=null;
+    }
+  }else st.pending.push(action);
+  while(st.pending.length>3){
+    const i=st.pending.findIndex(entry=>entry.kind!=='warn');
+    archive(st.pending.splice(Math.max(i,0),1)[0]);
+  }
+  if(!st.active)pump();
+}
+export function clearFieldMessages(ui) {
+  const st=dispatches.get(ui);
+  if(!st)return;
+  clearTimeout(st.timer);
+  st.box.replaceChildren();
+  dispatches.delete(ui);
+}

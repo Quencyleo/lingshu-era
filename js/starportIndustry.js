@@ -1,5 +1,7 @@
 import { orbitSprite } from './orbitArt.js';
 import * as SpaceOps from './spaceOperations.js';
+import * as Front from './spaceFront.js';
+import { frontSprite } from './spaceFrontArt.js';
 import { reconcilePocketAndStorage, storedUnits } from './coreOverhaul.js';
 import { shipArt } from './portArt.js';
 // 星舰归属掌门，造舰材料、星港与舰籍随个人存档。地表设施沿用房主世界。
@@ -148,12 +150,12 @@ export const SPACE_ZONES = Object.freeze({
   blockade_fleet: {
     id: 'blockade_fleet',
     name: '天外封锁主力舰队',
-    subtitle: '可组队 · 率领自造和购入的舰队迎战轨道封锁泰坦',
+    subtitle: '可组队 · 接管前哨，修复三站后保卫星港',
     badge: '主力决战区',
     color: '#f43f5e',
     danger: 4,
     noTitan: false,
-    desc: '支持组队。清除封锁母星的轨道舰队。地表制造、星港组装和商盟采购的每艘星舰都会随旗舰出征。',
+    desc: '选线出航。瞄准敌站击毁，或由统帅按 C 驶近、再按 C 接管。击破泰坦后保留战果。化神可御剑穿敌。',
   },
 });
 
@@ -186,6 +188,7 @@ export function ensureStarportState(game) {
   if (!Number.isFinite(st.orbitalStarportLevel)) st.orbitalStarportLevel = 0;
   if (!Number.isFinite(st.nextShipSeq) || st.nextShipSeq < 1) st.nextShipSeq = st.fleet.length + 1;
   st.zonesVisited ??= {};
+  if (!st.posts?.watch || !st.posts.route) st.posts=Front.packPosts(st.posts);
   if (!st.fieldOps?.drill || !st.fieldOps?.tow || !st.fieldOps?.escort) st.fieldOps = SpaceOps.packFlightRecords(st.fieldOps);
   return st;
 }
@@ -470,6 +473,20 @@ CoreRegistry.registerNetCommand('starport:order', {
     else if (action === 'upgrade') res = upgradeOrbitalStarport(game);
     else if (action === 'sell') res = sellDockedOre(game);
     else if (action === 'outfit') res = fitFlightRig(game,blueprintId);
+    else if (action === 'plot' || action === 'restore_post') {
+      if (game.isHost===false && !game.multiplayer?.connected) return {ok:false,reason:'host_only'};
+      if (game.spaceBattle?.active) return {ok:false,reason:'in_flight'};
+      const st=ensureStarportState(game);
+      if (action==='plot') return Front.selectPost(st,blueprintId);
+      const quote=Front.postQuote(st,blueprintId,scanSurfaceAerospaceFacilities(game));
+      if (quote.reason) return {ok:false,reason:quote.reason};
+      if (Object.entries(quote.cost).some(([id,n])=>storedUnits(game,id)<n)) return {ok:false,reason:'insufficient_materials'};
+      deductCostMap(game.inv,quote.cost);
+      st.posts[blueprintId].owned=st.posts[blueprintId].online=true;
+      const def=Front.FRONTS[blueprintId];
+      game.toast?.(def.name+' · '+def.project+'投产 · '+def.effect,'good');
+      res={ok:true,cost:quote.cost};
+    }
     else return { ok: false, reason: 'invalid_order' };
     if (res.ok) {
       if (game.coreOverhaul) reconcilePocketAndStorage(game);
@@ -545,12 +562,13 @@ export function hasSpaceTransport(game, zoneId) {
 export function launchSpaceZone(game, zoneId, startSpaceBattleFn, entryMode = 'fleet') {
   const zone = SPACE_ZONES[zoneId];
   if (!game || !zone || typeof startSpaceBattleFn !== 'function') return null;
+  const front=zoneId==='blockade_fleet' ? Front.frontPlan(ensureStarportState(game)) : null;
   const pseudoNode = {
     id: `zone_${zone.id}`,
-    name: zone.name,
+    name: front?.name || zone.name,
     cosmicScale: 2,
     scaleIndex: 2,
-    garrison: zone.id === 'blockade_fleet' ? 140 : 60,
+    garrison: front?.garrison || 60,
     spaceZoneId: zone.id,
     isSpaceZone: true, entryMode,
   };
@@ -694,6 +712,7 @@ export function initSpaceZoneArena(game, sb, options = {}) {
   if (!game || !sb) return;
   const zoneId = options?.spaceZoneId || sb.targetNode?.spaceZoneId || null;
   const summary = options.fleet || getFleetSummary(game);
+  sb.postSupport=Front.onlineSupport(ensureStarportState(game));
   if (sb.flagship && !sb.bodyFlight) {
     sb.flagship.maxHp += summary.totalHullBonus;
     sb.flagship.hp = sb.flagship.maxHp;
@@ -714,6 +733,7 @@ export function initSpaceZoneArena(game, sb, options = {}) {
   sb.miningMult = sb.bodyFlight ? 1 : summary.miningMult;
   const ledger = ensureStarportState(game);
   ledger.zonesVisited[zoneId] = (ledger.zonesVisited[zoneId] || 0) + 1;
+  if (zoneId==='blockade_fleet') Front.enterFront(sb,ledger);
 
   // 非主力决战区（小行星采矿带 / 残骸坟场 / 中立贸易星港）：彻底移除换皮泰坦 Boss 与虫洞刷怪海！
   if (zone.noTitan) {
@@ -810,48 +830,42 @@ export function initSpaceZoneArena(game, sb, options = {}) {
 export function checkSpaceZoneProjectileHit(game, sb, proj) {
   if (sb?.spaceZoneId==='derelict_graveyard') return SpaceOps.hitMagnet(game,sb,proj);
   if (!sb || sb.spaceZoneId !== 'asteroid_belt' || !Array.isArray(sb.asteroids)) return false;
-  for (let i = sb.asteroids.length - 1; i >= 0; i--) {
-    const ast = sb.asteroids[i];
-    const dx = proj.x - ast.x;
-    const dy = proj.y - ast.y;
-    const r = (proj.r || 5) + ast.r;
-    if (dx * dx + dy * dy <= r * r) {
-      ast.hp -= proj.dmg || 28;
-      ast.hitFlash = 0.14;
-      if (ast.hp <= 0) {
-        sb.asteroids.splice(i, 1);
-        const mult = sb.miningMult || 1.0;
-        const qty = Math.max(1, Math.round(ast.qty * mult));
-        sb.orePickups = sb.orePickups || [];
-        sb.orePickups.push({
-          itemId: ast.itemId,
-          qty,
-          col: ast.coreCol,
-          x: ast.x,
-          y: ast.y,
-          vx: (Math.random() - 0.5) * 40,
-          vy: (Math.random() - 0.5) * 40,
+  const ast=Front.firstCollision(proj,sb.asteroids);
+  if (!ast) return false;
+  const i=sb.asteroids.indexOf(ast);
+  ast.hp -= proj.dmg || 28;
+  ast.hitFlash = 0.14;
+  if (ast.hp <= 0) {
+    sb.asteroids.splice(i, 1);
+    const mult = sb.miningMult || 1.0;
+    const qty = Math.max(1, Math.round(ast.qty * mult));
+    sb.orePickups = sb.orePickups || [];
+    sb.orePickups.push({
+      itemId: ast.itemId,
+      qty,
+      col: ast.coreCol,
+      x: ast.x,
+      y: ast.y,
+      vx: (Math.random() - 0.5) * 40,
+      vy: (Math.random() - 0.5) * 40,
+    });
+    // 巨石碎裂为 2 块小铁矿石，采掘反馈极佳！
+    if (ast.r >= 28 && sb.asteroids.length < 36) {
+      for (let s = -1; s <= 1; s += 2) {
+        sb.asteroids.push({
+          id: `${ast.id}_sub_${s}`,
+          kind: 'iron', name: '碎裂矿块', itemId: ast.itemId === 'void_crystal' ? 'spirit_stone' : ast.itemId,
+          qty: Math.max(1, Math.floor(ast.qty * 0.5)),
+          col: ast.col, coreCol: ast.coreCol,
+          hp: 65, maxHp: 65, r: 16,
+          x: ast.x + s * 18, y: ast.y - s * 12,
+          vx: s * 28, vy: -s * 22, rot: 0, rotSpd: s * 0.9, hitFlash: 0,
         });
-        // 巨石碎裂为 2 块小铁矿石，采掘反馈极佳！
-        if (ast.r >= 28 && sb.asteroids.length < 36) {
-          for (let s = -1; s <= 1; s += 2) {
-            sb.asteroids.push({
-              id: `${ast.id}_sub_${s}`,
-              kind: 'iron', name: '碎裂矿块', itemId: ast.itemId === 'void_crystal' ? 'spirit_stone' : ast.itemId,
-              qty: Math.max(1, Math.floor(ast.qty * 0.5)),
-              col: ast.col, coreCol: ast.coreCol,
-              hp: 65, maxHp: 65, r: 16,
-              x: ast.x + s * 18, y: ast.y - s * 12,
-              vx: s * 28, vy: -s * 22, rot: 0, rotSpd: s * 0.9, hitFlash: 0,
-            });
-          }
-        }
-        game.audio?.play?.('cannon');
       }
-      return true;
     }
+    game.audio?.play?.('cannon');
   }
-  return false;
+  return true;
 }
 
 export function updateSpaceZoneObjects(game, sb, dt, damageFlagship) {
@@ -1183,8 +1197,93 @@ export function renderSpaceZoneObjects(ctx, sb, game) {
 // [M] 星图与地表干船坞共用的【天地一体化星港与四大深空实景航区总控台】 UI
 // =========================================================================
 // 在星图的真实航线选择处调用。首航战绩和建设条件来自同一本船坞账册。
+function mountFrontWorkshop(game,host) {
+  const line=document.createElement('div');
+  line.className='sb-front-picker';
+  line.style.cssText='display:grid;gap:4px;margin:3px 0;color:#cbd7ed;font-size:11px';
+  function render() {
+    const st=ensureStarportState(game), ledger=st.posts, selected=ledger.route;
+    const developed=Front.GATES.filter(k=>ledger[k].online).length;
+    line.innerHTML='';
+    const tabs=document.createElement('div');
+    tabs.className='sb-front-tabs';
+    tabs.style.cssText='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px';
+    for (const [id,def] of Object.entries(Front.FRONTS)) {
+      const rec=ledger[id], active=id===selected, locked=id==='watch' && developed<3;
+      const btn=document.createElement('button');
+      btn.type='button'; btn.disabled=locked;
+      btn.dataset.post=id;
+      btn.title=locked?'三座前哨投产后解锁':def.name+' · '+(rec.owned?def.aid:def.hazard);
+      btn.setAttribute('aria-pressed',String(active));
+      btn.style.cssText='display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px;padding:2px 0;'+
+        'cursor:'+(locked?'default':'pointer')+';font:inherit;line-height:1.25;background:'+(active?def.color+'25':'#0a1927')+
+        ';color:'+(locked?'#a6afbf':def.color)+';border:1px solid '+def.color+(active?'ee':'36')+';border-radius:6px';
+      const c=document.createElement('canvas'), pic=frontSprite(def.icon);
+      c.width=pic.width; c.height=pic.height;
+      c.getContext('2d').drawImage(pic,0,0);
+      c.style.cssText='width:42px;height:32px;object-fit:contain;image-rendering:pixelated;opacity:'+(locked?'.55':'1');
+      btn.appendChild(c);
+      const label=document.createElement('span');
+      label.textContent=def.name;
+      const status=document.createElement('small');
+      status.style.cssText='display:block;font-size:10px;opacity:.9';
+      status.textContent=locked?developed+'/3':id==='watch'?'守关':rec.online?'投产':rec.owned?'已占':rec.wins?'重建':'敌占';
+      label.appendChild(status);
+      btn.appendChild(label);
+      btn.onclick=()=>{ if (orderStarship(game,'plot',id).ok) render(); };
+      tabs.appendChild(btn);
+    }
+    line.appendChild(tabs);
+    const rec=ledger[selected], def=Front.FRONTS[selected];
+    const title=document.createElement('div');
+    title.style.color=def.color;
+    title.textContent=def.name+(rec.wins?' · 胜 '+rec.wins+' 次':' · 首战')+' · '+(rec.owned?def.aid:def.hazard);
+    const notes=document.createElement('div');
+    notes.className='sb-front-detail';
+    notes.appendChild(title);
+    const info=document.createElement('div');
+    notes.appendChild(info);
+    line.appendChild(notes);
+    if (selected==='watch') {
+      info.textContent='击毁破关舰。存活据点越多，赏金越高。失守可重整再战。';
+      return;
+    }
+    info.textContent=def.project+' · '+def.effect;
+    if (rec.online) return;
+    if (!rec.wins) {
+      const assist=document.createElement('div');
+      assist.textContent='可组队 · 远射拆站，或统帅按 C 驶近、再按 C 接管。';
+      assist.style.color='#93dfcf';
+      notes.appendChild(assist);
+      return;
+    }
+    const quote=Front.postQuote(st,selected,scanSurfaceAerospaceFacilities(game));
+    const stock=Object.fromEntries(Object.keys(quote.cost).map(id=>[id,storedUnits(game,id)]));
+    const missing=missingMaterials(stock,quote.cost);
+    const action=document.createElement('button');
+    action.type='button'; action.className='btn-primary btn-sm';
+    const cost=formatCostShort(quote.cost,ITEMS);
+    action.style.cssText='font-size:11px;white-space:normal;line-height:1.4;min-height:26px';
+    action.title=(rec.owned?'投产取仓储物料 ':'重建多耗 5 合金板、8 铁锭。复战可接管。总计 ')+cost;
+    action.disabled=!!quote.reason || !!missing;
+    action.textContent=quote.reason==='no_yard'?'需通电的干船坞或轨道锚站':
+      quote.reason==='no_supply'?'先完成一次'+def.supply+'并安全返航':
+      missing?'仓库还需 '+missing:(quote.rebuild?'重建投产':'投产')+' · '+cost;
+    action.onclick=()=>{
+      const res=orderStarship(game,'restore_post',selected);
+      if (res.ok) game.ui?.updateHud?.();
+      render();
+    };
+    notes.appendChild(action);
+  }
+  render();
+  host.appendChild(line);
+}
+
 export function mountFlightWorkshop(game,host,zone) {
-  if (!host || typeof document==='undefined' || !Object.hasOwn(SpaceOps.FIELD_KITS,zone)) return;
+  if (!host || typeof document==='undefined') return;
+  if (zone==='blockade_fleet') return mountFrontWorkshop(game,host);
+  if (!Object.hasOwn(SpaceOps.FIELD_KITS,zone)) return;
   const line=document.createElement('div');
   line.style.cssText='display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:5px 0;color:#c7d6e6;font-size:11px';
   const render=()=>{
@@ -1204,6 +1303,13 @@ export function mountFlightWorkshop(game,host,zone) {
     const effect=document.createElement('div');
     effect.textContent='本航次 '+quote.itinerary+' · '+quote.effect+(game.player?.realm>=6 && quote.mode!=='escort'?' · 肉身作业消耗 12 灵力':'');
     info.appendChild(effect);
+    const post=Front.GATES.find(id=>Front.FRONTS[id].area===zone && st.posts[id].online);
+    if (post) {
+      const bonus=document.createElement('div');
+      bonus.style.color=Front.FRONTS[post].color;
+      bonus.textContent=Front.FRONTS[post].name+' · '+Front.FRONTS[post].effect;
+      info.appendChild(bonus);
+    }
     if (!quote.fitted) {
       const note=document.createElement('div');
       note.style.color='#edc57f';
@@ -1374,6 +1480,7 @@ function packFleet(raw) {
     totalOresMinedInSpace: int(raw.totalOresMinedInSpace), totalWrecksSalvaged: int(raw.totalWrecksSalvaged),
     zonesVisited: Object.fromEntries(Object.keys(SPACE_ZONES).map(k => [k, int(raw.zonesVisited?.[k])])),
     fieldOps: SpaceOps.packFlightRecords(raw.fieldOps),
+    posts: Front.packPosts(raw.posts),
   };
 }
 

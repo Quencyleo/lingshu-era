@@ -16,7 +16,8 @@ import * as Megastructures from './megastructures.js';
 import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
-import { getFactoryLubricantMultiplier, storageRoom, storedUnits } from './coreOverhaul.js';
+import { shaftPower, stepTram } from './mineTram.js';
+import { STOCK_REACH, getFactoryLubricantMultiplier, storageRoom, storedUnits } from './coreOverhaul.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { getWonderPassiveModifiers } from './worldDepthAndAi.js';
 
@@ -96,7 +97,7 @@ function getTile(world, tx, ty) {
 function isCompletedFriendlyBuilding(b, expectedId = null) {
   if (!b || typeof b !== 'object') return false;
   if (expectedId && b.id !== expectedId) return false;
-  if (b.blueprint || b.isBlueprint || b.hostile || b.dormant) return false;
+  if (b.blueprint || b.isBlueprint || b.hostile || b.dormant || b.townOwned) return false;
   if (b.hp !== undefined && (!Number.isFinite(Number(b.hp)) || Number(b.hp) <= 0)) return false;
   return true;
 }
@@ -730,7 +731,7 @@ function consumeVeinReserve(game, world, veinTile) {
     if (game.activeLayer === layer) {
       game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '矿脉枯竭！', '#f97316');
     }
-    game.addLog?.('矿脉耗尽（' + veinTile.x + '，' + veinTile.y + '）· 钻机将探取邻脉。', 'note');
+    if (layer === 'surface') game.addLog?.('矿脉耗尽（' + veinTile.x + '，' + veinTile.y + '）· 钻机将探取邻脉。', 'note');
   }
   return true;
 }
@@ -849,6 +850,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
 
   const generators = [];
   const consumers = [];
+  const supply = [];
 
   forEachBuildingTile(world, (tile) => {
     const b = tile?.building;
@@ -865,7 +867,15 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     const cx = x * TILE_SIZE + TILE_SIZE / 2;
     const cy = y * TILE_SIZE + TILE_SIZE / 2;
 
+    if (Object.hasOwn(STOCK_REACH,b.id)) supply.push(tile);
     if (b.id === 'wonder_taiji') wonderTaiji = true;
+    if (b.id === 'mine_shaft') {
+      const kw = shaftPower(game,tile);
+      if (kw) {
+        industryUse += kw;
+        consumers.push({ id: b.id, x, y, cx, cy, circuit: 'industry' });
+      }
+    }
     if (def.powerGen) {
       powerGen += b.id === 'solar_bagua' ? def.powerGen * solarMult : def.powerGen;
       generators.push({ id: b.id, x, y, cx, cy });
@@ -941,6 +951,11 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   } catch (_) {}
   game.power.megaUse = Math.round(megaPowerUse);
 
+  const old = supplyNetworks.get(world);
+  if (!old || old.nodes.length !== supply.length || old.nodes.some((t,i)=>t!==supply[i]) ||
+      old.version !== world._buildingVersion) {
+    supplyNetworks.set(world,{nodes:supply,version:world._buildingVersion});
+  }
   const powerUse = defenseUse + industryUse + otherUse;
 
   // 权威配电优先级分配：
@@ -1035,6 +1050,50 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   }
 
   return game.power;
+}
+
+
+// 供料半径由真实仓储和无人机港提供。电网刷新时收集节点，不在每台机器上遍历地图。
+const supplyNetworks=new WeakMap();
+const coverage=new WeakMap();
+
+function stockReach(game,tile) {
+  const w=game.worlds?.surface;
+  if(!tile||!w)return false;
+  const dx=tile.x-w.spawnX,dy=tile.y-w.spawnY;
+  if(dx*dx+dy*dy<=STOCK_REACH.camp**2)return true;
+  const net=supplyNetworks.get(w);
+  if(!net)return false;
+  const entry=coverage.get(tile);
+  let from=entry;
+  if(!entry||entry.net!==net||entry.x!==tile.x||entry.y!==tile.y){
+    from={net,x:tile.x,y:tile.y,storage:null,drones:null};
+    for(const t of net.nodes){
+      const id=t.building?.id,r=STOCK_REACH[id],x=t.x-tile.x,y=t.y-tile.y;
+      if(!Number.isFinite(r)||x*x+y*y>r*r)continue;
+      if(id==='drone_hub')from.drones=t;
+      else {from.storage=t;break;}
+    }
+    coverage.set(tile,from);
+  }
+  return isCompletedFriendlyBuilding(from.storage?.building)||
+    (isCompletedFriendlyBuilding(from.drones?.building,'drone_hub')&&canIndustrialRun(game));
+}
+function wantsConveyor(w,tile){
+  for(let i=0;i<4;i++){
+    const feeder=getTile(w,tile.x-DIR_DX[i],tile.y-DIR_DY[i])?.building;
+    if(!isCompletedFriendlyBuilding(feeder)||direction(tile.building)===(i+2)%4)continue;
+    const d=direction(feeder);
+    if(feeder.id==='splitter'?d!==(i+2)%4:(feeder.id==='belt'||feeder.id==='drill')&&d===i)return true;
+  }
+  return false;
+}
+export function supplyRoute(g,tile) {
+  const b=tile?.building;
+  if(!b||!['assembler','furnace','resonance_furnace'].includes(b.id))return '';
+  const mode=b.production?.feedMode;
+  if(mode==='belt'||(mode!=='warehouse'&&b.id!=='assembler'&&wantsConveyor(g.worlds?.surface,tile)))return 'belt';
+  return stockReach(g,tile)?'stock':'remote';
 }
 
 const FEED_MODES = ['hybrid', 'belt', 'warehouse'];
@@ -1138,23 +1197,72 @@ export function cycleMachineRecipe(building, dir = 1) {
   return next;
 }
 
+
+// 所有工厂检视器、快捷交互和合作请求共用这一路径。工作中的批次沿用原有配方。
+const machineOps=new Set(['rotate','recipe','feed']);
+function configuration(b) {
+  return [b.id,direction(b),b.recipeIdx||0,b.production?.feedMode||'hybrid'].join('/');
+}
+CoreRegistry.registerNetCommand('industry:configure',{
+  domain:'world',rateLimitMs:100,allowWhilePaused:true,
+  validate(_g,p){
+    return !!p && Number.isSafeInteger(p.tx)&&Number.isSafeInteger(p.ty)&&
+      Math.abs(p.tx)<2000000&&Math.abs(p.ty)<2000000&&machineOps.has(p.op)&&
+      typeof p.before==='string'&&p.before.length<80;
+  },
+  executeHost(g,p,ctx={}){
+    if(!CoreRegistry.hasSimulationAuthority(g))return {ok:false,reason:'host_only'};
+    const w=g.worlds?.surface;
+    const layer=ctx.isRemoteGuest?g.multiplayer?.remotePlayersById?.[ctx.actorId]?.layer:g.activeLayer;
+    if(!w||layer!=='surface')return {ok:false,reason:'layer'};
+    const t=getTile(w,p.tx,p.ty),b=t?.building;
+    if(!isCompletedFriendlyBuilding(b)||!isIndustry(b.id)||configuration(b)!==p.before)return {ok:false,reason:'changed'};
+    let note='';
+    if(p.op==='rotate')b.dir=(direction(b)+1)%4;
+    else if(p.op==='recipe'&&b.id==='assembler'){
+      const next=cycleMachineRecipe(b,1);
+      note=(b.production?.activeJob?'本批后切换为':'装配机 · ')+next.label;
+    }else if(p.op==='feed'&&PROCESSORS.has(b.id)&&b.id!=='drill'){
+      const old=productionFor(b).feedMode;
+      setMachineFeedMode(b,FEED_MODES[(FEED_MODES.indexOf(old)+1)%FEED_MODES.length]);
+    }else return {ok:false,reason:'unsupported'};
+    markTileDirty(w,t);
+    g.notifyTileMutation?.(t.x,t.y,t,{layer:'surface'});
+    return {ok:true,note};
+  },
+},{source:'factory'});
+export function configureMachine(game,tile,op) {
+  if(!tile?.building)return {ok:false,reason:'missing'};
+  const feedback=r=>{
+    if(!r.ok)game.toast?.('设备状态已有变化，请重新选取。','warn');
+    else {
+      game.audio?.play?.('click');
+      if(r.note)game.toast?.(r.note,'good');
+    }
+  };
+  const out=CoreRegistry.dispatchNetCommand(game,'industry:configure',
+    {tx:tile.x,ty:tile.y,op,before:configuration(tile.building)},{onAck:feedback});
+  if(!out.pending && !out.queued)feedback(out);
+  return out;
+}
+
 function nextRecipe(b, p) {
   if (p?.queue?.length) return recipesById.get(p.queue[0].recipeId) || null;
   return p?.queueOnly ? null : getAssemblerRecipe(b.recipeIdx);
 }
 
-function canStart(game, p, rec) {
+function canStart(game, p, rec, tile) {
   if (!rec) return false;
   for (const [id, count] of Object.entries(rec.inputs)) {
-    const stock = p.feedMode === 'belt' ? 0 : storedUnits(game, id);
+    const stock = p.feedMode !== 'belt' && stockReach(game,tile) ? storedUnits(game,id) : 0;
     if (!(stock + (p.inputBins[id] || 0) >= count)) return false;
   }
   return true;
 }
 
-function startAssembly(game, b, rec) {
+function startAssembly(game, b, rec, tile) {
   const p = productionFor(b);
-  if (p.activeJob || p.readyOutput || !canStart(game, p, rec)) return false;
+  if (p.activeJob || p.readyOutput || !canStart(game, p, rec, tile)) return false;
   // Reserve the whole bill before touching bins, farm lots, stock or queue.
   const job = makeJob(rec);
   for (const [id, count] of Object.entries(job.inputs)) {
@@ -1284,7 +1392,7 @@ function commitTarget(game, port, cargo, count = 1) {
     const p = b.production;
     p.inputBins[item] = (p.inputBins[item] || 0) + 1;
     // Freeze as soon as the final ingredient arrives, even between ticks.
-    startAssembly(game, b, rec);
+    startAssembly(game, b, rec, tile);
   } else if (kind === 'smelt') {
     startSmelt(game, b, item);
   } else if (kind === 'artisan') {
@@ -1332,6 +1440,22 @@ function finishOutput(game, world, b, outTile, dir, item, count) {
   recordItemFlow(game, item, count, 'prod');
   setOutput(b, { item, count, batchId: job?.batchId ?? batchId(), recipeId: job?.recipeId });
   flushOutput(game, world, b, outTile, dir, 0);
+}
+
+// 从井口方向开始依序找接收端，沿用传送带、熔炉和仓库的准入与容量检验。
+function unloadTram(game,world,shaft,item) {
+  for(let i=0;i<4;i++){
+    const d=(direction(shaft.building)+i)&3;
+    const target=getTile(world,shaft.x+DIR_DX[d],shaft.y+DIR_DY[d],false);
+    const port=reserveTarget(game,world,target,item,d);
+    if(!port || (port.kind==='belt'&&port.tile.beltItem) ||
+        (port.kind==='storage'&&factoryRoom(game)<1))continue;
+    commitTarget(game,port,{item,count:1,batchId:batchId()});
+    recordItemFlow(game,item,1,'prod');
+    markTileDirty(world,port.tile);
+    return true;
+  }
+  return false;
 }
 
 function stepBelts(game, world, belts, dt) {
@@ -1476,6 +1600,7 @@ export function updateFactory(game, dt, snapshot = null) {
   }
   // Settle physical arrivals before any station may draw from the warehouse.
   stepBelts(game, world, belts, dt);
+  stepTram(game,dt,canIndustrialRun(game),consumeVeinReserve,unloadTram);
 
   // v3.4.0 田园手作加工站（ferment_barrel 仙酿木桶 → 青云灵酒；drying_rack 灵植烘干架 → 金纹干芝）
   // 产出走 FarmEconomy.recordProduction(..., { source: 'crafted' })，严防市场购粮套利并继承上品星级！
@@ -1740,7 +1865,7 @@ export function updateFactory(game, dt, snapshot = null) {
         b.roomScore = room.score;
         b.roomTier = room.tier;
       }
-      if (!p.activeJob && p.feedMode !== 'belt') {
+      if (!p.activeJob && supplyRoute(game,tile)==='stock') {
         b.idleTimer = (b.idleTimer || 0) + dt;
         if (p.feedMode === 'warehouse' || b.idleTimer >= 1.2) {
           const ore = AUTO_SMELT_PRIORITY.find(id => storedUnits(game, id) >= 1);
@@ -1824,7 +1949,7 @@ export function updateFactory(game, dt, snapshot = null) {
         b.opStatus = 'idle';
       }
     } else if (b.id === 'assembler') {
-      if (!p.activeJob) startAssembly(game, b, nextRecipe(b, p));
+      if (!p.activeJob) startAssembly(game, b, nextRecipe(b, p), tile);
       const job = p.activeJob;
       b.recipeLabel = (recipesById.get(job?.recipeId) || nextRecipe(b, p))?.label || '';
       if (!job) {
@@ -1981,7 +2106,7 @@ export function updateFactory(game, dt, snapshot = null) {
   };
 }
 
-const STATUS_LABELS = { ok: '运转正常', no_power: '缺电', blocked: '堵料', no_input: '缺料', no_vein: '缺矿', idle: '待机' };
+const STATUS_LABELS = { remote: '仓区外', ok: '运转正常', no_power: '缺电', blocked: '堵料', no_input: '缺料', no_vein: '缺矿', idle: '待机' };
 
 /** Read-only, constant-size lookup. Overlay callers may pass (game, world, tile). */
 export function getMachineDiagnostics(game, tx, ty) {
@@ -2016,12 +2141,14 @@ export function getMachineDiagnostics(game, tx, ty) {
     else if (ready && p?.blockedSeconds + 1e-9 >= 1) status = 'blocked';
     else if (ready || job || b.inputItem || b.hasMat || tile.beltItem || def?.powerGen) status = 'ok';
     else if (b.id === 'drill' && !recipe) status = 'no_vein';
-    else if (b.id === 'assembler' && recipe && !canStart(game, p || { inputBins: {} }, recipe)) status = 'no_input';
+    else if (b.id === 'assembler' && recipe && !canStart(game, p || { inputBins: {} }, recipe, tile)) status = 'no_input';
     else if (b.id === 'furnace' || b.id === 'resonance_furnace') status = 'no_input';
     else if (b.opStatus === 'running' || (powerNeed && !isIndustry(b.id))) status = 'ok';
   }
+  const supply = supplyRoute(game,tile);
+  if(status==='no_input' && supply==='remote')status='remote';
   const progress = ready ? 1 : job ? job.work / job.duration : tile?.beltItem?.progress ?? b?.workProgress ?? 0;
-  return { status, statusLabel: STATUS_LABELS[status], recipe, progress: Math.max(0, Math.min(1, progress)),
+  return { status, supply, statusLabel: STATUS_LABELS[status], recipe, progress: Math.max(0, Math.min(1, progress)),
     powerNeed, powerActual, inputBins, readyOutput: ready && { ...ready }, outputDir: dir,
     targetName: target ? BUILDINGS[target.id]?.name || (target.id === 'warehouse_grand' ? '宗门巨仓' : target.id) : '未连接',
     throughputPerMin: throughput(game, b) };
@@ -2126,7 +2253,7 @@ export function moveDryDrill(game, preview) {
     tile.building = drill;
     drill.dir = dir;
     for (const b of belts) {
-      b.tile.building = { id: 'belt', dir: b.dir, hp: BUILDINGS.belt.hp, maxHp: BUILDINGS.belt.hp };
+      b.tile.building = { id: 'belt', playerBuilt: true, dir: b.dir, hp: BUILDINGS.belt.hp, maxHp: BUILDINGS.belt.hp };
     }
     for (const t of cells) markTileDirty(world, t);
     paid = !belts.length || FarmEconomy.exchangeStock(game, cost).ok;
@@ -2892,6 +3019,7 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
         hp: def.hp || 160,
         maxHp: def.hp || 160,
         recipeIdx: it.recipeIdx ?? 0,
+        playerBuilt: true,
         ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
       };
       markTileDirty(world, tile);

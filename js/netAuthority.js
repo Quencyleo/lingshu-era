@@ -15,6 +15,8 @@ import * as Farming from './farming.js';
 import * as Ranching from './ranching.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import * as FarmEconomy from './farmEconomy.js';
+import * as TownFavors from './townFavors.js';
+import * as LivingWorld from './livingWorld.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as FortressMod from './dwarfFortress.js';
 import * as Factory from './factory.js';
@@ -446,7 +448,7 @@ function creditLocalInventory(game, entries) {
   return credited;
 }
 
-export function escrowGuestItems(game, reqId, itemMap, eligible = null, fieldCost = false) {
+export function escrowGuestItems(game, reqId, itemMap, eligible = null, fieldCost = false, pocketOnly = false) {
   if (!game || typeof game !== 'object' || typeof reqId !== 'string' || !reqId) {
     return { ok: false, reason: 'invalid_escrow' };
   }
@@ -461,7 +463,7 @@ export function escrowGuestItems(game, reqId, itemMap, eligible = null, fieldCos
   }
 
   // 野外下单以发起时的行囊为准，待确认期间不能在另一笔订单中重复使用。
-  const carried = fieldCost && game.coreOverhaul && !isPlayerNearStorage(game).ok;
+  const carried = game.coreOverhaul && (pocketOnly || (fieldCost && !isPlayerNearStorage(game).ok));
   if (carried) reconcilePocketAndStorage(game);
   const held = new Map();
   // 先全量预检库存，避免中途扣一半失败
@@ -777,7 +779,7 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
         wireArgs = { ...wireArgs, ...prep.patchPayload };
       }
       if (prep?.items) {
-        const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible, prep.fieldCost === true);
+        const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible, prep.fieldCost === true, prep.pocketOnly === true);
         if (!escRes.ok) return escRes;
         escrowed = true;
         if (escRes.lots.length > 0 && !wireArgs.lotMeta) {
@@ -1883,6 +1885,23 @@ function registerBuiltInNetCommands() {
       }
       return runAsAuthoritativeHost(game, () => SandboxFusion.fuseRelic(game, payload.fusedId));
     },
+  });
+
+  reg('town_favors:serve', {
+    domain:'town', syncChannel:'town_favors', rateLimitMs:180,
+    validate:TownFavors.validateService,
+    prepareGuestEscrow:TownFavors.serviceEscrow,
+    executeHost(game,p,ctx) {
+      const serve=()=>TownFavors.serveTown(game,p,ctx,LivingWorld);
+      if (!ctx.isRemoteGuest) return serve();
+      const tx=runWithIsolatedWallet(game,p._escrowSummary,serve,{isolatePlayer:true,actorLayer:'surface'});
+      if (!tx.res?.ok) return tx.res;
+      // 暂存钱包使用自己的批次序号，交回客机时改用该客机账簿分配的序号。
+      const grants=tx.res.credits ? [{itemId:'credits',quantity:tx.res.credits}] :
+        tx.mintedBatches.map(({batchId,...lot})=>lot);
+      return grants.length ? {...tx.res,grantedBatches:grants} : tx.res;
+    },
+    applyAck:TownFavors.acknowledgeTown,
   });
 
   reg('economy:accept_contract', {

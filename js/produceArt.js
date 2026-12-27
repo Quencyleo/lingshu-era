@@ -1,6 +1,6 @@
 // 作物收获物与生产原料。像素坐标沿用 icon32，内部造型保留两格空白，由内核补上选择性描边。
 import { ramp, MAT, PALETTES } from './pixelKernel.js';
-import { art, face, stroke, organic, metal, timber, stone, gold, ice, jade, bronze, crystal } from './pixelCraft.js';
+import { art, face, stroke, box, rivet, gem, organic, metal, timber, stone, gold, ice, jade, bronze, crystal } from './pixelCraft.js';
 
 const painters = {};
 
@@ -1237,6 +1237,379 @@ painters.mess_medicine = s => {
   s.rect(13,19,5,5,red.b,8);
   s.rect(15,20,1,3,cream.hi,8);
   s.rect(14,21,3,1,cream.hi,8);
+};
+
+// 青云交易用物。沿器肩、腹、足分段走釉色，窖藏酒坛压宽，另加泥封与提绳。
+function glaze(s,mid,first,widths,p,part) {
+  for (const [i,w] of widths.entries()) {
+    const prev=widths[i-1]??0, slope=(prev-w)/4;
+    for(let x=-w;x<=w;x++) {
+      const u=x/w, value=-u*.78-slope-Math.max(0,(i/widths.length-.64)*1.25);
+      const c=value>.98?p.hi:value>.38?p.lt:value>-.11?p.b:value>-.62?p.md:p.dk;
+      s.px(mid+x,first+i,c,part,organic);
+    }
+  }
+}
+painters.spirit_wine=s=>{
+  glaze(s,14,4,[5,5,4,4,4,4,5,6,8,9,10,10,11,11,11,11,10,10,9,8,7,6,5,6,6,5],mint,1);
+  stroke(s,[4,16,7,15,11,15,16,16,20,16,24,15],mint.hi,1,1);
+  stroke(s,[6,23,11,25,19,25,23,22],jade.b,2,1);
+  s.line(9,27,18,27,mint.lt,1);
+  s.rect(11,2,7,3,earth.b,2,organic);
+  s.rect(11,2,4,2,cream.b,2,organic);
+  s.disc(14,5,6,2,mint.dk,2);
+  s.disc(14,4,6,1,mint.lt,2);
+  s.line(9,4,12,4,cream.hi,3,shine);
+  // 酒绳右结，斜落两根丝穗。
+  stroke(s,[9,8,12,9,18,9,22,7,26,8,27,10,23,10,20,8],berry.dk,3,3,organic);
+  stroke(s,[10,7,13,8,18,8,22,6,25,7,27,9,22,9,20,7],red.b,2,3,organic);
+  face(s,[19,9,24,9,29,16,26,16,27,19,22,16,21,12],red.b,3,organic);
+  stroke(s,[20,10,23,12,25,16],peach.lt,1,3);
+  bulb(s,20,8,2.2,2,gold,4);
+  // 罐腹留白作一笔云水。
+  stroke(s,[8,21,10,20,15,20,16,18,14,17,12,18,12,21,16,22,20,21],cream.hi,1,5);
+  spot(s,9,13);
+  s.rect(6,17,1,3,cream.hi,6,shine);
+};
+
+painters.artisan_aged_wine=s=>{
+  const dark=ramp('#6d4050',{cool:'#10112a',warm:'#e3a760',contrast:1.5});
+  glaze(s,16,8,[7,9,10,11,12,12,13,13,13,13,13,13,12,12,11,10,10,9,9,9,8,7],dark,1);
+  stroke(s,[4,13,8,15,16,16,23,15,28,13],earth.b,2,2,organic);
+  stroke(s,[7,23,11,25,21,25,26,23],earth.md,2,2,organic);
+  stroke(s,[9,26,14,27,22,26],earth.b,1,3);
+  for (const a of [-1,1]) {
+    stroke(s,[16+a*5,7,16+a*10,14,16+a*10,21,16+a*6,26],earth.dk,3,2,organic);
+    stroke(s,[15+a*5,7,15+a*10,14,15+a*10,21,15+a*6,26],a<0?cream.b:earth.b,1,2,organic);
+  }
+  face(s,[5,9,9,4,14,2,19,2,23,4,27,10,23,9,22,11,16,9,12,11,9,9],red.md,4,organic);
+  s.disc(16,5,7,3,red.b,4,organic);
+  stroke(s,[9,5,12,3,17,3],peach.lt,2,5);
+  stroke(s,[8,7,14,8,20,8,24,7],earth.dk,3,5);
+  stroke(s,[9,7,14,7,21,7,23,6],maize.lt,1,5);
+  face(s,[8,18,15,11,23,18,16,26],gold.b,6);
+  face(s,[9,18,15,12,22,18,16,25],red.b,7);
+  face(s,[15,12,22,18,16,25,17,18],berry.md,7);
+  stroke(s,[13,18,15,15,18,18,15,21,13,18],cream.lt,1,8,shine);
+  spot(s,9,11);
+};
+
+painters.artisan_flower_honey=s=>{
+  // 八棱琉璃罐。蜜勺靠右架在罐沿，琥珀色蜜滴和后侧的花瓣分开。
+  stroke(s,[17,13,27,4],timber.dk,4,1,organic);
+  stroke(s,[17,12,26,4],earth.lt,2,1,organic);
+  for(const [x,y] of [[21,7],[23,6],[24,4]]) {
+    stroke(s,[x-1,y-1,x+3,y+3],earth.md,2,2,organic);
+    stroke(s,[x,y,x+2,y+2],maize.lt,1,2,shine);
+  }
+  glaze(s,14,9,[8,9,10,10,11,11,11,11,11,11,11,11,11,11,11,10,10,9,8,6,4],ice,3);
+  glaze(s,14,12,[8,9,9,9,9,9,9,9,9,9,9,9,9,8,7,6],orange,4);
+  s.rect(7,15,12,9,maize.b,4,organic);
+  s.disc(14,15,9,3,maize.lt,4,organic);
+  s.disc(14,13,8,2,orange.lt,4,organic);
+  face(s,[6,20,9,18,12,19,12,25,10,26,7,24],maize.lt,4);
+  s.disc(14,9,9,3,bronze.dk,5);
+  s.disc(14,8,9,3,gold.b,5);
+  s.disc(14,7,8,2,earth.md,6);
+  s.disc(13,7,7,1,maize.lt,6);
+  stroke(s,[16,9,20,10,23,11,25,16],orange.md,4,7,organic);
+  stroke(s,[16,8,20,9,23,10,25,15],maize.b,2,7,organic);
+  bulb(s,26,17,2.5,3,maize,7,-.28);
+  for(const [x,y] of [[14,16],[18,19],[17,23],[12,23],[10,19]]) bulb(s,x,y,2.25,2.25,cream,8);
+  bulb(s,14,20,2.4,2.4,orange,9);
+  s.rect(5,14,1,7,cream.hi,10,shine);
+  spot(s,8,13);
+  spot(s,9,7);
+};
+
+painters.fert_quality=s=>{
+  bulb(s,15,20,11.8,9.1,earth,1,.23,-1,6);
+  face(s,[4,18,11,9,8,4,14,6,15,2,19,6,24,4,20,10,27,20,15,24],cream.md,1,organic);
+  face(s,[6,17,12,9,10,5,15,7,15,3,18,9,13,18,14,25,7,24],cream.b,2,organic);
+  stroke(s,[10,10,16,11,22,9],timber.dk,4,3,organic);
+  stroke(s,[10,9,16,10,21,8,25,10,23,14],maize.b,2,3,organic);
+  s.disc(14,20,7,6,mint.dk,4,organic);
+  s.disc(14,19,7,6,mint.b,4,organic);
+  leaf(s,13,21,19,15,2.4,spring,5,-.3);
+  leaf(s,14,21,9,17,2,spring,5,.3);
+  s.line(14,20,14,23,cream.b,6);
+  for(const [x,y] of [[24,23],[27,26],[22,27],[20,25]]) bulb(s,x,y,2.1,1.8,maize,7);
+  spot(s,10,13);
+};
+
+// 百草药谷。盏托、药盒和葫芦分别采用敞口、透视错开的盖子和两节圆腹。
+painters.artisan_green_tea=s=>{
+  s.disc(15,23,12,5,indigo.dk,1);
+  s.disc(15,22,12,4,garlic.b,1);
+  s.disc(15,22,9,3,mint.md,1);
+  glaze(s,15,11,[12,12,12,12,12,11,11,10,9,8,6,5,5,4],garlic,2);
+  stroke(s,[5,17,10,20,19,20,25,17],cobalt.b,2,3);
+  stroke(s,[6,18,10,21,19,21,24,18],cream.hi,1,3);
+  s.disc(15,11,12,5,ice.md,3);
+  s.disc(15,10,12,5,garlic.hi,3);
+  s.disc(15,10,10,4,leafGreen.dk,4,organic);
+  s.disc(15,11,9,3,spring.b,4,organic);
+  s.disc(11,10,4,1,spring.hi,4,organic);
+  leaf(s,15,12,10,9,1.4,leafGreen,5,1);
+  leaf(s,14,12,20,9,1.4,mint,5,.7);
+  leaf(s,21,10,20,3,2.2,leafGreen,6,-1);
+  leaf(s,21,10,29,6,2.5,spring,6,-.6);
+  spot(s,8,7);
+  s.rect(6,14,2,2,cream.hi,7,shine);
+};
+painters.meridian_salve=s=>{
+  stroke(s,[8,17,15,5,20,4,26,7,27,14,25,20],bronze.dk,4,1,metal);
+  bulb(s,20,11,8,8,copper,1);
+  s.disc(20,11,6,6,red.md,2);
+  stroke(s,[20,6,17,11,20,15,23,11,20,6],maize.b,1,2);
+  glaze(s,13,17,[10,10,10,10,10,10,10,9,9,7,5,2],bronze,3);
+  stroke(s,[4,22,8,24,17,24,22,22],jade.md,3,4);
+  stroke(s,[5,21,8,23,17,23,21,21],mint.lt,1,4);
+  s.disc(13,17,10,5,gold.b,5,metal);
+  s.disc(13,16,9,4,copper.dk,5);
+  s.disc(13,17,8,3,mint.b,6,organic);
+  stroke(s,[7,17,10,15,16,15,18,17,14,18,12,17,14,16],mint.hi,2,6);
+  leaf(s,10,17,4,10,2,mint,7,1);
+  spot(s,16,6);
+  spot(s,6,14);
+};
+painters.pill_foundation=s=>{
+  bulb(s,13,21,9,8,copper,1,-.04,-1,3);
+  bulb(s,15,10,5.9,6.2,earth,1,-.16,-.4,2);
+  s.rect(14,3,5,3,timber.dk,2);
+  s.rect(16,2,4,2,cream.md,2);
+  stroke(s,[8,14,13,16,18,15,22,10,25,12,20,15,26,18],berry.dk,3,3);
+  stroke(s,[8,13,13,15,18,14,22,9,25,11,20,14,26,17],red.b,2,3);
+  stroke(s,[9,22,10,19,15,19,17,22,15,25,10,25,9,22],maize.b,2,3);
+  s.disc(13,22,2,2,maize.lt,3);
+  bulb(s,24,23,5.2,5.3,grape,5);
+  stroke(s,[20,24,24,24,26,21,28,21],petal.lt,1,5,shine);
+  spot(s,23,20);
+  spot(s,13,8);
+  spot(s,7,19);
+};
+
+// 北境织坊与猎棚。卷起的纱布露出内芯；寒角的骨身由粗向细收束。
+painters.hemostatic_bandage=s=>{
+  face(s,[5,13,19,13,23,21,29,22,27,29,17,28,11,23],cream.md,1,organic);
+  face(s,[6,13,18,13,23,20,28,21,26,27,19,26,11,22],cream.lt,1,organic);
+  stroke(s,[24,21,22,26],red.b,3,2,organic);
+  glaze(s,12,10,[9,9,9,9,9,9,9,9,9,9,9,8,6,4],garlic,3);
+  stroke(s,[4,15,8,17,15,17,20,15],red.b,5,4,organic);
+  stroke(s,[5,14,10,16,15,16,19,14],peach.b,1,4);
+  stroke(s,[9,15,12,18,15,16],berry.md,2,5,organic);
+  stroke(s,[10,15,12,17,14,16],cream.lt,1,5,organic);
+  s.disc(12,10,9,5,cream.b,6,organic);
+  s.disc(12,9,9,5,garlic.hi,6,organic);
+  s.disc(12,9,6.7,3.3,garlic.md,6);
+  s.disc(12,9,5.4,2.7,cream.lt,6);
+  s.disc(12,9,3.3,1.7,timber.dk,6);
+  s.line(10,10,14,10,earth.b,6);
+};
+painters.tranq_dart=s=>{
+  // 两支镖错开重心，后镖带蓝羽，前镖铜针带药囊。
+  for(const [dx,dy,p] of [[0,0,cobalt],[5,5,mint]]) {
+    const a=[6+dx,19+dy,18+dx,7+dy];
+    stroke(s,a,iron.dk,4,1,metal);
+    stroke(s,[6+dx,18+dy,17+dx,7+dy],cream.lt,2,1,metal);
+    face(s,[3+dx,24+dy,6+dx,15+dy,11+dx,18+dy],iron.md,2,metal);
+    face(s,[3+dx,23+dy,6+dx,15+dy,8+dx,17+dy],ice.hi,2,metal);
+    face(s,[13+dx,10+dy,14+dx,4+dy,23+dx,2+dy,23+dx,10+dy,16+dx,13+dy],p.md,3,organic);
+    face(s,[13+dx,10+dy,14+dx,4+dy,23+dx,2+dy],p.lt,3,organic);
+    stroke(s,[13+dx,12+dy,22+dx,3+dy],p.hi,1,3);
+    stroke(s,[10+dx,11+dy,14+dx,15+dy],copper.md,3,4,metal);
+    stroke(s,[9+dx,11+dy,13+dx,15+dy],gold.lt,1,4,metal);
+  }
+  bulb(s,25,22,3,5,mint,5,-.34,-.6);
+  spot(s,24,21);
+};
+painters.hay_bundle=s=>{
+  for(const [x,y] of [[8,21],[19,19],[13,12]]) {
+    face(s,[x-5,y-2,x+4,y-8,x+9,y-6,x+10,y+2,x+3,y+7,x-4,y+6],earth.md,1,organic);
+    for(let j=0;j<6;j++) {
+      const y0=y-7+j*2;
+      stroke(s,[x+8+j%2,y0+1,x+3,y0,x-4,y0+5],j<3 ? maize.lt:earth.b,2,2,organic);
+      s.line(x+2,y0+1,x+7,y0+1,j<3?maize.b:earth.md,2,organic);
+    }
+    stroke(s,[x,y-5,x+7,y-4,x+7,y+4],leafGreen.md,3,3,organic);
+    stroke(s,[x-1,y-5,x+6,y-4,x+6,y+5],mint.b,1,3,organic);
+    bulb(s,x,y+2,5.7,5.9,maize,4);
+    stroke(s,[x-4,y+4,x-4,y,x-1,y-2,x+3,y,x+3,y+4,x,y+5,x-2,y+3,x,y],earth.b,1,5,organic);
+  }
+};
+painters.boss_summon_frost=s=>{
+  const path=[[5,4,1],[7,10,2],[11,14,3],[16,16,4],[20,15,5],[23,12,6],[23,9,6]];
+  for(let j=1;j<path.length;j++) {
+    const [x,y,w]=path[j], [xx,yy]=path[j-1];
+    stroke(s,[xx,yy,x,y],indigo.dk,w*2,1,organic);
+    stroke(s,[xx-1,yy-1,x-1,y-1],cobalt.b,w*1.5,2,organic);
+    stroke(s,[xx-1,yy-2,x-1,y-2],ice.hi,w*.62,3,organic);
+  }
+  stroke(s,[11,14,11,23,15,26,19,24,22,19],earth.b,2,1);
+  stroke(s,[10,13,10,22,14,25,18,23,21,18],cream.lt,1,1);
+  stroke(s,[11,11,8,17,12,20],copper.b,3,3,metal);
+  stroke(s,[12,11,9,16,10,17],gold.lt,1,3,metal);
+  s.disc(23,8,6,5,gold.md,4,metal);
+  s.disc(22,7,6,4,maize.lt,4,metal);
+  s.disc(22,7,5,3,indigo.dk,4);
+  s.disc(22,8,3,1,cobalt.md,5);
+  face(s,[20,12,24,16,20,23,16,17],gold.b,6,metal);
+  face(s,[20,13,23,16,20,22,17,17],frost.b,6,crystal);
+  stroke(s,[18,17,20,14,20,18],ice.hi,1,6,shine);
+  bulb(s,14,26,2.3,3,frost,7,-.2);
+};
+
+// 铁炉堡。轴承保留透空的轴孔，滚珠在两圈钢边之间，右下露出外圈的厚度。
+painters.steel_bearing=s=>{
+  for(let k=3;k>=0;k--) {
+    for(let y=-11;y<=11;y++) for(let x=-13;x<=13;x++) {
+      const r=Math.hypot(x,y*1.19);
+      if(r>13.1 || r<5) continue;
+      const v=(-.6*x-.7*y)/r;
+      const c=k>0 ? (v>.35?iron.b:v>-.06?iron.md:iron.dk) : r<6.6 ?
+        (v>.2?cream.hi:iron.lt) : r<10.9 ? PALETTES.ink.dk :
+        v>.54?iron.hi:v>0?iron.lt:v>-.55?iron.b:iron.md;
+      s.px(16+x,14+y+k,c,1,metal);
+    }
+  }
+  for(let k=0;k<10;k++) {
+    const a=k*Math.PI/5;
+    const x=Math.round(16+9*Math.cos(a)), y=Math.round(14+7.3*Math.sin(a));
+    bulb(s,x,y,1.9,1.9,k<5?copper:gold,2);
+    s.px(x-1,y-1,cream.hi,3,shine);
+  }
+  spot(s,10,6);
+};
+painters.mech_repair_kit=s=>{
+  stroke(s,[9,12,9,6,12,4,19,4,22,6,22,12],iron.dk,4,1,metal);
+  stroke(s,[8,10,8,6,11,3,19,3,22,6,22,11],iron.lt,1,1,metal);
+  box(s,4,10,24,17,iron,2,metal);
+  box(s,3,8,26,8,red,3,metal);
+  box(s,4,17,23,8,red,4,metal);
+  s.rect(6,16,19,2,PALETTES.ink.dk,4,metal);
+  for (const x of [6,22]) {
+    box(s,x,11,4,8,gold,5,metal);
+    s.rect(x+1,15,2,2,timber.dk,5);
+    s.line(x,22,x,24,iron.dk,5);
+  }
+  // 扳手开口朝左上，柄尾带圆眼。
+  stroke(s,[10,24,20,14],iron.dk,5,6,metal);
+  stroke(s,[10,23,20,13],iron.hi,3,6,metal);
+  stroke(s,[16,13,17,11,21,15,24,14],iron.b,4,7,metal);
+  stroke(s,[16,12,16,10,21,14,23,13],ice.hi,2,7,metal);
+  face(s,[19,9,23,9,23,12,21,12],red.md,7);
+  s.disc(10,23,3,3,cream.lt,7,metal);
+  s.disc(10,23,1,1,iron.dk,7,metal);
+};
+painters.servo_motor=s=>{
+  const wire=[26,12,28,15,27,23,23,26,17,26];
+  stroke(s,wire,PALETTES.ink.dk,3,1,organic);
+  stroke(s,wire,red.b,1,1,organic);
+  box(s,13,24,8,5,cream,2,metal);
+  for (let k=0;k<10;k++) {
+    const x=20-k, y=11+k;
+    const p=k===0 || k>=8?iron:copper;
+    s.disc(x,y,8,8,p.md,3,metal);
+    s.disc(x-1,y-1,7,7,p.b,3,metal);
+    stroke(s,[x-7,y,x-5,y-5,x,y-7,x+4,y-6],k%2?p.hi:p.md,2,3,metal);
+  }
+  for(let j=0;j<=6;j+=2) {
+    stroke(s,[21-j,6+j,25-j,10+j,25-j,15+j],copper.md,1,3,metal);
+    s.line(24-j,11+j,24-j,14+j,copper.b,3,metal);
+  }
+  s.disc(11,20,8,8,iron.dk,4,metal);
+  s.disc(10,19,7,7,iron.lt,4,metal);
+  s.disc(10,20,5,5,cobalt.dk,4,metal);
+  s.disc(10,20,4,4,iron.b,5,metal);
+  stroke(s,[10,20,5,25],PALETTES.ink.dk,5,6,metal);
+  stroke(s,[9,19,4,24],ice.lt,2,7,metal);
+  rivet(s,5,25,gold,8);
+  spot(s,8,14);
+};
+
+// 赤炎港。板上走线刻进翠色基板，蓄电池用双管护框，货舱和动力舱采用不同安装轮廓。
+painters.circuit_board=s=>{
+  face(s,[4,8,24,4,28,7,28,24,6,28,3,25],jade.dk,1,metal);
+  face(s,[3,6,25,3,25,22,3,25],mint.md,1);
+  stroke(s,[3,25,3,6,25,3],mint.hi,1,2);
+  for(let i=0;i<4;i++) {
+    const x=6+i*5;
+    stroke(s,[x,7,x,9,x+3,12,x+3,16,x,19,x,23],maize.lt,1,3,metal);
+    rivet(s,x,8-Math.floor(i/2),gold,3);
+    box(s,x,24-Math.floor(i/2),3,5,gold,3,metal);
+  }
+  for (let y=12;y<=17;y+=3) s.line(5,y+1,24,y-1,cream.b,3,metal);
+  box(s,9,9,11,11,PALETTES.ink,4,metal);
+  face(s,[11,14,14,10,18,14,14,18],cobalt.lt,5,metal);
+  face(s,[12,14,14,12,16,14,14,16],ice.hi,5,shine);
+  rivet(s,6,21,copper,6);
+  rivet(s,22,19,copper,6);
+};
+painters.power_cell=s=>{
+  stroke(s,[8,8,9,4,12,3,18,3,22,5,23,10],copper.md,3,1,metal);
+  stroke(s,[8,7,9,4,12,3,18,3,22,5,22,9],gold.lt,1,1,metal);
+  for (const x of [15,5]) {
+    const y=x===5?9:6;
+    box(s,x+3,y-3,5,4,gold,2,metal);
+    box(s,x,y,11,20,iron,3,metal);
+    box(s,x+1,y+3,9,14,cobalt,4,metal);
+    s.rect(x+3,y+4,2,11,ice.hi,4,shine);
+    for (const j of [0,15]) {
+      box(s,x-1,y+j,13,5,indigo,5,metal);
+      s.rect(x,y+j+1,4,1,ice.lt,6,metal);
+    }
+  }
+  gem(s,16,17,5,gold,7,false);
+  gem(s,16,17,3,ice,8,false);
+};
+
+painters.veh_cargo=s=>{
+  for(const x of [7,22]) {
+    s.disc(x,25,4,4,PALETTES.ink.dk,1,metal);
+    s.disc(x,25,2.3,2.3,iron.b,1,metal);
+    s.px(x-1,24,ice.hi,1,metal);
+  }
+  face(s,[3,10,11,4,29,4,21,11],earth.lt,2,organic);
+  face(s,[21,10,29,4,29,20,21,25],timber.md,3,organic);
+  box(s,3,10,19,15,earth,4,organic);
+  for(const y of [14,18,22]) {
+    s.line(5,y,20,y,timber.md,4,organic);
+    s.line(22,y,28,y-4,timber.dk,4,organic);
+  }
+  for(const x of [4,18]) {
+    stroke(s,[x,23,x,10,x+7,5],iron.dk,3,5,metal);
+    stroke(s,[x,22,x,10,x+7,5],iron.lt,1,5,metal);
+    rivet(s,x,12,gold,6);
+    rivet(s,x,21,iron,6);
+  }
+  for(const x of [7,22]) rivet(s,x,26,iron,5);
+  stroke(s,[24,9,24,21],cobalt.md,3,5,metal);
+  stroke(s,[23,8,23,21],ice.lt,1,5,metal);
+  box(s,8,10,8,11,cobalt,6,metal);
+  stroke(s,[9,15,11,13,14,15],cream.lt,1,7);
+  s.line(11,14,11,17,cream.hi,7);
+};
+painters.veh_engine=s=>{
+  // 动力舱两侧的散热管绕过晶石，飞轮与侧排气管让正面不再是货箱。
+  box(s,7,11,19,14,iron,1,metal);
+  for(const d of [-1,1]) {
+    const x=16+d*8;
+    stroke(s,[x,6,x,14,x+d*3,17,x+d*3,22,x,24],iron.dk,4,2,metal);
+    stroke(s,[x-1,5,x-1,14,x+d*3-1,17,x+d*3-1,21],iron.hi,1,2,metal);
+    for(const i of [0,1]) {
+      const dx=x-d*i*4;
+      stroke(s,[dx,8,dx,13,16+d*3,18],copper.dk,4,3,metal);
+      stroke(s,[dx-1,7,dx-1,13,15+d*3,18],copper.lt,2,3,metal);
+    }
+    box(s,x-4,6,8,5,iron,4,metal);
+    box(s,x-3,3,6,5,cobalt,4,metal);
+  }
+  gem(s,16,11,6,cobalt,5,false);
+  gem(s,16,11,4,ice,5,false);
+  box(s,8,17,16,8,bronze,6,metal);
+  wheel(s,16,22,7,iron,7);
+  s.disc(16,22,2.5,2.5,copper.b,8,metal);
+  rivet(s,16,22,gold,8);
 };
 
 export function registerProduceArt(bank) {

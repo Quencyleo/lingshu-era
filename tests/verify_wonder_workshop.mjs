@@ -10,7 +10,7 @@ import * as Save from '../js/saveMigrator.js';
 import * as Landmarks from '../js/landmarks.js';
 import { SITE_IDS, INSTRUMENTS, newRound, search, turn, readBoard, validRound } from '../js/wonderPuzzles.js';
 import { WORKS, workAt, PADS, runWorkshop, operateWorkshop, runningWorks } from '../js/wonderWorkshop.js';
-import { workPanel, drawFoundation, drawStations, readout } from '../js/wonderScene.js';
+import { workPanel, drawFoundation, drawStations, readout, drawRailway, trackRun, layoutBoard } from '../js/wonderScene.js';
 import { registerWonderArt } from '../js/wonderArt.js';
 import { installHeadlessCanvasShim } from '../tools/pixel_workbench.mjs';
 
@@ -392,3 +392,172 @@ console.log('[PASS] Insufficient room/remote storage never partially charge or a
   } finally { Date.now=now; }
 }
 console.log('[PASS] Shared board over RPC, actor reach, genuine payment, refund, duplicate and simultaneous settlement');
+
+{
+  const g=game();
+  const w=g.worlds.surface;
+  function place(x,y,id) {
+    const tile=World.getTile(w,w.spawnX+x,w.spawnY+y);
+    tile.building=id?{id,dir:0,hp:100,maxHp:100,playerBuilt:true}:null;
+    World.syncBuildingIndexForTile(w,tile);
+    return tile.building;
+  }
+  const furnace=place(1,0,'furnace');
+  place(-3,-3,'spirit_reactor');
+  g.inv.iron_ore=90;
+  const base=Factory.updatePowerGrid(g).gen;
+  g.worldDepth.tiers.rail_overpass=1;
+  g.worldDepth.tiers.volcano_forge=1;
+  Depth.updateWonderSanctuaries(g,0);
+  const gen=Factory.updatePowerGrid(g).gen;
+  assert.equal(gen,base+25+45);
+  for(let i=0;i<4;i++) {
+    Depth.updateWonderSanctuaries(g,0.1);
+    assert.equal(Factory.updatePowerGrid(g).gen,gen);
+  }
+  for(const id of ['volcano_forge','rail_overpass']) {
+    here(g,id); press(g,id,'visit'); press(g,id,'build'); solve(g,id);
+  }
+  assert.equal(Factory.updatePowerGrid(g).gen,gen+12);
+  carry(g,WORKS.rail_overpass.lines[1].cost);
+  press(g,'rail_overpass','use',1);
+  assert.equal(Factory.updatePowerGrid(g).gen,gen);
+  Factory.updateFactory(g,1.21);
+  assert(furnace.production.activeJob);
+  const before=furnace.production.activeJob.work;
+  Factory.updateFactory(g,0.10);
+  const delta=furnace.production.activeJob.work-before;
+  assert(Math.abs(delta-0.1*1.20*1.32)<1e-6,'expected rail +12% +8% and forge +20% +12% once, got '+delta);
+  place(-3,-3,null);
+  for(let i=0;i<50;i++) place(6+i%7,5+Math.floor(i/7),'assembler');
+  const stopped=furnace.production.activeJob.work;
+  Factory.updateFactory(g,0.1);
+  assert(!Factory.canIndustrialRun(g));
+  assert.equal(furnace.production.activeJob.work,stopped);
+}
+console.log('[PASS] Grid arithmetic, single clean-power input, mode replacement, actual furnace throughput and outage');
+
+{
+  const g=game();
+  const talk=(target,id)=>Registry.dispatchNetCommand(target,'wonder:resident',{id});
+  const train=here(g,'rail_overpass');
+  assert(!talk(g,train.id).ok,'discovery required');
+  press(g,train.id,'visit');
+  assert(!talk(g,train.id).ok,'chapter required');
+  g.tutorialStep=2;
+  assert(talk(g,train.id).ok);
+  assert(!talk(g,train.id).ok);
+  assert.equal(g.disciples.filter(d=>d.uniqueNpc==='lin_shuang').length,1);
+  const tomb=here(g,'sword_tomb');
+  press(g,tomb.id,'visit');
+  assert(talk(g,tomb.id).ok);
+  assert.equal(g.enemies.surface.length,1);
+  assert.equal(g.enemies.surface[0].netId,tomb.lastChallenge);
+  assert(!talk(g,tomb.id).ok);
+  g.enemies.surface[0].hp=0;
+  assert(!talk(g,tomb.id).ok);
+  const loaded=game();
+  loaded.worlds.surface=World.hydrateWorld(JSON.parse(JSON.stringify(World.serializeWorld(g.worlds.surface))));
+  here(loaded,tomb.id);
+  assert(!talk(loaded,tomb.id).ok,'loading cannot replay the same challenge');
+  const ch=Registry.getSyncChannel('wonder_workshop');
+  const promoted=game();
+  here(promoted,train.id);
+  press(promoted,train.id,'visit');
+  press(promoted,train.id,'build');
+  assert(workAt(promoted,train.id).board);
+  ch.hydrateGuest(promoted,JSON.parse(JSON.stringify(ch.serializeHost(g))));
+  assert(!workAt(promoted,train.id).board,'guest solo board cleared by room on join');
+  assert(mark(promoted,train.id).npcRecruited);
+  here(promoted,tomb.id);
+  assert(!talk(promoted,tomb.id).ok,'new host cannot replay a completed trial');
+  promoted.day++;
+  assert(talk(promoted,tomb.id).ok);
+}
+console.log('[PASS] One resident hire, one trial a day, no replay on load, room join or host transition');
+
+{
+  installHeadlessCanvasShim();
+  const bank={};
+  registerWonderArt(bank);
+  const props=bank.props;
+  for (const [id,s] of Object.entries(props)) {
+    assert.equal(s.drawW*2,s.width,id);
+    assert.equal(s.drawH*2,s.height,id);
+    assert(!s._emissiveCanvas,id);
+  }
+  const images=[],labels=[];
+  const ctx={
+    drawImage(sprite,x,y,w,h) {
+      assert([x,y,w,h].every(Number.isFinite));
+      images.push({sprite,x,y,w,h});
+    },
+    strokeText(){},fillText(label,x,y){labels.push({label,x,y});},
+  };
+  const g=game();
+  g.sprites=bank;
+  for (const id of SITE_IDS) {
+    const lm=here(g,id);
+    press(g,id,'visit');
+    press(g,id,'build');
+    const q=workAt(g,id).board;
+    assert.equal(layoutBoard(id,q).marks.length,3);
+    for (let i=0;i<3;i++) for (const zoom of [0.55,1,1.8]) {
+      here(g,id,i);
+      const view={W:1024,H:600,cam:g.player,zoom};
+      images.length=labels.length=0;
+      drawFoundation(ctx,g,lm);
+      drawStations(ctx,g,lm,g.elapsed);
+      assert.equal(images.length,5,'platform, three stations, active station arrow');
+      assert.equal(images.filter(x=>x.sprite===props.wonder_pointer).length,1);
+      images.length=0;
+      readout(ctx,g,lm,{},view);
+      assert.equal(images.length,4);
+      const [sidebar,...dials]=images;
+      assert.equal(sidebar.sprite,props.wonder_ledger);
+      assert(sidebar.x>750 && sidebar.y>=100 && sidebar.x+sidebar.w<=view.W && sidebar.y+sidebar.h<view.H-100);
+      assert.equal(dials[i].sprite,props.wonder_dial_focus);
+      assert(dials.every(d=>d.x>238 && d.x+d.w<sidebar.x && d.y>92 && d.y+d.h<515));
+      assert(dials[0].x+dials[0].w<=dials[1].x && dials[1].x+dials[1].w<=dials[2].x);
+      assert(labels.every(l=>l.x>240 && l.x<view.W && l.y>90 && l.y<view.H-100));
+    }
+    if (id==='rail_overpass') {
+      const expected=['ore','grain','herb','riders'];
+      const verify=()=>{
+        images.length=0;
+        drawRailway(ctx,g,lm,g.elapsed);
+        assert.deepEqual(images.slice(-5,-1).map(pic=>pic.sprite),
+          workAt(g,id).board.values.map(n=>props['wonder_car_'+expected[n]]));
+      };
+      verify();
+      const index=search(id,q)[0];
+      here(g,id,index);
+      press(g,id,'touch',index);
+      verify();
+    }
+    solve(g,id);
+    images.length=0;
+    readout(ctx,g,lm,{}, {W:1024,H:600,cam:g.player,zoom:1});
+    assert.equal(images.filter(p=>p.sprite===props.wonder_pip_focus).length,1);
+  }
+  for (const id of ['rail_overpass','peach_tree']) {
+    const before=Landmarks.getLandmarkSprite(id),after=Landmarks.getLandmarkSprite(id,true);
+    assert.notEqual(before.canvas,after.canvas);
+    assert.equal(after.w*2,after.canvas.drawW);
+    assert.equal(after.h*2,after.canvas.drawH);
+  }
+  const rail=here(g,'rail_overpass'),sw=g.worlds.surface;
+  assert(trackRun(sw,rail,1)>=2,'eastbound road');
+  const t=World.getTile(sw,rail.tx+4,rail.ty);
+  const house=t.building={id:'house',playerBuilt:true};
+  assert.equal(trackRun(sw,rail,1),1,'never overlap new construction');
+  const pos=n=>{
+    images.length=0;
+    drawRailway(ctx,g,rail,n);
+    assert.equal(images.at(-1).sprite,props.wonder_car_head);
+    return images.at(-1).x;
+  };
+  assert(pos(8)>pos(0),'restored train traverses rebuilt tracks');
+  assert.equal(t.building,house);
+}
+console.log('[PASS] All seven station readouts, 1024x600 at three zoom levels, road safety and rolling stock');
