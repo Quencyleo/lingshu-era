@@ -1,3 +1,4 @@
+import { KITCHEN_ITEMS, KITCHEN_CATEGORIES } from './kitchenCatalog.js';
 // 灵枢纪元：万象宗门 — 核心配置数据表 (灵脉耕植 · 旧世遗珍 · 天工灵网 · 山海契约 · 诸天飞升)
 import {
   PASTORAL_ITEMS,
@@ -226,6 +227,7 @@ export const ITEMS = {
   bio_dome:          { name: '生态修炼空投舱',   icon: '舱', cat: 'orbital', price: 310, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的生态灵田、弟子修炼与空投登陆舱，支持门人驻舰修行与空降支援！' },
   // === v3.7.0 《山海田园物产大全》139 项原创田园物产（来自 js/pastoralCatalog.js） ===
   ...PASTORAL_ITEMS,
+  ...KITCHEN_ITEMS,
   // === v3.8.0 狩猎、畜牧与首领掉落物（来自 js/ranchCatalog.js） ===
   ...RANCH_ITEMS,
   // === v3.9.0 地心要塞物产、机关与器魂 ===
@@ -499,13 +501,13 @@ export const TOOLS = Object.freeze({
 // 装备阶梯 (玄铁锻造 · 现代军工 · 仙侠神兵；普通武器 traits 为空，严禁越权挖矿/砍树)
 export const EQUIPMENT = {
   weapons: {
-    wood_sword:    { id: 'wood_sword',    name: '桃木灵剑',     icon: '剑', type: 'melee',  dmg: 18, range: 64,  cd: 0.36, qiCost: 0,  traits: [], cost: { wood: 10 }, desc: '入门桃木剑，专司斩妖除魔（不可挖矿或砍树）。' },
-    steel_sword:   { id: 'steel_sword',   name: '青钢玄铁剑',   icon: '剑', type: 'melee',  dmg: 34, range: 74,  cd: 0.32, qiCost: 0,  traits: [], cost: { iron: 10, wood: 6 }, reqTech: 'metallurgy', desc: '玄铁锻造利剑，附带剑气波，专司近战搏杀。' },
-    flame_blade:   { id: 'flame_blade',   name: '赤炎斩煞剑',   icon: '火', type: 'melee',  dmg: 56, range: 86,  cd: 0.30, qiCost: 4,  traits: [], cost: { iron: 18, spirit_stone: 10 }, reqTech: 'alchemy_array', desc: '烈焰附魔神兵，对魔尸造成额外灼烧。' },
-    rune_pistol:   { id: 'rune_pistol',   name: '符篆左轮枪',   icon: '枪', type: 'ranged', dmg: 28, range: 300, cd: 0.30, ammo: 1,   noise: 28, traits: [], cost: { iron: 8, scrap: 6 }, reqTech: 'steam_runes', desc: '现代枪械铭刻符文，但枪声会吸引尸潮。' },
-    spirit_rifle:  { id: 'spirit_rifle',  name: '灵能突击步枪', icon: '枪', type: 'ranged', dmg: 48, range: 380, cd: 0.16, ammo: 1,   noise: 38, traits: [], cost: { iron: 16, copper: 10, chip: 4 }, reqTech: 'electric_qi', desc: '全自动脉冲步枪，火力压制魔尸与敌军。' },
-    flying_sword:  { id: 'flying_sword',  name: '青冥御剑阵',   icon: '剑', type: 'magic',  dmg: 72, range: 360, cd: 0.28, qiCost: 7, noise: 6,  traits: [], cost: { spirit_stone: 24, iron: 20, chip: 6 }, reqTech: 'cyber_xianxia', desc: '御剑破空，无声穿透多名敌人。' },
-    quantum_saber: { id: 'quantum_saber', name: '量子诛仙剑',   icon: '星', type: 'magic',  dmg: 125,range: 420, cd: 0.22, qiCost: 10,noise: 12, traits: ['cleave_wood'], cost: { mech_core: 2, spirit_stone: 40, chip: 12 }, reqTech: 'star_ascension', desc: '赛博修仙终极神兵，一剑破星穹！【神兵特性·斩木】高维光刃挥斩时可顺势劈断沿途古松与翠竹。' },
+    wood_sword:    { id: 'wood_sword',    name: '桃木灵剑',     icon: '剑', type: 'melee',  dmg: 18, range: 64,  cd: 0.36, qiCost: 0,  traits: [], cost: { wood: 10 }, desc: '第三剑收招后，护弧在前方挡一发普通飞弹，持续 0.35 秒。爆弹和反弹不受阻。' },
+    steel_sword:   { id: 'steel_sword',   name: '青钢玄铁剑',   icon: '剑', type: 'melee',  dmg: 34, range: 74,  cd: 0.32, qiCost: 0,  traits: [], cost: { iron: 10, wood: 6 }, reqTech: 'metallurgy', desc: '第三剑放出七格剑气，贯穿近战范围以外的三名敌人。已经斩中的敌人不重复受伤。' },
+    flame_blade:   { id: 'flame_blade',   name: '赤炎斩煞剑',   icon: '火', type: 'melee',  dmg: 56, range: 86,  cd: 0.30, qiCost: 4,  traits: [], cost: { iron: 18, spirit_stone: 10 }, reqTech: 'alchemy_array', desc: '每击点燃敌人。第三剑斩中燃烧的敌人时，在最近一名脚下留下火种，四分之一秒后爆燃。' },
+    rune_pistol:   { id: 'rune_pistol',   name: '符篆左轮枪',   icon: '枪', type: 'ranged', dmg: 28, range: 300, cd: 0.30, ammo: 1,   noise: 28, traits: [], cost: { iron: 8, scrap: 6 }, reqTech: 'steam_runes', desc: '命中烙下符印。2.4 秒内绕到侧面再击同一目标，错开 22.5 度即可破印，追加 1.55 倍伤害。' },
+    spirit_rifle:  { id: 'spirit_rifle',  name: '灵能突击步枪', icon: '枪', type: 'ranged', dmg: 48, range: 380, cd: 0.16, ammo: 1,   noise: 38, traits: [], cost: { iron: 16, copper: 10, chip: 4 }, reqTech: 'electric_qi', desc: '1.6 秒内换目标射击，电索自新目标折向六格内的上一名敌人，伤及连线上的敌人。' },
+    flying_sword:  { id: 'flying_sword',  name: '青冥御剑阵',   icon: '剑', type: 'magic',  dmg: 72, range: 360, cd: 0.28, qiCost: 7, noise: 6,  traits: [], cost: { spirit_stone: 24, iron: 20, chip: 6 }, reqTech: 'cyber_xianxia', desc: '三剑齐发。两翼向外分开，在准星处与中剑交汇，随后分向两侧。瞄准敌群后排让剑阵穿行。' },
+    quantum_saber: { id: 'quantum_saber', name: '量子诛仙剑',   icon: '星', type: 'magic',  dmg: 125,range: 420, cd: 0.22, qiCost: 10,noise: 12, traits: ['cleave_wood'], cost: { mech_core: 2, spirit_stone: 40, chip: 12 }, reqTech: 'star_ascension', desc: '剑锋命中或飞至准星时留下短线，0.22 秒后向两侧横斩。预判走位，截断整列追兵。' },
     heavy_cannon:  { id: 'heavy_cannon',  name: '天工单兵破城炮', icon: '炮', type: 'ranged', dmg: 95,  range: 380, cd: 0.9,  ammo: 4,        noise: 55, splash: 68,  siegeMult: 3.0, traits: [], reqTech: 'steam_runes',   cost: { siege_kit: 1, iron: 14, copper: 8 }, desc: '纯工业重火力单兵火炮（零灵气消耗），耗 4 弹药轰出范围爆破，破城 3 倍伤！' },
     railgun:       { id: 'railgun',       name: '电磁轨道贯穿炮', icon: '炮', type: 'ranged', dmg: 148, range: 480, cd: 0.75, batteryCost: 1, noise: 32, pierce: 6,   beam: true,     traits: [], reqTech: 'electric_qi',   cost: { chip: 6, battery: 4, iron: 18 }, desc: '天工电磁轨道炮（零灵气消耗），耗 1 聚灵电池瞬发贯穿高能电磁束，连穿 6 敌！' },
     orbital_beacon:{ id: 'orbital_beacon',name: '天基轨道离子信标',icon: '标',type: 'ranged', dmg: 280, range: 500, cd: 2.6,  batteryCost: 2, noise: 48, splash: 110, siegeMult: 3.5, orbital: true, traits: [], reqTech: 'cyber_xianxia', cost: { mech_core: 2, chip: 10, spirit_stone: 20 }, desc: '终极工业天基武器（零灵气消耗），耗 2 聚灵电池召唤苍穹离子光柱，3.5 倍毁城！' },
@@ -636,6 +638,12 @@ export const RECIPES = [
   ...RANCH_RECIPES,
   ...FORTRESS_RECIPES,
 ];
+
+// 同一清单用于批次来源校验与存档服务。屠宰产出属于 RANCH_RECIPES，伙房专菜另列。
+export const ECONOMY_CRAFTED_ITEMS = Object.freeze([...new Set([
+  ...RECIPES.flatMap(recipe => Object.keys(recipe.out || {})),
+  ...Object.keys(KITCHEN_ITEMS),
+])].filter(id => Object.hasOwn(ITEMS, id) && ITEMS[id].cat !== 'currency').sort());
 
 // 建造与天工自动化设施目录
 // 设施元数据与其余建筑在同层加载。星港逻辑只负责注册行为与交易。
@@ -2143,6 +2151,7 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   leather: 'ore_material',
   // === v3.7.0 山海田园 139 项新物品 1:1 归类映射 ===
   ...PASTORAL_ITEM_CATEGORY_MAP,
+  ...KITCHEN_CATEGORIES,
   // === v3.8.0 狩猎与畜牧物品分类 ===
   ...RANCH_ITEM_CATEGORY_MAP,
   ...FORTRESS_ITEM_CATEGORY_MAP,

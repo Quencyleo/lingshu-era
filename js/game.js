@@ -1,3 +1,6 @@
+import * as Kitchen from './kitchen.js';
+import { containSiegeCamera } from './vergeArt.js';
+import { queueFieldText, receiveNotice, stepReceipts } from './fieldSignals.js';
 import { connectFrontier, sitePrompt } from './frontierSites.js';
 // 灵枢纪元：万象宗门 — 主游戏引擎入口与输入/存档/状态循环
 import {
@@ -383,6 +386,8 @@ export class LingShuGame {
     this.activeEnvoy = null;
     this._factionDiploMeta = null;
     this.sectKinship = null;
+    this.sectLives = null;
+    this.kitchen = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -1628,6 +1633,8 @@ export class LingShuGame {
     this.activeEnvoy = null;
     this._factionDiploMeta = null;
     this.sectKinship = null;
+    this.sectLives = null;
+    this.kitchen = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -1720,6 +1727,8 @@ export class LingShuGame {
     this.ultimateVictory = false;
     this.eternalFreeEra = false;
     this.ultimateQuest = null;
+    this.trailJournal = null;
+    this._trailBearing = null;
     this.npcDialogueOpen = false;
     this.unlockedTechs = [];
     this.activePolicies = [];
@@ -2633,15 +2642,11 @@ export class LingShuGame {
   addLog(msg, kind = '') { this.ui.addLogEntry(msg, kind); }
 
   spawnFloat(x, y, text, color = '#fff') {
-    let nextY = y;
-    for (let tries = 0; tries < 6; tries++) {
-      const collides = this.floats.some(
-        (f) => f && f.life > 0.70 && Math.abs(f.x - x) < 46 && Math.abs(f.y - nextY) < 15
-      );
-      if (!collides) break;
-      nextY -= 15;
-    }
-    this.floats.push({ x, y: nextY, text, color, life: 1.1 });
+    queueFieldText(this, x, y, text, color);
+  }
+
+  showReceipt(drop, quantity, name) {
+    receiveNotice(this, drop, quantity, name);
   }
 
   addScreenShake(amt) {
@@ -3825,6 +3830,8 @@ export class LingShuGame {
       clearBattleOrders(unit);
     }
 
+    if (army.length) Kitchen.issueMarchMeals(this, army.filter(d => sw.returnUnits.has(d)));
+
     // 生成敌方守军与城主 / 深空帝君 Boss（避开城内建筑格；garrison 统一归一化为有限非负数，缺省默认 16）
     this.enemies.siege = [];
     const isSpace = !!sw.isSpaceSiege;
@@ -4051,6 +4058,7 @@ export class LingShuGame {
     }
     this.squadOrder = this.preSiegePos?.squadOrder || 'follow';
     this.preSiegePos = null;
+    Kitchen.clearMarchMeals(this);
     this.siegeBattleId = null;
     if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
     this.lastTacticalOrder = null;
@@ -4728,7 +4736,7 @@ export class LingShuGame {
 
       // 360° 深空仙舟舰队战键位优先接管
       if (isSpaceBattleActive(this)) {
-        if (handleSpaceBattleKeyDown(this, code)) e.preventDefault();
+        if (handleSpaceBattleKeyDown(this, code, e.repeat)) e.preventDefault();
         return;
       }
 
@@ -5314,10 +5322,9 @@ export class LingShuGame {
     const H = this.renderer?._viewH || window.innerHeight || this.canvas.height;
     this.mouse.worldX = (this.mouse.x - W / 2) / this.camera.zoom + this.camera.x;
     this.mouse.worldY = (this.mouse.y - H / 2) / this.camera.zoom + this.camera.y;
-    this.hoverTile = {
-      tx: Math.floor(this.mouse.worldX / TILE_SIZE),
-      ty: Math.floor(this.mouse.worldY / TILE_SIZE),
-    };
+    const tx = Math.floor(this.mouse.worldX / TILE_SIZE);
+    const ty = Math.floor(this.mouse.worldY / TILE_SIZE);
+    if (this.hoverTile?.tx !== tx || this.hoverTile?.ty !== ty) this.hoverTile = { tx, ty };
   }
 
   _placeBuildingAtHover() {
@@ -6625,6 +6632,7 @@ export class LingShuGame {
       for (const drop of this._netAuthority.activeDrops.values()) {
         if (!drop || !Number.isFinite(drop.x) || !Number.isFinite(drop.y)) continue;
         if (drop.layer && drop.layer !== curLyr) continue;
+        if (drop.meta?.combat && Date.now()<drop.ts+drop.meta.delay) continue;
         const d = Math.hypot(drop.x - p.x, drop.y - p.y);
         if (d <= bestDropDist) { bestDropDist = d; bestDrop = drop; }
       }
@@ -6633,7 +6641,7 @@ export class LingShuGame {
         result.primary = {
           kind: 'coop_drop',
           key: 'F',
-          label: `拾取赠礼【${itemName} ×${bestDrop.qty}】`,
+          label: `拾取${bestDrop.meta?.combat ? '战利品' : '赠礼'}【${itemName} ×${bestDrop.qty}】`,
           target: bestDrop,
           variant: 'merchant',
         };
@@ -6706,7 +6714,7 @@ export class LingShuGame {
     if (!result.primary && this.activeLayer === 'surface' && world?.landmarks?.length) {
       const lm = findNearestLandmark(world, p.x, p.y, 96);
       if (lm) {
-        const rawLbl = getLandmarkPromptLabel(lm) || `探访 ${lm.name || '九州奇观'}`;
+        const rawLbl = getLandmarkPromptLabel(lm, this) || `探访 ${lm.name || '九州奇观'}`;
         result.primary = {
           kind: 'landmark',
           key: 'F',
@@ -7009,9 +7017,10 @@ export class LingShuGame {
     if (primary.kind === 'coop_drop') {
       const drop = primary.target;
       const claimRes = NetAuthority.requestClaimCoopDrop(this, drop.dropId);
+      if (claimRes?.reason === 'pack_full') this.toast('行囊装不下这批战利品，腾出空间再拾取。','warn');
       if (claimRes?.ok && !claimRes?.pending) {
         this.audio?.play?.('coin');
-        this.toast(`[联机赠礼] 已拾取【${ITEMS[drop.itemId]?.name || drop.itemId} ×${drop.qty}】！`, 'good');
+        if (!drop.meta?.combat) this.toast(`[联机赠礼] 已拾取【${ITEMS[drop.itemId]?.name || drop.itemId} ×${drop.qty}】！`, 'good');
       }
       this.ui?.updateHud?.();
       return;
@@ -9882,6 +9891,8 @@ export class LingShuGame {
     this.previewGame = null;
     this.sectFormation = null;
     this.sectKinship = null;
+    this.sectLives = null;
+    this.kitchen = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -11303,6 +11314,13 @@ export class LingShuGame {
       }
 
       // 钓鱼小游戏更新（优先 v2.5 竖排浮标，兼容旧版横条；对话/弹窗/暂停期间暂停推进，收杆后 380ms 防 Space 误暂停）
+      if (this.activeLayer === 'siege') {
+        containSiegeCamera(this.camera, this.worlds.siege, this.renderer._viewW || window.innerWidth,
+          this.renderer._viewH || window.innerHeight, this.controlMode === 'colony');
+      }
+      // 指针不动时，走位、相机平移和缩放同样改变瞄准格。
+      if (this.hoverTile) this._updateMouseWorld();
+
       const fishWasActive = !!this.fishingMini?.active;
       if (fishWasActive) {
         if (!this.hasBlockingModal && !this.activeEvent && !this.npcDialogueOpen && this.speed > 0) {
@@ -11523,6 +11541,7 @@ export class LingShuGame {
         pt.life -= rawDt;
         if (pt.life <= 0) this.particles.splice(i, 1);
       }
+      stepReceipts(this, rawDt, this.ui?.receiptRail);
       for (let i = this.floats.length - 1; i >= 0; i--) {
         const ft = this.floats[i];
         ft.y -= 28 * rawDt; ft.life -= rawDt;

@@ -7,7 +7,7 @@
 //   5. 提供 <128KB 紧凑增量全量快照序列化与无损客机水合 (host_snapshot) 及房主迁移无缝接管
 
 import * as CoreRegistry from './coreRegistry.js';
-import { isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
+import { canPocketAccept, receiveToPocket, isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import * as WorldMod from './world.js';
 import * as EntitiesMod from './entities.js';
@@ -1188,7 +1188,8 @@ function registerBuiltInNetCommands() {
     executeHost(game, payload, ctx) {
       const carcassId = payload?.carcassId || null;
       const opts = {
-        bypassTable: Boolean(payload?.bypassTable),
+        bypassTable: !ctx.isRemoteGuest && Boolean(payload?.bypassTable),
+        isolatedWallet: !!ctx.isRemoteGuest,
         ...(Number.isFinite(Number(payload?.x)) ? { x: Number(payload.x) } : {}),
         ...(Number.isFinite(Number(payload?.y)) ? { y: Number(payload.y) } : {}),
       };
@@ -1196,9 +1197,12 @@ function registerBuiltInNetCommands() {
         if (!carcassId || !Ranching.CARCASS_IDS.includes(carcassId)) {
           return { ok: false, reason: 'no_carcass' };
         }
+        if (!CoreRegistry.matchesGuestEscrow(payload, { [carcassId]: 1 })) {
+          return { ok: false, reason: 'missing_carcass_escrow' };
+        }
         const tx = runWithIsolatedWallet(
           game,
-          [{ itemId: carcassId, quantity: 1, source: 'legacy', quality: 'normal' }],
+          payload._escrowSummary,
           () => Ranching.butcherCarcass(game, carcassId, opts)
         );
         const res = tx.res;
@@ -1239,6 +1243,7 @@ function registerBuiltInNetCommands() {
         if (!ctx.isRemoteGuest && !debitLocalInventory(game, p.foodId, 1).ok) return { ok: false, reason: 'no_food' };
         b.hp = Math.min(b.maxHp, b.hp + 45);
         b.hunger = Math.min(100, (b.hunger ?? 70) + 35);
+        Ranching.onHandFed(game,b);
         return { ok: true };
       }
       const feed = () => EntitiesMod.feedOrTameBeast(game, b, 50, true, { foodId: p.foodId });
@@ -2255,6 +2260,34 @@ function registerBuiltInNetCommands() {
     },
   });
 
+  // 仅由主机的战斗结算发布。礼物已从钱包划出，战利品则还未归属任何人。
+  reg('combat:publish', {
+    domain:'combat', allowGuest:false,
+    validate(_game, a){
+      if (!isSafeItemId(a?.itemId) || !Object.hasOwn(ITEMS,a.itemId) || ITEMS[a.itemId].cat==='currency') return {ok:false,reason:'invalid_item'};
+      if (!isPositiveSafeInt(a.qty) || a.qty>9999) return {ok:false,reason:'invalid_quantity'};
+      if (!SYNCABLE_ENEMY_LAYER_SET.has(a.layer) || !Number.isFinite(a.x) || !Number.isFinite(a.y)
+          || Math.abs(a.x)>2e6 || Math.abs(a.y)>2e6) return {ok:false,reason:'invalid_position'};
+      return {ok:true};
+    },
+    executeHost(game,a,ctx) {
+      if (!ctx.isCoop || !ctx.isHost || ctx.isRemoteGuest || !isAuthoritativeHost(game)) return {ok:false,reason:'host_only'};
+      const st=ensureNetAuthorityState(game);
+      if (st.activeDrops.size>=MAX_ACTIVE_DROPS-4) return {ok:false,reason:'drop_limit'};
+      const dropId=makeDropId(game);
+      const delay=clamp(Math.round((Number(a.pickupDelay)||.94)*1000),500,1800);
+      const drop={
+        dropId, itemId:a.itemId, qty:a.qty, x:Math.round(a.x), y:Math.round(a.y), layer:a.layer,
+        fromPlayerId:cleanText(ctx.actorId, 'host',48), fromName:cleanText(ctx.actorName,'掌门',24),
+        ts:Date.now(), meta:{ combat:true, delay, slot:st.activeDrops.size%9, quality:'normal', source:'legacy' },
+      };
+      if (!sendCoopAction(game,'coop_drop_spawn',drop,{layer:drop.layer})) return {ok:false,reason:'send_failed'};
+      // 传输适配器可能同步回显。已经裁定的物品不能再次落地。
+      if (!st.claimedDropIds.has(dropId) && !st.activeDrops.has(dropId)) registerActiveDrop(st,drop);
+      return {ok:true,dropId};
+    },
+  });
+
   reg('coop:drop_gift', {
     domain: 'coop',
     validate(_game, payload) {
@@ -2335,6 +2368,33 @@ export function dropCoopGift(game, itemId, qty = 1, opts = {}) {
   }, opts);
 }
 
+function creditCombatDrop(game,drop) {
+  const n=drop.qty;
+  const got=receiveToPocket(game,drop.itemId,n);
+  const accepted=got.acceptedQty || 0;
+  if (accepted>0) {
+    game.showReceipt?.(drop,accepted,ITEMS[drop.itemId]?.name || drop.itemId);
+    game.audio?.play?.('loot_magnet_pickup',{combo:1});
+  }
+  // 请求发出到裁决返回期间可能换层、背包填满。剩余实物仅属于胜者。
+  if (accepted<n) {
+    EntitiesMod.spawnLootBurst(game,drop.x,drop.y,[[drop.itemId,n-accepted]],
+      {layer:drop.layer,skipBlessingDouble:true,pickupDelay:.8});
+    game.toast?.('行囊已满，余下战利品留在原处。','warn');
+  }
+}
+
+export function canClaimCombatDrop(game,drop,now=Date.now()) {
+  if (!drop?.meta?.combat) return {ok:true};
+  if (!isPositiveSafeInt(drop.qty) || !Object.hasOwn(ITEMS,drop.itemId) || ITEMS[drop.itemId].cat==='currency') return {ok:false,reason:'invalid_item'};
+  if ((game.activeLayer||'surface')!==drop.layer) return {ok:false,reason:'layer_mismatch'};
+  const distance=Math.hypot(game.player?.x-drop.x,game.player?.y-drop.y);
+  if (!Number.isFinite(distance) || distance>72) return {ok:false,reason:'out_of_range'};
+  if (now<drop.ts+drop.meta.delay) return {ok:false,reason:'dropping'};
+  const space=canPocketAccept(game,drop.itemId,drop.qty);
+  return space.acceptedQty===drop.qty?{ok:true}:{ok:false,reason:'pack_full'};
+}
+
 export function requestClaimCoopDrop(game, dropId) {
   if (!game || typeof dropId !== 'string' || !dropId || dropId.length > 64) {
     return { ok: false, reason: 'invalid_drop_id' };
@@ -2342,12 +2402,18 @@ export function requestClaimCoopDrop(game, dropId) {
   const st = ensureNetAuthorityState(game);
   const mp = game.multiplayer;
 
+  const pending = st.activeDrops.get(dropId);
+  if (pending?.meta?.combat) {
+    const ready=canClaimCombatDrop(game,pending);
+    if (!ready.ok) return ready;
+  }
   if (!mp || !mp.connected) {
     const drop = st.activeDrops.get(dropId);
     if (!drop) return { ok: false, reason: 'not_found' };
     st.activeDrops.delete(dropId);
     addBoundedSet(st.claimedDropIds, dropId, MAX_CLAIMED_DROP_IDS);
-    creditLocalInventory(game, [{
+    if (drop.meta?.combat) creditCombatDrop(game,drop);
+    else creditLocalInventory(game, [{
       itemId: drop.itemId,
       qty: drop.qty,
       quantity: drop.qty,
@@ -2424,6 +2490,7 @@ function registerBuiltInSyncChannels() {
             hunger: Math.round(Number(b.hunger ?? 100)),
             markedForHunt: Boolean(b.markedForHunt),
             penMarkerKey: b.penMarkerKey || null,
+            pose: Ranching.animalActivity(b),
             x: Math.round(Number(b.x || 0)),
             y: Math.round(Number(b.y || 0)),
             hp: Math.round(Number(b.hp || 0)),
@@ -2513,6 +2580,7 @@ function registerBuiltInSyncChannels() {
           local.hunger = clamp(Number(sb.hunger ?? local.hunger ?? 100), 0, 100);
           local.markedForHunt = Boolean(sb.markedForHunt);
           local.penMarkerKey = typeof sb.penMarkerKey === 'string' ? sb.penMarkerKey : null;
+          local._pastureAction = Ranching.animalActivity(sb.pose);
           if (Number.isFinite(Number(sb.hp))) local.hp = Number(sb.hp);
         }
         if (data.fullHerd === true) {
@@ -3792,6 +3860,11 @@ export function handleCoopDropSpawn(game, msg) {
     fromName: cleanText(payload.fromName || msg.nickname || '仙友', '仙友', 24),
     ts: Number(payload.ts) || Date.now(),
   };
+  if (drop.meta?.combat) {
+    if (!Object.hasOwn(ITEMS,itemId) || ITEMS[itemId].cat==='currency') return {ok:false,reason:'invalid_item'};
+    drop.meta.delay=clamp(Math.round(Number(drop.meta.delay)||940),500,1800);
+    drop.ts=st.activeDrops.get(dropId)?.ts ?? Date.now();
+  }
   registerActiveDrop(st, drop);
   emitGameEvent(game, STANDARD_GAME_EVENTS.AUTHORITY_SYNC, {
     kind: 'drop_spawn',
@@ -3829,7 +3902,8 @@ export function handleCoopDropClaimAck(game, payloadOrMsg) {
     addBoundedSet(st.claimedDropIds, dropId, MAX_CLAIMED_DROP_IDS);
     const drop = isPlainObject(payload.drop) ? payload.drop : cachedDrop;
     if (drop && isSafeItemId(drop.itemId) && isPositiveSafeInt(Math.floor(Number(drop.qty)))) {
-      creditLocalInventory(game, [{
+      if (drop.meta?.combat && Object.hasOwn(ITEMS,drop.itemId) && ITEMS[drop.itemId].cat!=='currency') creditCombatDrop(game,drop);
+      else creditLocalInventory(game, [{
         itemId: drop.itemId,
         qty: Math.floor(Number(drop.qty)),
         quantity: Math.floor(Number(drop.qty)),

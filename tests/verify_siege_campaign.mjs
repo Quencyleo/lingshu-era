@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { LingShuGame } from '../js/game.js';
 import { ITEMS, INITIAL_SETTLEMENTS, TILE_SIZE } from '../js/config.js';
 import * as Campaign from '../js/siegeCampaign.js';
+import * as Town from '../js/cityStewardship.js';
+import * as Streets from '../js/cityScene.js';
+import { ensureCoreOverhaulState, reconcilePocketAndStorage } from '../js/coreOverhaul.js';
 import * as Entities from '../js/entities.js';
 import * as World from '../js/world.js';
 import * as SiegeOrders from '../js/siegeOrders.js';
@@ -477,4 +480,280 @@ for (const [id,city] of Object.entries(Campaign.CITIES)) {
   assert(w.operation.hold < 2);
   g.exitSiege(false);
   console.log('[PASS] 同伴协作守炉');
+}
+
+function carry(g,goods) {
+  g.inv = { ...goods };
+  const st = ensureCoreOverhaulState(g);
+  st.pocket = { ...goods };
+  st.stored = {};
+  reconcilePocketAndStorage(g);
+}
+function visitMark(g,[x,y,,kind,index]) {
+  reach(g,x,y,0);
+  const mark = Campaign.tracking(g);
+  assert.deepEqual([mark?.kind,mark?.index],[kind,index],g.worlds.siege.operation.id + ' ' + x+','+y);
+  assert(mark.interact);
+  assert(Campaign.interact(g,mark));
+  if (kind !== 'district') assert(!Campaign.interact(g,mark));
+}
+function help(g,id) {
+  const row = Campaign.province(g,id), o = row.office;
+  const n = o.helped;
+  const resident = Town.currentRequest(id,row);
+  assert(Town.due(row,g.day));
+  assert.equal(Streets.personAt(id,row).name,resident.name);
+  const clerk = Campaign.waypoints(g).find(p=>p[3] === 'help');
+  visitMark(g,clerk);
+  assert(o.started);
+  if (Town.repairNeeded(g.worlds.siege,row)) {
+    const mark = Campaign.waypoints(g).find(p=>p[3] === 'clear');
+    assert(!Campaign.waypoints(g).some(p=>p[3] === 'task'));
+    assert(row.scar.includes(44*mark[1]+mark[0]));
+    visitMark(g,mark);
+    assert(o.cleared);
+  }
+  for (let i=0; i<3 && o.started; i++) {
+    const active = Campaign.waypoints(g).filter(p=>p[3] === 'task');
+    const next = resident.kind === 'lights'
+      ? active.find(p=>Town.lampSolution(o.steps) & (1<<p[4])) : active.at(-1);
+    assert(next);
+    visitMark(g,next);
+  }
+  assert(!o.started);
+  assert.equal(o.helped,n+1);
+  assert.equal(o.lastHelp,g.day);
+  assert(!Town.due(row,g.day+2));
+  assert(Town.due(row,g.day+3));
+  assert(!Campaign.waypoints(g).some(p=>['help','task','clear'].includes(p[3])));
+}
+function buildQuarter(g,id,i) {
+  const row = Campaign.province(g,id), o = row.office;
+  const plan = Town.districtPlan(id,row,i,g.day);
+  assert.equal(plan.reason,'');
+  const ticket = o.seq;
+  const point = Campaign.waypoints(g).find(p=>p[3] === 'district' && p[4] === i);
+  visitMark(g,point);
+  assert.equal(g.worlds.siege.cityPreview,i);
+  carry(g,plan.cost);
+  assert.equal(Campaign.assign(g,id,i,ticket,g.day-1).ok,false);
+  assert.deepEqual(g.inv,plan.cost);
+  assert(Campaign.assign(g,id,i,ticket,g.day).ok);
+  assert(!Campaign.assign(g,id,i,ticket,g.day).ok);
+  for (const item in plan.cost) assert.equal(g.inv[item]||0,0);
+  assert.equal(o.active,1<<i);
+  assert.equal(cityOf(g,id).tax,plan.tax);
+}
+function nextDay(g,id) {
+  g.day++;
+  assert.equal(Campaign.collectTribute(g).tax,cityOf(g,id).tax);
+  assert.equal(Campaign.collectTribute(g).tax,0);
+}
+
+// 六城均从实际战斗进入，按地图行走，三种托付、实地选址、两坊轮换和长线发运均走正式指令。
+for (const [id,city] of Object.entries(Town.CITIES)) {
+  for (const {cost} of city.districts) for (const key in cost) assert(ITEMS[key],key);
+  for (const {goods} of city.requests) for (const key in goods) assert(ITEMS[key],key);
+  const [alt,count] = city.product;
+  assert(ITEMS[alt],alt);
+  const [good,qty] = Campaign.CITIES[id].supply;
+  const g = fixture(), w = win(g,id);
+  assert(g.resolveSiegePostVictoryChoice('annex'));
+  const row = Campaign.province(g,id), o = row.office, tax = w.settlement.tax;
+  assert.equal(!!row.scar.length,['mojia','baigu','cybertianting'].includes(id));
+  carry(g,Campaign.COSTS.workshop);
+  assert(Campaign.manage(g,id,'workshop'));
+  assert.equal(Town.districtPlan(id,row,1,g.day).reason,'no_favor');
+  help(g,id);
+  for (const [a,y,b] of city.crossing) for (let x=a;x<=b;x++) {
+    assert(!World.isTileBlocked(w,x,y),id+' '+x+','+y);
+    reach(g,x,y,0);
+  }
+  assert.equal(o.extra,1);
+  assert.equal(Campaign.assign(g,id,0,o.seq,g.day,true).reason,'no_road');
+  buildQuarter(g,id,0);
+  assert(w.settlement.tax > tax);
+  assert.equal(Town.districtPlan(id,row,1,g.day).reason,'second_favor');
+  g.exitSiege(false);
+  for (let d=0;d<3;d++) nextDay(g,id);
+  assert.equal(o.extra,0);
+  assert.equal(row.stock,4*qty);
+  const visit = enter(g,id,true);
+  for (const [a,y,b] of city.crossing) for (let x=a;x<=b;x++) assert(!World.isTileBlocked(visit,x,y));
+  help(g,id);
+  buildQuarter(g,id,1);
+  assert(cityOf(g,id).tax<tax);
+  assert.equal(Town.districtPlan(id,row,0,g.day).reason,'busy');
+  assert.equal(row.stock,4*qty);
+  assert.equal(o.reserve,0);
+  g.exitSiege(false);
+  for (let d=0;d<3;d++) nextDay(g,id);
+  assert.deepEqual(Town.inventory(id,row,Campaign.CITIES[id].supply),[[good,4*qty],[alt,4*count]]);
+  enter(g,id,true);
+  help(g,id);
+  assert.equal(Town.storageDays(row),6);
+  g.exitSiege(false);
+  const copy = fixture();
+  copy.day = g.day;
+  copy.settlements = structuredClone(g.settlements);
+  hydrateExtensions(copy,{ siege_campaign:JSON.parse(JSON.stringify(serializeExtensions(g).siege_campaign)) });
+  const saved = Campaign.province(copy,id);
+  assert.deepEqual(saved,row);
+  nextDay(copy,id);
+  assert.equal(saved.office.reserve,6*count);
+  assert.equal(saved.stock,4*qty);
+  assert.equal(Campaign.assign(copy,id,0,saved.office.seq,copy.day,true).reason,'no_road');
+  carry(copy,Campaign.COSTS.caravan);
+  assert(Campaign.manage(copy,id,'caravan'));
+  const ticket = saved.office.seq;
+  assert(Campaign.assign(copy,id,0,ticket,copy.day,true).ok);
+  assert(!Campaign.assign(copy,id,1,ticket,copy.day,true).ok);
+  assert.equal(Campaign.assign(copy,id,1,ticket+1,copy.day,true).reason,'busy');
+  copy.inv.wood=20000;
+  nextDay(copy,id);
+  assert.equal(saved.stock,5*qty);
+  assert.equal(saved.office.reserve,6*count);
+  copy.inv.wood=0;
+  nextDay(copy,id);
+  assert.equal(copy.inv[good],6*qty);
+  assert.equal(copy.inv[alt],6*count);
+  assert.equal(saved.office.reserve,0);
+  assert.equal(saved.stock,0);
+  console.log('[PASS] ' + city.route + ' · 三户托付、城防清障、实地建坊、存读档、商路调班、双仓发运');
+}
+
+// 房客实际发起交物，验证携带限制、双端托管、位置变化退款、重发和同步恢复。
+{
+  const host = fixture(), guest = fixture(), id = 'mojia', packets=[];
+  const peer = playerId => ({
+    isHost:playerId==='host', connected:true, playerId, hostId:'host', remotePlayersById:{}, remotePlayers:[],
+    sendAuthorityAction(kind,payload) { packets.push({playerId,kind,payload:structuredClone(payload)}); },
+  });
+  host.multiplayer = peer('host');
+  guest.multiplayer = peer('guest');
+  guest.isHost=false;
+  guest._coopSaveIsolated=true;
+  const channel = getSyncChannel('siege_campaign');
+  const sync = () => channel.hydrateGuest(guest,structuredClone(channel.serializeHost(host)));
+  const w = win(host,id);
+  assert(host.resolveSiegePostVictoryChoice('annex'));
+  sync();
+  assert(guest.startSiege(cityOf(guest,id),0));
+  reach(guest,...Town.MEETING,0);
+  const actor = host.multiplayer.remotePlayersById.guest = {hp:100,x:guest.player.x,y:guest.player.y,layer:'siege'};
+  const row = Campaign.province(host,id);
+  const req = Town.currentRequest(id,row);
+  const cost = Town.requestGoods(w,row);
+  assert.equal(cost.stone,2);
+  assert.notEqual(cost,req.goods);
+  host.inv={wood:12,stone:2};
+  const before = structuredClone(host.inv);
+  const ticket = row.office.seq;
+  const wire = {id,run:host.siegeBattleId,seq:ticket};
+  assert(!getNetCommand('siege:relief').executeHost(guest,wire,{}).ok);
+  assert(!getNetCommand('siege:relief').executeHost(host,wire,{actorId:'guest',isRemoteGuest:true}).ok);
+  assert(!getNetCommand('siege:district').executeHost(host,{...wire,index:1,day:host.day},
+    {actorId:'guest',isRemoteGuest:true}).ok);
+  carry(guest,{...req.goods});
+  assert(!Campaign.sendGoods(guest,id,ticket).ok);
+  assert.deepEqual(guest.inv,req.goods);
+  carry(guest,cost);
+  const send = () => {
+    const res = Campaign.sendGoods(guest,id,ticket);
+    assert(res.pending,JSON.stringify(res));
+    const msg = packets.find(p=>p.kind==='coop_rpc_req'&&p.payload.reqId===res.reqId);
+    assert(msg);
+    for (const key in cost) assert.equal(guest.inv[key]||0,0);
+    assert.equal(guest._netAuthority.escrow.size,1);
+    return msg;
+  };
+  const ack = (msg,ok) => {
+    const res = Net.handleIncomingRpcReq(host,msg);
+    assert.equal(res.ok,ok,JSON.stringify(res));
+    const answer = packets.find(p=>p.kind==='coop_rpc_ack'&&p.payload.reqId===msg.payload.reqId);
+    assert(answer);
+    Net.handleIncomingRpcAck(guest,answer);
+    assert.equal(guest._netAuthority.escrow.size,0);
+    assert(Net.handleIncomingRpcReq(host,msg).duplicate);
+    assert.deepEqual(host.inv,before);
+  };
+  actor.layer='surface';
+  ack(send(),false);
+  for (const key in cost) assert.equal(guest.inv[key],cost[key]);
+  assert.equal(row.office.helped,0);
+  actor.layer='siege';
+  ack(send(),true);
+  for (const key in cost) assert.equal(guest.inv[key]||0,0);
+  assert.equal(row.office.helped,1);
+  assert.equal(row.office.extra,1);
+  sync();
+  assert.deepEqual(Campaign.province(guest,id),row);
+  assert(!Campaign.sendGoods(guest,id,ticket).ok);
+  assert(guest.worlds.siege._restoredStreets);
+  assert.equal(Campaign.collectTribute(guest).tax,0);
+  console.log('[PASS] 房客交物含战损石料，离开退款，实扣只结一次，两端城籍一致');
+}
+
+// 点击实景面板，走取材、预览、就地批准和旧按钮重按。只替代元素容器，不替代实际事件。
+{
+  const g = fixture(), id = 'qingyun';
+  const w = win(g,id);
+  assert(g.resolveSiegePostVictoryChoice('annex'));
+  carry(g,Campaign.COSTS.workshop);
+  assert(Campaign.manage(g,id,'workshop'));
+  const row = Campaign.province(g,id);
+  const first = Town.currentRequest(id,row);
+  const seek = (root,cls)=>[root,...root.children.flatMap(x=>seek(x))].filter(
+    x=>!cls || x.className?.split(' ').includes(cls));
+  const previous = globalThis.document;
+  try {
+    globalThis.document = {createElement:tag=>({tag,children:[],appendChild(child){this.children.push(child);}})};
+    g._renderSiegeVictoryBanner = noop;
+    const show = cls => {
+      const box = document.createElement('div');
+      Streets.addTownPanel(g,w,row,box);
+      return seek(box,cls);
+    };
+    reach(g,...Town.MEETING,0);
+    const stale = Streets.panelStamp(g,w,row);
+    carry(g,first.goods);
+    assert.notEqual(Streets.panelStamp(g,w,row),stale);
+    assert.equal(show('city-missing').length,0);
+    assert.equal(show('city-unit').length,2);
+    const give = show('city-offer')[0];
+    const held = g.coreOverhaul.pocket;
+    g.coreOverhaul.pocket={};
+    give.onclick();
+    assert.equal(row.office.helped,0);
+    assert.deepEqual(g.inv,first.goods);
+    g.coreOverhaul.pocket=held;
+    give.onclick();
+    assert.equal(row.office.helped,1);
+    assert.equal(Streets.personAt(id,row,g.day).name,first.name);
+    assert.notEqual(Streets.personAt(id,row,g.day+3).name,first.name);
+    for (const key in first.goods) assert.equal(g.inv[key]||0,0);
+    carry(g,first.goods);
+    give.onclick();
+    assert.deepEqual(g.inv,first.goods);
+    show('city-fork')[1].onclick();
+    assert.equal(w.cityPreview,1);
+    assert.equal(show('city-submit').length,0);
+    const site=Town.CITIES[id].districts[1];
+    carry(g,site.cost);
+    reach(g,site.x,site.y,0);
+    const submit = show('city-submit')[0];
+    submit.onclick();
+    assert.equal(row.office.active,2);
+    assert.equal(row.office.built,2);
+    assert.equal(w.cityPreview,null);
+    assert.equal(show('city-fork').length,2);
+    for(const id in site.cost) assert.equal(g.inv[id]||0,0);
+    carry(g,site.cost);
+    submit.onclick();
+    assert.deepEqual(g.inv,site.cost);
+  } finally {
+    if(previous===undefined) delete globalThis.document;
+    else globalThis.document=previous;
+  }
+  console.log('[PASS] 居民交付、随身余额、先建精制坊、按钮预览与过期票据');
 }

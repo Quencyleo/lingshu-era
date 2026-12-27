@@ -971,6 +971,7 @@ async function main() {
       guestClient.inbox.length = 0;
       const spoofFrames = [
         { type: 'action', kind: 'host_snapshot', payload: { rev: 99, tilesSurface: [] } },
+        { type: 'action', kind: 'coop_drop_spawn', payload: { itemId: 'wood', qty: 1, x: 96, y: 96, layer:'surface' } },
         { type: 'action', kind: 'coop_rpc_ack', payload: { reqId: 'fake_1', toPlayerId: hostWelcome.playerId, ok: true } },
         { type: 'action', kind: 'enemy_sync', payload: { rev: 1, layers: { surface: [] } } },
         { type: 'action', kind: 'coop_state_sync', payload: { rev: 1, coopTreasury: { items: { spirit_stone: 9999 }, logs: [], rev: 9 } } },

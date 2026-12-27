@@ -175,7 +175,7 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
 }
 
 export function drawBearing(ctx,g) {
-  const dest=g.worldDepth?.compassTarget, p=g.player;
+  const dest=g._trailBearing || g.worldDepth?.compassTarget, p=g.player;
   if (!dest || !p || g.activeLayer!=='surface') return;
   const dx=(dest.tx+.5)*TILE_SIZE-p.x, dy=(dest.ty+.5)*TILE_SIZE-p.y;
   const dist=Math.hypot(dx,dy);

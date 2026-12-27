@@ -1,4 +1,6 @@
 import { orbitSprite } from './orbitArt.js';
+import * as SpaceOps from './spaceOperations.js';
+import { reconcilePocketAndStorage, storedUnits } from './coreOverhaul.js';
 import { shipArt } from './portArt.js';
 // 星舰归属掌门，造舰材料、星港与舰籍随个人存档。地表设施沿用房主世界。
 import { ITEMS, SURFACE_AEROSPACE_BUILDINGS } from './config.js';
@@ -116,42 +118,42 @@ export const SPACE_ZONES = Object.freeze({
   asteroid_belt: {
     id: 'asteroid_belt',
     name: '碎星富矿小行星带',
-    subtitle: '实景采掘 · 击碎玄铁/灵晶/虚空矿陨 · 提防碎星海盗伏击',
+    subtitle: '独航 · 自由采矿 · C 控温钻井，抢采深层虚空晶',
     badge: '富矿采掘区',
     color: '#facc15',
     danger: 2,
     noTitan: true,
-    desc: '漂浮着数十颗富含玄铁、赤铜、纯化灵石与虚空结晶的旋转矿石小行星！驾驶星舰开火击碎陨石即可由牵引光束吸入货舱，随时按 [H] 或撤离钮满载返航。',
+    desc: '单人航区。开火碎矿，按 H 带回现有货物。靠近金色钻井，按 C 耗 1 电池开钻，过热前再按 C 收钻。采矿船提高产量，通电天梯加快采出。',
   },
   derelict_graveyard: {
     id: 'derelict_graveyard',
     name: '古战舰残骸打捞坟场',
-    subtitle: '深空拾荒 · 靠近古仙舟残躯发射打捞光束 · 回收芯片/机甲核/失落战舰',
+    subtitle: '独航 · 拾取轻型残骸 · C 挂缆拖回重型动力舱',
     badge: '残骸打捞区',
     color: '#38bdf8',
     danger: 3,
     noTitan: true,
-    desc: '上古纪元星际大战遗留的折断巨舰坟场。飞近闪烁信标的古舰黑匣与军火舱即可自动引导打捞光束，甚至能直接修复拖回无主护卫舰编入本宗舰队！',
+    desc: '单人航区。靠近旧舰自动回收，首次可找回青鸾护卫舰。蓝色重舱需按 C 耗 2 铁锭挂缆，开火排雷或绕行，42 秒内拖到青色泊位。通电干船坞加长缆绳并多回收两块合金板。',
   },
   trade_starport: {
     id: 'trade_starport',
     name: '太虚中立自由贸易星港',
-    subtitle: '和平星环港 · 停靠中央旋转八角星港直接用灵币买星舰、修船、溢价卖矿',
+    subtitle: '独航 · 免费贸易接驳 · 进港可按 C 接护航委托',
     badge: '自由商港区',
     color: '#38f9d7',
     danger: 1,
     noTitan: true,
-    desc: '由星海商盟运营的巨型旋转八角星环空间站！飞入中央绿光停泊环即可在太空实时打开【星港船坞集市】：无需自建产线也能直接花灵石币购买现成主力战舰！',
+    desc: '单人航区。免费搭船，入港卖矿、修船或买舰。自备星舰或肉身横渡可按 C 押 80 币护航，跟随驳船并近身转盾。按时抵达退押另奖最多 360 币，毁船、超时或早退损失押金。',
   },
   blockade_fleet: {
     id: 'blockade_fleet',
     name: '天外封锁主力舰队',
-    subtitle: '舰队决战 · 亲率你制造与购入的全部护航战舰迎战轨道封锁泰坦',
+    subtitle: '可组队 · 率领自造和购入的舰队迎战轨道封锁泰坦',
     badge: '主力决战区',
     color: '#f43f5e',
     danger: 4,
     noTitan: false,
-    desc: '盘踞于母星高轨的天外封锁舰队与轨道母舰！你在地表干船坞制造、轨道星港组装或商港购买的每一艘星舰，都将作为实名护航主力与你并肩作战！',
+    desc: '支持组队。清除封锁母星的轨道舰队。地表制造、星港组装和商盟采购的每艘星舰都会随旗舰出征。',
   },
 });
 
@@ -184,6 +186,7 @@ export function ensureStarportState(game) {
   if (!Number.isFinite(st.orbitalStarportLevel)) st.orbitalStarportLevel = 0;
   if (!Number.isFinite(st.nextShipSeq) || st.nextShipSeq < 1) st.nextShipSeq = st.fleet.length + 1;
   st.zonesVisited ??= {};
+  if (!st.fieldOps?.drill || !st.fieldOps?.tow || !st.fieldOps?.escort) st.fieldOps = SpaceOps.packFlightRecords(st.fieldOps);
   return st;
 }
 
@@ -201,7 +204,7 @@ export function scanSurfaceAerospaceFacilities(game) {
     const b = t?.building;
     if (!b || b.blueprint || b.hostile || (b.hp !== undefined && b.hp <= 0)) return;
     if (Object.hasOwn(SURFACE_AEROSPACE_BUILDINGS, b.id) && Number.isInteger(t.x) && Number.isInteger(t.y)) {
-      res.sites.push({ kind: b.id, tx: t.x + 1, ty: t.y + 1, width: 3, height: 3, powered: b.powered !== false });
+      res.sites.push({ kind: b.id, tx: t.x + 1, ty: t.y + 1, width: 3, height: 3, powered: b.powered !== false && b.opStatus !== 'no_power' });
     }
     if (b.id === 'surface_shipyard') {
       res.shipyards++;
@@ -458,11 +461,20 @@ CoreRegistry.registerNetCommand('starport:order', {
         return { ok: false, reason: 'not_docked' };
       }
       res = purchaseShipWithCredits(game, blueprintId);
+      const sb=game.spaceBattle;
+      if (res.ok && sb?.active && sb.tradeStation?.inDockRange && !sb.bodyFlight) {
+        if (sb.fieldOp) sb.fieldOp.shuttle=false;
+        if (Array.isArray(sb.allies)) deployEscort(sb, res.ship, sb.allies.length, sb.allies.length + 1);
+      }
     }
     else if (action === 'upgrade') res = upgradeOrbitalStarport(game);
     else if (action === 'sell') res = sellDockedOre(game);
+    else if (action === 'outfit') res = fitFlightRig(game,blueprintId);
     else return { ok: false, reason: 'invalid_order' };
-    if (res.ok) game.syncBackpack?.();
+    if (res.ok) {
+      if (game.coreOverhaul) reconcilePocketAndStorage(game);
+      game.syncBackpack?.();
+    }
     return res;
   },
 }, { source: 'starportIndustry' });
@@ -599,6 +611,30 @@ export function getStarportOreQuote(game, capacity = getFleetSummary(game).cargo
   return { cargo, units, earned };
 }
 
+CoreRegistry.registerNetCommand('starport:field_action', {
+  actorLocal:true,
+  executeHost(game) {
+    const result=SpaceOps.operate(game,game.spaceBattle,stow);
+    if (result.mode) {
+      if (game.coreOverhaul) reconcilePocketAndStorage(game);
+      game.syncBackpack?.();
+    }
+    return result;
+  },
+}, {source:'starportIndustry'});
+
+function fitFlightRig(game,zone) {
+  if (game.spaceBattle?.active) return {ok:false,reason:'in_flight'};
+  const st=ensureStarportState(game);
+  const quote=SpaceOps.flightRigQuote(st,zone,scanSurfaceAerospaceFacilities(game));
+  if (!quote || quote.reason) return {ok:false,reason:quote?.reason || 'unknown_rig'};
+  if (Object.entries(quote.cost).some(([id,n])=>storedUnits(game,id)<n)) return {ok:false,reason:'insufficient_materials'};
+  deductCostMap(game.inv,quote.cost);
+  st.fieldOps[quote.mode].fitted=true;
+  game.toast?.(quote.kit+'已装配。下次出航生效。','good');
+  return {ok:true,mode:quote.mode,cost:quote.cost};
+}
+
 function sellDockedOre(game) {
   const sb = game.spaceBattle;
   if (!sb?.active || sb.spaceZoneId !== 'trade_starport' || !sb.tradeStation?.inDockRange) {
@@ -621,7 +657,7 @@ function cargoMass(loot) {
 
 function stow(game, sb, loot) {
   const weight = cargoMass(loot);
-  if (weight > sb.cargoCapacity - sb.cargoUsed) {
+  if (weight > sb.cargoCapacity - sb.cargoUsed - (sb.fieldOp?.reserve || 0)) {
     if (!sb.cargoWarned) game.toast?.('余舱不足，按 H 返航卸货。采矿船可扩充货舱。', 'warn');
     sb.cargoWarned = true;
     return false;
@@ -634,6 +670,7 @@ function stow(game, sb, loot) {
 // 返航后仓库优先，装不下的物资在落点形成实物。战损只保全一半，回收的船不扣除。
 export function unloadSpaceCargo(game, sb, room, spill) {
   if (!sb?.zoneLootBag || sb.unloaded) return { delivered: 0, loose: 0, lost: 0 };
+  SpaceOps.closeOperation(game,sb,stow);
   sb.unloaded = true;
   const excess = {};
   let delivered = 0, lost = 0;
@@ -767,9 +804,11 @@ export function initSpaceZoneArena(game, sb, options = {}) {
       dockedModalOpen: false,
     };
   }
+  SpaceOps.prepareOperation(game,sb,summary,hasSpaceTransport(game,null));
 }
 
 export function checkSpaceZoneProjectileHit(game, sb, proj) {
+  if (sb?.spaceZoneId==='derelict_graveyard') return SpaceOps.hitMagnet(game,sb,proj);
   if (!sb || sb.spaceZoneId !== 'asteroid_belt' || !Array.isArray(sb.asteroids)) return false;
   for (let i = sb.asteroids.length - 1; i >= 0; i--) {
     const ast = sb.asteroids[i];
@@ -815,10 +854,11 @@ export function checkSpaceZoneProjectileHit(game, sb, proj) {
   return false;
 }
 
-export function updateSpaceZoneObjects(game, sb, dt) {
+export function updateSpaceZoneObjects(game, sb, dt, damageFlagship) {
   if (!game || !sb || !sb.spaceZoneId) return;
   const f = sb.flagship;
   if (!f) return;
+  SpaceOps.tickOperation(game,sb,dt,stow,damageFlagship);
 
   // 1) 小行星带旋转漂移、牵引光束自动吸矿入仓、海盗小队袭扰
   if (sb.spaceZoneId === 'asteroid_belt') {
@@ -844,7 +884,7 @@ export function updateSpaceZoneObjects(game, sb, dt) {
         pk.y += pk.vy * dt;
       }
       if (d < 34) {
-        const accepted = Math.min(pk.qty, sb.cargoCapacity - sb.cargoUsed);
+        const accepted = Math.max(0,Math.min(pk.qty, sb.cargoCapacity - sb.cargoUsed - (sb.fieldOp?.reserve || 0)));
         if (!accepted) {
           if (!sb.cargoWarned) game.toast?.('货舱已满，按 H 返航卸货。', 'warn');
           sb.cargoWarned = true;
@@ -906,7 +946,7 @@ export function updateSpaceZoneObjects(game, sb, dt) {
   if (sb.spaceZoneId === 'trade_starport' && sb.tradeStation) {
     sb.tradeStation.rot += dt * 0.18;
     const dist = Math.hypot(f.x - sb.tradeStation.x, f.y - sb.tradeStation.y);
-    sb.tradeStation.inDockRange = dist <= sb.tradeStation.radius + 75;
+    sb.tradeStation.inDockRange = !SpaceOps.courierTarget(sb) && dist <= sb.tradeStation.radius + 75;
     if (sb.tradeStation.inDockRange) {
       f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.15 * dt);
       f.shield = Math.min(f.maxShield, f.shield + f.maxShield * 0.25 * dt);
@@ -986,7 +1026,7 @@ function syncInSpaceTradeDockBar(game, sb) {
     card.title = bp.role + '\n' + quote.buyHint;
     card.querySelector('button').onclick = () => {
       const res = orderStarship(game, 'buy', bid);
-      if (res.ok && Array.isArray(sb.allies)) deployEscort(sb, res.ship, sb.allies.length, sb.allies.length + 1);
+      if (!res.ok) return;
       dock._lastCredits = -1;
       syncInSpaceTradeDockBar(game, sb);
     };
@@ -1142,6 +1182,56 @@ export function renderSpaceZoneObjects(ctx, sb, game) {
 // =========================================================================
 // [M] 星图与地表干船坞共用的【天地一体化星港与四大深空实景航区总控台】 UI
 // =========================================================================
+// 在星图的真实航线选择处调用。首航战绩和建设条件来自同一本船坞账册。
+export function mountFlightWorkshop(game,host,zone) {
+  if (!host || typeof document==='undefined' || !Object.hasOwn(SpaceOps.FIELD_KITS,zone)) return;
+  const line=document.createElement('div');
+  line.style.cssText='display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:5px 0;color:#c7d6e6;font-size:11px';
+  const render=()=>{
+    const st=ensureStarportState(game);
+    const quote=SpaceOps.flightRigQuote(st,zone,scanSurfaceAerospaceFacilities(game));
+    const best=quote.mode==='tow'?(quote.best/10).toFixed(1)+' 秒':quote.mode==='drill'?quote.best+' 层':'船况 '+quote.best+'%';
+    const stock=Object.fromEntries(Object.keys(quote.cost).map(id=>[id,storedUnits(game,id)]));
+    const missing=missingMaterials(stock,quote.cost);
+    line.innerHTML='';
+    line.appendChild(SpaceOps.operationPreview(quote.icon));
+    const info=document.createElement('div');
+    info.style.cssText='flex:1;min-width:150px;line-height:1.5';
+    const label=document.createElement('b');
+    label.style.color=quote.color;
+    label.textContent=quote.kit+(quote.fitted?' · 已安装':'')+(quote.cleared?' · 完成 '+quote.cleared+' 次 · 最佳 '+best:'');
+    info.appendChild(label);
+    const effect=document.createElement('div');
+    effect.textContent='本航次 '+quote.itinerary+' · '+quote.effect+(game.player?.realm>=6 && quote.mode!=='escort'?' · 肉身作业消耗 12 灵力':'');
+    info.appendChild(effect);
+    if (!quote.fitted) {
+      const note=document.createElement('div');
+      note.style.color='#edc57f';
+      note.textContent=quote.reason==='no_clearance'?'完成一次'+quote.name+'并安全返航后解锁':
+        quote.reason==='no_yard'?'建造并供电给干船坞，或发射轨道锚站':
+        missing?'仓库缺少 '+missing:'从仓库取 '+formatCostShort(quote.cost,ITEMS);
+      info.appendChild(note);
+    }
+    line.appendChild(info);
+    if (!quote.reason) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='btn-primary btn-sm';
+      button.textContent='装配';
+      button.title=formatCostShort(quote.cost,ITEMS);
+      button.disabled=!!missing;
+      button.onclick=()=>{
+        const result=orderStarship(game,'outfit',zone);
+        if (result.ok) game.ui?.updateHud?.();
+        render();
+      };
+      line.appendChild(button);
+    }
+  };
+  render();
+  host.appendChild(line);
+}
+
 export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) {
   const g = ui.game;
   const summary = getFleetSummary(g);
@@ -1249,6 +1339,7 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
       ui.closeModal();
       launchSpaceZone(g, zn.id, startSpaceBattleFn);
     };
+    mountFlightWorkshop(g,zCard,zn.id);
     zoneGrid.appendChild(zCard);
   }
 
@@ -1282,6 +1373,7 @@ function packFleet(raw) {
     totalManufactured: int(raw.totalManufactured), totalPurchased: int(raw.totalPurchased),
     totalOresMinedInSpace: int(raw.totalOresMinedInSpace), totalWrecksSalvaged: int(raw.totalWrecksSalvaged),
     zonesVisited: Object.fromEntries(Object.keys(SPACE_ZONES).map(k => [k, int(raw.zonesVisited?.[k])])),
+    fieldOps: SpaceOps.packFlightRecords(raw.fieldOps),
   };
 }
 

@@ -1,11 +1,16 @@
-import { drawArsenalGrip, drawFieldShot } from './armoryArt.js';
+import { riverEdgeMask, bridgeEdgeMask } from './waterwayArt.js';
+import { drawOutlands } from './vergeArt.js';
+import { drawFieldText } from './fieldSignals.js';
+import { drawArsenalGrip, drawFieldShot, drawDuelCue } from './armoryArt.js';
 import { drawSiegeLandmarks } from './siegeView.js';
 import { drawBearing } from './fieldAtlas.js';
 import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
+import { districtPaving } from './districtArt.js';
 import { groundPattern } from './meadowArt.js';
-import { animalPose } from './wildlifeArt.js';
+import { animalPose, animalLift, recentPrints } from './wildlifeArt.js';
+import { encounterStride } from './encounterArt.js';
 import { trail } from './wildlife.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
@@ -199,7 +204,7 @@ function getTerrainKind(tile) {
 }
 
 function getSunShadowVec(game) {
-  if (game.activeLayer === 'cavern' || game.activeLayer === 'cavern_z2' || game.activeLayer === 'cavern_z3' || game.activeLayer === 'siege') {
+  if (game.activeLayer === 'cavern' || game.activeLayer === 'cavern_z2' || game.activeLayer === 'cavern_z3' || (game.activeLayer === 'siege' && game.worlds?.siege?.isSpaceSiege)) {
     return { dx: 2.4, dy: 2.4, alpha: 0.25 };
   }
   const h = game.timeOfDay ?? 12;
@@ -944,7 +949,6 @@ export class PixelRenderer {
       rev: 0,
       hasTransparentLiquid: false,
       animTiles: [],
-      foamTiles: [],
       specialTiles: [],
       puddleTiles: [],
       ruinBuildings: [],
@@ -965,7 +969,6 @@ export class PixelRenderer {
     entry.rev = ++this._chunkRevSeq;
     entry.hasTransparentLiquid = false;
     entry.animTiles.length = 0;
-    entry.foamTiles.length = 0;
     entry.specialTiles.length = 0;
     entry.puddleTiles.length = 0;
     entry.ruinBuildings.length = 0;
@@ -1083,27 +1086,9 @@ export class PixelRenderer {
 
         if (isLiquidAnim) {
           entry.hasTransparentLiquid = true;
-          let adjLand = false;
-          let landMask = 0;
-          if (tile.ground === 'water') {
-            const landN = !!(nTile && nTile.ground !== 'water' && nTile.ground !== 'void_space');
-            const landE = !!(eTile && eTile.ground !== 'water' && eTile.ground !== 'void_space');
-            const landS = !!(sTile && sTile.ground !== 'water' && sTile.ground !== 'void_space');
-            const landW = !!(wTile && wTile.ground !== 'water' && wTile.ground !== 'void_space');
-            adjLand = landN || landE || landS || landW;
-            landMask = (landN ? 1 : 0) | (landE ? 2 : 0) | (landS ? 4 : 0) | (landW ? 8 : 0);
-            // 静态水岸斜坡与转角圆弧直接烘焙在透明水域上层（运行时零重绘！）
-            if (landN && edges.shore_N) cctx.drawImage(edges.shore_N, px, py, TILE_SIZE, TILE_SIZE);
-            if (landS && edges.shore_S) cctx.drawImage(edges.shore_S, px, py, TILE_SIZE, TILE_SIZE);
-            if (landW && edges.shore_W) cctx.drawImage(edges.shore_W, px, py, TILE_SIZE, TILE_SIZE);
-            if (landE && edges.shore_E) cctx.drawImage(edges.shore_E, px, py, TILE_SIZE, TILE_SIZE);
-            if (landN && landW && edges.shore_NW) cctx.drawImage(edges.shore_NW, px, py, TILE_SIZE, TILE_SIZE);
-            if (landN && landE && edges.shore_NE) cctx.drawImage(edges.shore_NE, px, py, TILE_SIZE, TILE_SIZE);
-            if (landS && landW && edges.shore_SW) cctx.drawImage(edges.shore_SW, px, py, TILE_SIZE, TILE_SIZE);
-            if (landS && landE && edges.shore_SE) cctx.drawImage(edges.shore_SE, px, py, TILE_SIZE, TILE_SIZE);
-            if (landMask) entry.foamTiles.push({ tx, ty, landMask });
-          }
-          entry.animTiles.push({ tx, ty, ground: tile.ground, adjLand, landMask });
+          const shore = tile.ground === 'water' ? riverEdgeMask(grid,rowOff+gx) : -1;
+          const waves = shore >= 0 ? this.sprites.riverTiles?.[shore*3+(shore<16?tHash%3:0)] : null;
+          entry.animTiles.push({ tx, ty, ground: tile.ground, waves });
         } else {
           // 非 grass/mountain/tundra 静态地面（grass/mountain/tundra 已于 Pass A1 绘完）
           let gSpr = null;
@@ -1114,7 +1099,11 @@ export class PixelRenderer {
             gSpr = this.sprites.tiles.energy_bridge || this.sprites.tiles.bridge;
             entry.specialTiles.push({ tx, ty, kind: 'energy_bridge' });
           } else if (tile.isBridge) {
-            gSpr = this.sprites.tiles.bridge || this.sprites.tiles.siege_stone;
+            const edgeMask = bridgeEdgeMask(nTile,eTile,sTile,wTile);
+            gSpr = this.sprites.tiles['planks_'+edgeMask+'v'+tHash%3] || this.sprites.tiles.bridge || this.sprites.tiles.siege_stone;
+          } else if (world.siegeTheme && (tile.ground === 'stone_floor' || tile.ground === 'siege_stone' || tile.ground === 'space_deck' || tile.ground === 'meadow')) {
+            const key = districtPaving(world.siegeTheme, tx, ty, tile.ground, tHash);
+            gSpr = this.sprites.tiles[key] || this.sprites.tiles[tile.ground] || this.sprites.tiles.stone_floor;
           } else if (tile.isCourtyard || tile.ground === 'courtyard' || tile.ground === 'stone_path' || tile.ground === 'path') {
             gSpr = this.sprites.tiles[`courtyard_${groundPattern(tx, ty, tileHash, tHash, true)}`] || this.sprites.tiles.courtyard;
           } else if (tile.ground === 'ruin_wall') {
@@ -1322,13 +1311,17 @@ export class PixelRenderer {
   _computeDarkness(game) {
     let darkness = 0;
     const layer = game?.activeLayer || 'surface';
-    if (layer === 'cavern') {
+    if (layer === 'cavern' || layer === 'cavern_z2' || layer === 'cavern_z3') {
       darkness = 0.78;
-    } else if (layer === 'surface') {
+    } else if (layer === 'siege' && game.worlds?.siege?.isSpaceSiege) {
+      darkness = 0.31;
+    } else if (layer === 'surface' || layer === 'siege') {
       const h = game?.timeOfDay ?? 10;
       if (h >= 19 || h < 5) darkness = 0.74;
       else if (h >= 17.5) darkness = ((h - 17.5) / 1.5) * 0.74;
       else if (h < 6.5) darkness = ((6.5 - h) / 1.5) * 0.74;
+      // 街巷保留轮廓对比度，防止地面预警被夜色吞掉。
+      if (layer === 'siege') darkness *= 0.77;
     }
     if (darkness > 0 && this._isNightVisionActive(game)) {
       darkness *= 0.26;
@@ -1462,6 +1455,11 @@ export class PixelRenderer {
     ctx.setTransform(eff, 0, 0, eff, worldTx, worldTy);
     ctx.imageSmoothingEnabled = false;
 
+    if (world.layerType === 'siege') {
+      drawOutlands(ctx, this.sprites, world, {
+        width: Math.round(W * dpr), height: Math.round(H * dpr), eff, tx: worldTx, ty: worldTy,
+      });
+    }
     const halfW = W / (2 * zoom) + TILE_SIZE * 2;
     const halfH = H / (2 * zoom) + TILE_SIZE * 2;
     const isInf = !!world.isInfinite;
@@ -1533,7 +1531,6 @@ export class PixelRenderer {
 
     // 1A) 双通路地形与水体批绘：GPU 开启时直通 WebGL2 显存区块纹理（0 网格缝、< 0.3ms）；否则走整数像素对齐 Canvas2D 回退！
     const waterSpr = this.sprites.tiles[`water_${animFrame4}`] || this.sprites.tiles[`water_${animFrame2}`];
-    const shallowSpr = this.sprites.tiles[`shallow_water_${animFrame4}`] || waterSpr;
     const lavaSpr = this.sprites.tiles[`lava_moat_${animFrame4}`] || this.sprites.tiles.lava_moat;
     const poisonSpr = this.sprites.tiles[`poison_moat_${animFrame4}`] || this.sprites.tiles.poison_moat;
     const voidSpr = this.sprites.tiles.void_space;
@@ -1547,7 +1544,7 @@ export class PixelRenderer {
         for (let ai = 0; ai < anims.length; ai++) {
           const at = anims[ai];
           if (at.tx < minTx || at.tx > maxTx || at.ty < minTy || at.ty > maxTy) continue;
-          const wSpr = at.ground === 'water' ? (at.adjLand ? shallowSpr : waterSpr)
+          const wSpr = at.ground === 'water' ? (at.waves?.[animFrame4] || waterSpr)
             : (at.ground === 'lava_moat' ? lavaSpr : (at.ground === 'poison_moat' ? poisonSpr : voidSpr));
           if (!wSpr) continue;
           if (at.ground === 'void_space') {
@@ -1577,7 +1574,7 @@ export class PixelRenderer {
         for (let ai = 0; ai < anims.length; ai++) {
           const at = anims[ai];
           if (at.tx < minTx || at.tx > maxTx || at.ty < minTy || at.ty > maxTy) continue;
-          const wSpr = at.ground === 'water' ? (at.adjLand ? shallowSpr : waterSpr)
+          const wSpr = at.ground === 'water' ? (at.waves?.[animFrame4] || waterSpr)
             : (at.ground === 'lava_moat' ? lavaSpr : (at.ground === 'poison_moat' ? poisonSpr : voidSpr));
           if (!wSpr) continue;
           const wx0 = Math.round(worldTx + at.tx * TILE_SIZE * eff);
@@ -1598,10 +1595,6 @@ export class PixelRenderer {
     }
 
     // 1B) 仅遍历块内轻量预索引动态地表叠层（浪沫、水光、浮萍、倒影、地脉裂隙、矿脉闪芒、雨后水洼、洞口收集）
-    const foamN = edges[`foam_N_${animFrame4}`];
-    const foamE = edges[`foam_E_${animFrame4}`];
-    const foamS = edges[`foam_S_${animFrame4}`];
-    const foamW = edges[`foam_W_${animFrame4}`];
     for (let ci = 0; ci < visibleChunks.length; ci++) {
       const entry = visibleChunks[ci];
       if (entry.pending) continue;
@@ -1613,27 +1606,6 @@ export class PixelRenderer {
       for (let ri = 0; ri < cRuins.length; ri++) ruinBuildings.push(cRuins[ri]);
 
       // 岸边 4 帧呼吸浪沫线（GPU 开启时直出 ground 层！）
-      const foams = entry.foamTiles;
-      for (let fi = 0; fi < foams.length; fi++) {
-        const ft = foams[fi];
-        if (ft.tx < minTx || ft.tx > maxTx || ft.ty < minTy || ft.ty > maxTy) continue;
-        const px = ft.tx * TILE_SIZE;
-        const py = ft.ty * TILE_SIZE;
-        const lm = ft.landMask;
-        if (useGpu) {
-          if ((lm & 1) && foamN) this.gpu.pushSprite(1, foamN, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 4) && foamS) this.gpu.pushSprite(1, foamS, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 8) && foamW) this.gpu.pushSprite(1, foamW, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 2) && foamE) this.gpu.pushSprite(1, foamE, px, py, TILE_SIZE, TILE_SIZE);
-        } else {
-          if ((lm & 1) && foamN) ctx.drawImage(foamN, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 4) && foamS) ctx.drawImage(foamS, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 8) && foamW) ctx.drawImage(foamW, px, py, TILE_SIZE, TILE_SIZE);
-          if ((lm & 2) && foamE) ctx.drawImage(foamE, px, py, TILE_SIZE, TILE_SIZE);
-        }
-      }
-
-      // 水面波光、浮萍、灯火倒影、雨滴涟漪 + 熔岩/毒煞/虚空微粒
       const anims = entry.animTiles;
       for (let ai = 0; ai < anims.length; ai++) {
         const at = anims[ai];
@@ -3064,7 +3036,6 @@ export class PixelRenderer {
     // 1.55 九州奇观胜景与常驻故事NPC（v3.1 默认隐藏远距悬浮字，仅靠近 4.5 格/悬停 2.5 格/规划态轻现！）
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
       drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game);
-      renderWonderSanctuaryOverlay(ctx, game);
     }
 
     // 1.56 四大天然关隘城楼铭牌（v3.1 默认隐藏，仅靠近 4.5 格 / 鼠标悬停 2.5 格 / 城防建造或攻关态轻显精简短名！）
@@ -3110,7 +3081,7 @@ export class PixelRenderer {
     if (game.activeLayer === 'surface') {
       this._renderSelectedPenOverlay(ctx, game, world, elapsed);
     } else if (world?.operation && game.activeLayer === 'siege') {
-      drawSiegeLandmarks(ctx, game, world, this.sprites, elapsed);
+      drawSiegeLandmarks(ctx, game, world, this.sprites, elapsed, this, lightSources);
     }
 
     // 1.57 v3.0 真多格分阶段巨构奇观（3×3 / 5×3）+ 3×3 星舰坠骸 + 周天护界星穹光幕 + 破穹运载火箭升空！
@@ -3128,6 +3099,26 @@ export class PixelRenderer {
     // 1.65 雪地与泥泞渐隐足迹 (game.footprints，绘制在所有角色脚下)
     if (Array.isArray(game.footprints) && game.footprints.length > 0) {
       this._renderFootprints(ctx, game.footprints);
+    }
+    const trackTime = game.simElapsed ?? elapsed;
+    const animalMarks = recentPrints(game, trackTime, !!this._a11y?.lowFx);
+    if (animalMarks.length) {
+      const focus = game.ui?._trackedSpecies;
+      ctx.save();
+      for (const mark of animalMarks) {
+        const tracked = focus === mark.species;
+        const life = 1 - (trackTime-mark.born)/(tracked ? 6 : 3.5);
+        if (life<=0 || (!tracked && this._a11y?.lowFx) ||
+            Math.abs(cam.x-mark.x)>halfW || Math.abs(cam.y-mark.y)>halfH) continue;
+        const img = this.sprites.items?.[mark.key];
+        if (!img) continue;
+        const tile = WorldMod.getTile(world,Math.floor(mark.x/TILE_SIZE),Math.floor(mark.y/TILE_SIZE),false);
+        if (!tile || tile.building || tile.rock || tile.buildingPartOf) continue;
+        const size = tracked ? 14 : 10;
+        ctx.globalAlpha = (tracked ? .82 : .49) * Math.min(1,life*1.5);
+        ctx.drawImage(img,mark.x-size/2,mark.y-size/2,size,size);
+      }
+      ctx.restore();
     }
 
     // 1.66 主角急停/急转/冲刺脚下像素扬尘（重心物理反馈！）
@@ -3665,6 +3656,7 @@ export class PixelRenderer {
 
     // 5.2 黄昏与静夜流萤（绘制在黑夜遮罩之上，河岸灵竹间金色萤火点点生辉！）
     if (game.activeLayer === 'surface') {
+      if (world.landmarks?.length) renderWonderSanctuaryOverlay(ctx, game, { W, H, cam, zoom, shakeX, shakeY });
       const tod = game.timeOfDay ?? 10;
       if (tod >= 17.5 || tod < 6.0) {
         this._renderNightFireflies(ctx, game, world, minTx, maxTx, minTy, maxTy, cam, W, H, shakeX, shakeY, elapsed, dt);
@@ -3818,6 +3810,7 @@ export class PixelRenderer {
     // 5.85 v3.1 联机队友屏幕边缘方向指示箭头（移至 Layer 6.3 渲染，确保紧急 SOS 求救箭头永不被连斩框遮挡！）
 
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰；遇顶中门人头像条自动下移至 y=78 避让！）
+    drawFieldText(ctx, game, this, W, H, stripCanvasEmoji);
     this._renderBossHealthBar(ctx, currentEnemies, W, dt, elapsed, game);
 
     // 6.2 v3.2 右中/右上霸气像素连斩计数器（带弹性缩放与渐隐能量条，0 遮挡！）
@@ -6856,7 +6849,7 @@ export class PixelRenderer {
     }
 
     const spr = animalPose(b, clock) || this.sprites.beasts?.[spKey] || this.sprites.units?.[spKey] || this.sprites.units.spirit_stag;
-    const footAnchorY = Math.floor(b.y + 14 + hover);
+    const footAnchorY = Math.floor(b.y + 14 + hover + animalLift(b));
     const sx = Math.floor(b.x - halfSz), sy = footAnchorY - drawSz;
     ctx.drawImage(spr, sx, sy, drawSz, drawSz);
     if (hitF > 0) this._drawHitFlashSprite(ctx, spr, sx, sy, drawSz, drawSz, '#ffffff', hitF * .78);
@@ -7068,6 +7061,9 @@ export class PixelRenderer {
       const animSpr = this.sprites.units[`${en.typeId}_${tFrame}`];
       if (animSpr) spr = animSpr;
     }
+    const eRig = CombatAnim.stepAndSampleRig(en, dt, this._animFrameToken || elapsed);
+    const strideSprite = !isBoss && !isGuardian && !isColossal && encounterStride(en, elapsed, netHints, eRig.active);
+    if (strideSprite) spr = strideSprite;
     const dw = isColossal ? (en.sizePx || 144) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
     const dh = isColossal ? (en.sizePx || 144) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
     const embedded = Math.max(netHints?.pins || 0, en.pinTimer > 0 ? en.embeddedPins || 0 : 0);
@@ -7079,7 +7075,7 @@ export class PixelRenderer {
     }
     const drawY = Math.floor(en.y - (isColossal ? Math.round(dh * 0.66) : isGuardian ? 38 : isBoss ? 34 : isSplitMini ? 16 : 24));
     const isPhase2 = (isBoss || isGuardian) && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
-    const bob = Math.sin(elapsed * ((isBoss || isGuardian) ? 4.2 : 7) + en.x * 0.05) * ((isBoss || isGuardian) ? 2 : 1.2);
+    const bob = strideSprite ? 0 : Math.sin(elapsed * ((isBoss || isGuardian) ? 4.2 : 7) + en.x * 0.05) * ((isBoss || isGuardian) ? 2 : 1.2);
 
     // 地面像素阴影
     this._drawPixelShadow(ctx, en.x, en.y + (isColossal ? 44 : isGuardian ? 24 : isBoss ? 22 : 11), isColossal ? 112 : isGuardian ? 48 : isBoss ? 42 : 20, isColossal ? 28 : isGuardian ? 12 : isBoss ? 11 : 6);
@@ -7195,7 +7191,6 @@ export class PixelRenderer {
       }
     }
 
-    const eRig = CombatAnim.stepAndSampleRig(en, dt, this._animFrameToken || elapsed);
     const isLungeWindup = (en.lungeTelegraph || 0) > 0 || !!en.lungeFlash;
     const isFeared = !!(en.fearedByRealm || en.feared || (en.fearTimer || 0) > 0 || (en.aweFearTimer || 0) > 0 || en.moraleState === 'terrified');
     const isStunned = (en.stunTimer || 0) > 0;
@@ -7391,6 +7386,7 @@ export class PixelRenderer {
       ctx.textAlign = 'center';
       ctx.restore();
     }
+    drawDuelCue(ctx, this.sprites, en, drawY, dw, elapsed, netHints);
     if (isFeared) {
       // 化神大能威压惊恐退避微光（淡紫金怯退底环 + 头侧战栗紫电小惊波）
       const fPulse = 0.5 + 0.5 * Math.sin(elapsed * 7 + en.x * 0.05);
@@ -8784,16 +8780,6 @@ export class PixelRenderer {
     }
     ctx.globalAlpha = 1;
 
-    for (const ft of (game.floats || [])) {
-      const cleanTxt = stripCanvasEmoji(ft.text);
-      if (!cleanTxt) continue;
-      ctx.font = 'bold 12px Microsoft YaHei';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
-      ctx.fillText(cleanTxt, Math.floor(ft.x) + 1, Math.floor(ft.y) + 1);
-      ctx.fillStyle = ft.color || '#edf1f7';
-      ctx.fillText(cleanTxt, Math.floor(ft.x), Math.floor(ft.y));
-    }
   }
 
   // ===== 清晰像素血条与机器工作进度条 =====
@@ -8995,7 +8981,7 @@ export class PixelRenderer {
     }
 
     // 破晓晨雾 (05:15–06:45)、白昼青绿宣纸柔光定调 (06:45–16:45) 与 落日鎏金黄昏斜阳 (16:45–18:30)
-    if (layer === 'surface' && !game.isBloodMoon) {
+    if ((layer === 'surface' || (layer === 'siege' && !game.worlds?.siege?.isSpaceSiege)) && !game.isBloodMoon) {
       const h = game.timeOfDay ?? 10;
       // 0) 白昼统一青绿宣纸柔光定调（丝般轻薄，将地表、建筑、弟子与墨玉界面凝为一体，绝不遮挡危险预警！）
       if (!this._a11y?.lowFx && h > 6.5 && h < 17.0) {
@@ -9029,7 +9015,8 @@ export class PixelRenderer {
         ctx.fillRect(0, 0, W, H);
         this._renderSunbeams(ctx, W, H, duskP * 0.14, '255, 196, 102', -1, elapsed);
       }
-    } else if (layer === 'siege') {
+    }
+    if (layer === 'siege') {
       // 六大势力攻城战场专属色温氛围薄纱
       const st = game.getCurrentWorld?.()?.siegeTheme;
       if (st === 'corp') {
@@ -9116,7 +9103,7 @@ export class PixelRenderer {
 
       // HD-2D 暖色/青蓝灯火柔和光晕池（全走预烘焙 128×128 柔光贴图，每帧 0 createRadialGradient & 0 正则！）
       if (!this._a11y?.lowFx && darkness > 0.08 && lightSources.length > 0) {
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'source-over';
         const poolBoost = Math.min(1, darkness / 0.65);
         for (const ls of lightSources) {
           if (!ls) continue;
@@ -13667,13 +13654,37 @@ export class PixelRenderer {
       lightSources.push({ x: cx, y: cy, r: 104, color: 'rgba(222,184,102,0.22)' });
     }
 
-    // 1A-Coop) 联机世界地面赠礼包裹 (game._netAuthority.activeDrops)
+    // 同一份战果使用相同散落轨迹。真正拾取须等房间判定胜者。
     const coopDrops = game._netAuthority?.activeDrops;
     if (coopDrops instanceof Map && coopDrops.size > 0) {
       ctx.save();
+      const now=Date.now();
       for (const drop of coopDrops.values()) {
         if (!drop || !Number.isFinite(drop.x) || !Number.isFinite(drop.y)) continue;
         if (drop.layer && drop.layer !== curLayer) continue;
+        if (drop.meta?.combat) {
+          const slot=(Number(drop.meta.slot)||0)%9;
+          const angle=slot*2.39996, r=slot?14+slot*1.4:0;
+          const t=Math.max(0,Math.min(1,(now-drop.ts)/(drop.meta.delay||940)));
+          const progress=lowFx?1:Math.min(1,t*1.3);
+          const x=Math.round(drop.x+r*Math.cos(angle)*progress);
+          const y=Math.round(drop.y+r*Math.sin(angle)*progress*.76);
+          const arc=lowFx?0:t<.68?26*(1-((t-.34)/.34)**2):5*Math.sin((t-.68)*9.81748);
+          const iy=y-Math.round(t<1?arc:lowFx?0:Math.sin(elapsed*4+angle));
+          this._drawPixelShadow(ctx,x,y+3,14,4);
+          const sprite=this.sprites.getItemSprite?.(drop.itemId) || this.sprites.items?.[drop.itemId] || this.sprites.items?.field_logistics;
+          if (sprite)ctx.drawImage(sprite,x-9,iy-16,18,18);
+          if (drop.qty>1) {
+            ctx.font='bold 9px monospace';
+            ctx.textAlign='right';
+            ctx.strokeStyle='#13232e';
+            ctx.lineWidth=2;
+            ctx.fillStyle='#ffeeb9';
+            ctx.strokeText(String(drop.qty),x+10,iy+1);
+            ctx.fillText(String(drop.qty),x+10,iy+1);
+          }
+          continue;
+        }
         const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2 + drop.x * 0.04);
         const dx = Math.floor(drop.x);
         const dy = Math.floor(drop.y);
@@ -13689,17 +13700,8 @@ export class PixelRenderer {
         }
         // 像素玉锦礼匣（青玉金边 + 丝带结，0 系统 Emoji）
         const by = Math.floor(dy - 12 - hover);
-        ctx.fillStyle = '#0c1520';
-        ctx.fillRect(dx - 9, by - 7, 18, 15);
-        ctx.fillStyle = '#0f766e';
-        ctx.fillRect(dx - 8, by - 6, 16, 13);
-        ctx.fillStyle = '#38f9d7';
-        ctx.fillRect(dx - 8, by - 6, 16, 4);
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(dx - 1, by - 6, 2, 13);
-        ctx.fillRect(dx - 8, by - 1, 16, 2);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(dx - 2, by - 8, 4, 2);
+        const parcel=this.sprites.items?.field_logistics || this.sprites.items?.[drop.itemId];
+        if(parcel)ctx.drawImage(parcel,dx-11,by-11,22,22);
 
         const nearDist = p ? Math.hypot(p.x - drop.x, p.y - drop.y) : Infinity;
         const showLabel = nearDist <= 72 || this._shouldShowWorldLabel(game, dx, dy, { nearTiles: 4.5, hoverTiles: 2.5 });

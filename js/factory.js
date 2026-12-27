@@ -18,6 +18,7 @@ import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
 import { getFactoryLubricantMultiplier, storageRoom, storedUnits } from './coreOverhaul.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { getWonderPassiveModifiers } from './worldDepthAndAi.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -905,7 +906,10 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   const relicMods = typeof getCosmicRelicModifiers === 'function' ? getCosmicRelicModifiers(game) : {};
   const factionPowerBonus = ownsSettlement(game, 'cybertianting') ? 80 : 0;
   const wonderPowerBonus = game?.wonderBuffs?.volcanoPower ? 45 : 0;
-  powerGen += factionPowerBonus + wonderPowerBonus + (relicMods?.powerBonus || 0);
+  const sanctuary = getWonderPassiveModifiers(game);
+  if (_outBuckets) _outBuckets.sanctuary = sanctuary;
+  game.power.wonderCleanKw = sanctuary.cleanPowerKw;
+  powerGen += factionPowerBonus + wonderPowerBonus + sanctuary.cleanPowerKw + (relicMods?.powerBonus || 0);
   game.power.factionBonus = factionPowerBonus;
 
   // 天工赛博大道节点【cyber_root】：电网发电效率 +15% + NG+ 轮回法则发电倍率
@@ -1628,7 +1632,9 @@ export function updateFactory(game, dt, snapshot = null) {
 
   // 工业加速倍率（严格依 canIndustrialRun(game) 与 industryRatio 驱动，0W/低电全链路绝对停机！并接入署名杰作与山灵缔约产线加速）
   const indRun = canIndustrialRun(game);
+  const sanctuary = buckets.sanctuary || getWonderPassiveModifiers(game);
   const speedMult = (indRun ? industryRatio : 0)
+    * sanctuary.machineSpeedMult
     * (game.hasPolicy?.('industrial_rush') ? 1.45 : 1.0)
     * getFactoryLubricantMultiplier(game)
     * (hasSectElder(game, 'tiangong_elder') ? 1.25 : 1.0)
@@ -1752,7 +1758,7 @@ export function updateFactory(game, dt, snapshot = null) {
         const cycle = job.duration;
         const modeMult = mode === 'overclock' ? 1.45 : 1.0;
         const roomMult = resonance ? _safePosMult(room.factorySpeedMult, 0.5, 3.0) : 1;
-        const workDelta = dt * speedMult * modeMult * roomMult * workshopMult;
+        const workDelta = dt * speedMult * sanctuary.smeltForgeSpeedMult * modeMult * roomMult * workshopMult;
         b.timer = job.work += workDelta;
         if (!resonance) {
           b.workProgress = Math.min(1, b.timer / cycle);

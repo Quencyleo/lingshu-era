@@ -1,4 +1,5 @@
 import * as SiegeView from './siegeView.js';
+import { mountFieldHud, refreshFieldHud } from './fieldSignals.js';
 import { renderWatch, watchSignal } from './nightWatch.js';
 // 全系统交互 UI 控制器 (93%视野极简古风边角HUD + 统一[E]宗门卷轴 + 行囊同步10格快捷栏 + 天工军团整编 + 三大演化树 + 诸天星图)
 import { ITEMS, CROPS, BUILDINGS, EQUIPMENT, ERAS, REALMS, BEAST_SPECIES, SEASONS, WEATHERS,
@@ -15,7 +16,7 @@ import * as Cosmos from './cosmos.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 import * as Portraits from './portraits.js';
 import { cavernFoldTarget } from './world.js';
-import { getUltimateQuestStatus } from './landmarks.js';
+import { renderTrail } from './trailJournal.js';
 import * as World from './world.js';
 import * as Realm from './realm.js';
 import * as SpaceBattle from './spacebattle.js';
@@ -77,6 +78,8 @@ import { PASTORAL_ITEMS, PASTORAL_CROPS, GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS 
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import { renderKitchen } from './kitchenPanel.js';
+import { renderSectLives, sectLivesTab } from './sectLives.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import * as CharAppearance from './characterAppearance.js';
 
@@ -1886,6 +1889,13 @@ export class UIManager {
   }
 
   showGameHud() {
+    mountFieldHud(this);
+    if (!this.receiptRail) {
+      this.receiptRail = document.createElement('ol');
+      this.receiptRail.className = 'field-receipts';
+      this.receiptRail.setAttribute('aria-label', '新入行囊');
+      document.getElementById('bottomHud')?.appendChild(this.receiptRail);
+    }
     document.getElementById('titleOverlay')?.classList.add('hidden');
     document.getElementById('topLeftHud')?.classList.remove('hidden');
     document.getElementById('topRightHud')?.classList.remove('hidden');
@@ -2611,7 +2621,7 @@ export class UIManager {
     }
     document.getElementById('btnAskOracleQuick')?.classList.toggle('hidden', !g.isUnlocked('oracle'));
 
-    // 2. 右下角：极简纤细竖排像素状态管（初入荒原仅显气血/饱食/道心，吐纳灵气后渐显灵气管与境界）
+    refreshFieldHud(this, realmDef, safeRealmIdx >= maxRealmIdx);
     const showRealmAndQi = this._uiFullMode || (guided && step >= 1) || (p.cult || 0) >= 25 || safeRealmIdx >= 1 || (p.daoPoints || 0) >= 2;
     this._setVBar('barHp', 'tubeHp', p.hp, p.maxHp, `气血 ${Math.ceil(p.hp)}/${p.maxHp}`);
     this._setVBar('barHunger', 'tubeHunger', p.hunger, 100, `饱食 ${Math.ceil(p.hunger)}%`);
@@ -2636,7 +2646,7 @@ export class UIManager {
     const canBreak = showRealmAndQi && safeRealmIdx < maxRealmIdx && breakEval.ok;
     document.getElementById('btnBreakthrough')?.classList.toggle('hidden', !canBreak);
 
-    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮；v6.0.0 增设随身行囊微胶囊与金丹御剑穿山/化神渡虚标识
+    // 境界、行囊与主动神通共享掌门面板。
     const vitalDock = document.getElementById('vitalBars');
     if (vitalDock) {
       let bagPill = vitalDock.querySelector('[data-action="pocket-status"]');
@@ -3127,6 +3137,11 @@ export class UIManager {
         : { canClaim: false };
       const showRelief = !!reliefChk?.canClaim;
 
+      const key = [chIdx, prog.cur, prog.target, showRelief, hintText].join('|');
+      if (boxEl._tutorialSig === key && !boxEl._trailSig) return;
+      boxEl._trailSig = '';
+      boxEl._tutorialSig = key;
+      boxEl.onclick = null;
       boxEl.innerHTML = `
         <div class="qr-line" title="${this._esc(this._resolveDynamicHint(ch?.hint || ''))}">
           <span class="qr-text">${this._esc(ch?.shortTitle || '启程')}</span>
@@ -3144,43 +3159,7 @@ export class UIManager {
       }
     } else {
       skipBtn?.classList.add('hidden');
-      const placed = Number(g.stats?.buildingsPlaced || 0);
-      if (!this._uiFullMode && (Number(g.day) || 1) <= 2 && placed < 2) {
-        const pct = Math.min(100, Math.round((placed / 2) * 100));
-        if (titleEl) titleEl.textContent = '初立山门 · 起步';
-        boxEl.innerHTML = `
-          <div class="qr-line">
-            <span class="qr-text">搭建初始营地</span>
-            <span class="qr-count mono">${placed}/2</span>
-          </div>
-          <div class="qr-hint">点右下「营造 [B]」安放篝火与弟子居，或按 [1-5] 切工具伐木种稻。</div>
-          <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
-        `;
-        return;
-      }
-      const ult = getUltimateQuestStatus(g);
-      if (ult.victory) {
-        if (titleEl) titleEl.textContent = '多元宇宙之主';
-        boxEl.innerHTML = `
-          <div class="qr-line" title="已加冕多元宇宙之主，进入永恒自由纪元！">
-            <span class="qr-text" style="color:var(--gold)">永恒自由纪元</span>
-            <span class="qr-count mono">6/6</span>
-          </div>
-          <div class="qr-track"><div class="qr-fill" style="width:100%"></div></div>
-        `;
-      } else if (ult.current) {
-        const cur = ult.current;
-        const pct = Math.max(0, Math.min(100, Math.round((cur.pct || 0) * 100)));
-        if (titleEl) titleEl.textContent = `终极大道 ${cur.idx}/${ult.total}`;
-        boxEl.innerHTML = `
-          <div class="qr-line" title="${this._esc(cur.desc || '')}">
-            <span class="qr-text">${this._esc(cur.name)}</span>
-            <span class="qr-count mono">${pct}%</span>
-          </div>
-          <div class="qr-hint">${this._esc(cur.progressText || cur.desc || '')}</div>
-          <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
-        `;
-      }
+      renderTrail(this, titleEl, boxEl);
     }
   }
 
@@ -3188,8 +3167,17 @@ export class UIManager {
     const pct = Math.max(0, Math.min(100, (cur / Math.max(1, max)) * 100));
     const b = document.getElementById(barId);
     const t = document.getElementById(tubeId);
-    if (b) b.style.height = `${pct}%`;
-    if (t && tooltip) t.title = tooltip;
+    if (b) b.style.setProperty('--amount', pct.toFixed(2) + '%');
+    if (t && tooltip && t.title !== tooltip) {
+      t.title = tooltip;
+      t.dataset.reading = tooltip.slice(tooltip.indexOf(' ') + 1);
+      t.classList.toggle('low', pct < 26);
+      t.setAttribute('aria-label', tooltip.split(' ')[0]);
+      t.setAttribute('aria-valuetext', tooltip);
+      t.setAttribute('aria-valuemin', '0');
+      t.setAttribute('aria-valuemax', String(max));
+      t.setAttribute('aria-valuenow', String(Math.max(0, Math.min(max, cur))));
+    }
   }
 
   // v2.5 交互式技巧垂钓碧玉竖槽 60FPS 驱动（entities.js 坐标系：0 = 底部，1 = 顶部）
@@ -3840,6 +3828,8 @@ export class UIManager {
       titleEl.textContent = '宗门门人总览';
       const tabs = [
         ['disciples', '门人'],
+        ['lives', sectLivesTab(this.game)],
+        ['kitchen', '伙房'],
         ['work', '分工统筹'],
         ['schedule', '作息排班'],
       ];
@@ -3862,7 +3852,9 @@ export class UIManager {
       if (showOrbitalTab) tabs.push(['orbital', '母舰']);
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'disciples';
       this._renderTabs(tabsEl, tabs);
-      if (this.currentTab === 'work') this._renderColonyWorkTab(bodyEl);
+      if (this.currentTab === 'lives') renderSectLives(this, bodyEl);
+      else if (this.currentTab === 'kitchen') renderKitchen(this, bodyEl);
+      else if (this.currentTab === 'work') this._renderColonyWorkTab(bodyEl);
       else if (this.currentTab === 'schedule') this._renderColonyScheduleTab(bodyEl);
       else if (this.currentTab === 'rooms') this._renderColonyRoomsTab(bodyEl);
       else if (this.currentTab === 'prisoners') this._renderColonyPrisonersTab(bodyEl);

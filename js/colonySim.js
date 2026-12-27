@@ -4,6 +4,8 @@ import { TILE_SIZE, ITEMS, BUILDINGS } from './config.js';
 import * as World from './world.js';
 import { createDisciple, createEnemy } from './entities.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { lifeThought, lifeWorkRate } from './sectLives.js';
+export { runDiscipleVisit } from './sectLives.js';
 import { APPEARANCE_SCHEMA, inferGenderFromName, normalizeAppearance, rollRandomAppearance } from './portraits.js';
 
 // =========================================================================
@@ -1045,7 +1047,7 @@ export function setScheduleHour(d, hour, mode) {
 
 export function getColonistModifiers(d) {
   ensureDiscipleProfile(d);
-  let workSpeedMult = 1.0;
+  let workSpeedMult = lifeWorkRate(d);
   let moveMult = 1.0;
   let moodOffset = 0;
   let breakThresh = 25;
@@ -1311,6 +1313,8 @@ export function computeColonistThoughts(game, d) {
   const push = (label, delta) => { if (delta !== 0) thoughts.push({ label, delta }); };
 
   if (mods.moodOffset !== 0) push('天生性格特质', mods.moodOffset);
+  const promise = lifeThought(d);
+  if (promise) push(promise.label, promise.delta);
 
   const hunger = Number(d.needs?.hunger ?? d.hunger ?? 85);
   if (hunger >= 75) push('酒足饭饱', 4);

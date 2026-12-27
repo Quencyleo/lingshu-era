@@ -2,7 +2,8 @@
 import { BEAST_SPECIES, BUILDINGS, ITEMS, SEASONS, TILE_SIZE } from './config.js';
 import { CARCASS_BUTCHER_YIELDS } from './ranchCatalog.js';
 import { getTile, isTileSolid, markTileDirty } from './world.js';
-import { storageRoom } from './coreOverhaul.js';
+import { storageRoom, storedUnits, reconcilePocketAndStorage } from './coreOverhaul.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
 import { consumeLedgerStock, ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
 import { updatePastureAnimalProducts } from './artisanMachines.js';
 import { createBeast, stepToDuty } from './entities.js';
@@ -12,6 +13,17 @@ export const CARCASS_IDS = Object.freeze(['carcass_large', 'carcass_medium', 'ca
 export const PEN_ANIMAL_SPECIES = Object.freeze(Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id].penAnimal));
 export const MAX_PEN_TILES = 256;
 const PEN_CAP = 18;
+
+// 只广播视觉状态，取食、生产、行走和食槽库存仍由主机结算。
+const herdActions = new Set(['browse','feed','sleep','follow','sniff','watch','return','walk','flee','alert','graze','charge_windup']);
+export function animalActivity(value) {
+  if (value && typeof value==='object' && !value.tamed) {
+    if (value.fleeTimer>0 || value.panicked) return 'flee';
+    if (value.eatTimer>0) return 'feed';
+  }
+  const key=typeof value==='string'?value : value?.tamed ? value._pastureAction : value?._ecoState;
+  return herdActions.has(key) ? key : '';
+}
 const DAY_SECONDS = 96;
 const DAILY_LIMIT = 12;
 const GRASS = new Set(['grass', 'meadow', 'forest_floor']);
@@ -30,8 +42,7 @@ const seasonOf = g => SEASONS[g.seasonIdx ?? g.season]?.id ?? g.season?.id ?? g.
 const tileKey = b => Math.floor(b.x / TILE_SIZE) + ',' + Math.floor(b.y / TILE_SIZE);
 const limitOK = n => n === null || (Number.isInteger(n) && n >= 0 && n <= 50);
 const bounded = (n, max, fallback = 0) => Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback;
-export const isRanchHost = g => !!g && g.isHost !== false && !g._isCoopIsolatedWorld && !g._inCoopIsolatedWorld &&
-  (!g.multiplayer?.connected || g.multiplayer.isHost === true);
+export const isRanchHost = hasSimulationAuthority;
 
 function cleanLimits(source) {
   const result = {};
@@ -341,29 +352,20 @@ export function butcherCarcass(game, carcassId = null, opts = {}) {
   if (!isRanchHost(game)) return fail('host_only');
   const table = opts.bypassTable ? null : findCompletedButcherTable(game);
   if (!opts.bypassTable && !table) return fail('no_butcher_table');
-  const chosenId = carcassId && CARCASS_BUTCHER_YIELDS[carcassId]
-    ? carcassId
-    : CARCASS_IDS.find(id => (Number(game.inv?.[id]) || 0) >= 1);
+  if (carcassId && !CARCASS_IDS.includes(carcassId)) return fail('no_carcass');
+  const chosenId = carcassId || CARCASS_IDS.find(id => game.inv?.[id] >= 1);
   if (!chosenId) return fail('no_carcass');
-  if ((Number(game.inv?.[chosenId]) || 0) < 1) return fail('insufficient_carcass');
+  if (!(game.inv?.[chosenId] >= 1)) return fail('insufficient_carcass');
   const yields = CARCASS_BUTCHER_YIELDS[chosenId];
   const outputs = Object.entries(yields).map(([itemId, quantity]) => ({ itemId, quantity }));
-  const ex = exchangeStock(game, {
-    inputs: [{ itemId: chosenId, quantity: 1 }],
-    outputs,
-    source: 'crafted',
-  });
-  if (!ex.ok) {
-    // Fallback if legacy inventory lacks ledger batch
-    if (!consumeLedgerStock(game, chosenId, 1).ok) {
-      if ((Number(game.inv?.[chosenId]) || 0) < 1) return fail('consume_failed');
-      game.inv[chosenId] = Math.max(0, Math.floor(game.inv[chosenId]) - 1);
-    }
-    for (const { itemId, quantity } of outputs) {
-      if (typeof game.addItem === 'function') game.addItem(itemId, quantity, { ranchLoot: true });
-      else recordProduction(game, { itemId, quantity, source: 'crafted' });
-    }
+  // 交互屠宰可用手中兽尸。远程托管的独立账本只导出成品，不触碰房主的行囊或仓位。
+  if (game.coreOverhaul && !opts.isolatedWallet) {
+    const units = outputs.reduce((n,o) => n + o.quantity,0);
+    if (storageRoom(game) + Math.min(1,storedUnits(game,chosenId)) < units) return fail('storage_full');
   }
+  const ex = exchangeStock(game, { [chosenId]:1 }, yields);
+  if (!ex.ok) return ex;
+  if (game.coreOverhaul && !opts.isolatedWallet) reconcilePocketAndStorage(game);
   const ranch = ensureRanchState(game);
   ranch.stats.butchered = (ranch.stats.butchered || 0) + 1;
   const fxX = opts.x ?? (table ? (table.tx + 1) * TILE_SIZE : game.player?.x ?? 0);
@@ -484,7 +486,8 @@ function feedPen(game, world, pen, dt) {
     const trough = tile.building;
     let buffer = storedFeed(trough);
     if (pen.nutritionSupply < pen.nutritionDemand && buffer + 8 <= BUILDINGS.feed_trough.feedCapacity) {
-      const item = game.inv?.hay_bundle >= 1 ? 'hay_bundle' : game.inv?.rice > 12 ? 'rice' : null;
+      const item = storedUnits(game,'hay_bundle') >= 1 ? 'hay_bundle' :
+        storedUnits(game,'rice') > Math.max(12,game.kitchen?.reserve || 0) ? 'rice' : null;
       if (item && consumeLedgerStock(game, item, 1).ok) {
         buffer += 8;
         pen.nutritionSupply += 8;
@@ -635,6 +638,173 @@ function stepRopes(game, world, ranch, cache, dt) {
   }
 }
 
+// 牧群的路径、停留时间和嗅探目标只在本次模拟中存在。读档后按当前围栏重选。
+const chores = new WeakMap();
+const handMeals = new WeakMap();
+const center = v => (v+.5)*TILE_SIZE;
+const coord = v => Math.floor(v/TILE_SIZE);
+const pointKey = (x,y) => x+','+y;
+function herdSeed(id) {
+  let h=0;
+  for (const c of String(id || '')) h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;
+  return h;
+}
+function sample(h) {
+  h.seed=(Math.imul(1664525,h.seed)+1013904223)>>>0;
+  return h.seed/4294967296;
+}
+export function onHandFed(game,b) {
+  if (!isRanchHost(game) || !living(b) || !b.tamed || !BEAST_SPECIES[b.speciesId]?.penAnimal) return;
+  chores.delete(b);
+  handMeals.set(b,2.4);
+  b._pastureAction='feed';
+  b.vx=b.vy=0;
+}
+
+// 仅扩展已经加载的可达牧地。沿父指针回走，绕开凹形栅栏，并在地形变化后丢弃旧路线。
+function accessibleGround(world,b,pen) {
+  const x=coord(b.x), y=coord(b.y);
+  const queue=[{x,y,steps:0,parent:null}], seen=new Set([pointKey(x,y)]);
+  for(let i=0;i<queue.length;i++) {
+    const here=queue[i];
+    if (!pen && here.steps>=4) continue;
+    for (const [dx,dy] of DIRECTIONS) {
+      const tx=here.x+dx, ty=here.y+dy, key=pointKey(tx,ty);
+      if (seen.has(key) || (pen && !pen.tileKeys.has(key))) continue;
+      seen.add(key);
+      const t=getTile(world,tx,ty,false);
+      if (!t || barrier(t) || isTileSolid(world,tx,ty)) continue;
+      queue.push({x:tx,y:ty,steps:here.steps+1,parent:here});
+    }
+  }
+  return queue;
+}
+
+function closestDam(game,pen,b) {
+  if (b.ageStage!=='juvenile') return null;
+  let best=null, score=Infinity;
+  for (const a of pen?.occupants || game.beasts || []) {
+    if (!living(a) || !a.tamed || a._siegeDeployed || a.speciesId!==b.speciesId ||
+        a.ageStage!=='adult' || a.penMarkerKey!==b.penMarkerKey) continue;
+    const d=Math.hypot(a.x-b.x,a.y-b.y)+(a.sex==='F'?0:TILE_SIZE*4);
+    if (d<score) { score=d; best=a; }
+  }
+  return best;
+}
+
+function herdPlan(game,world,b,h,pen,night,danger) {
+  const mother=closestDam(game,pen,b);
+  const infant=mother && Math.hypot(mother.x-b.x,mother.y-b.y)>TILE_SIZE*1.8;
+  const hungry=b.hunger<53;
+  const duck=b.speciesId==='spirit_duck';
+  const winter=seasonOf(game)==='winter';
+  const troughs=pen?.troughTiles.filter(t=>complete(t.building) && storedFeed(t.building)>0) || [];
+  const rack=troughs.length && (hungry || (winter && sample(h)<.53));
+  const rest=night && !hungry && !danger;
+  const homeX=Number.isFinite(b.homeX)?b.homeX:b.x, homeY=Number.isFinite(b.homeY)?b.homeY:b.y;
+  const far=!pen && Math.hypot(b.x-homeX,b.y-homeY)>TILE_SIZE*5;
+  const task=danger?'flee':infant?'follow':rest?'sleep':far?'return':rack?'feed':hungry?'graze':'browse';
+  h.path=[];
+  h.intent=task;
+  h.replan=danger ? .65 : infant ? 1.5 : rest ? 12 : 6;
+  h.stall=0;
+  const options=accessibleGround(world,b,pen);
+  let best=null, high=-Infinity, onGrass=false, byRack=false;
+  for(const p of options) {
+    const x=center(p.x), y=center(p.y), t=getTile(world,p.x,p.y,false);
+    if (!t) continue;
+    const grass=!winter && GRASS.has(t.ground) && !t.crop && !t.tilled && !t.building;
+    let cost=0;
+    for (const a of pen?.occupants || game.beasts || []) {
+      if (a!==b && living(a) && (a.x-x)**2+(a.y-y)**2 < 24**2) cost+=3;
+    }
+    let score=sample(h)-cost;
+    let near=false;
+    if (danger) {
+      score+=Math.hypot(x-danger.x,y-danger.y)/TILE_SIZE-.34*p.steps;
+    } else if (infant) {
+      score-=Math.abs(Math.hypot(x-mother.x,y-mother.y)/TILE_SIZE-1)*3+.12*p.steps;
+    } else if (rest) {
+      score+=(grass ? .85 : 0)-p.steps*.46;
+      if (mother) score-=Math.hypot(x-mother.x,y-mother.y)/TILE_SIZE;
+    } else if (far) {
+      score-=Math.hypot(x-homeX,y-homeY)/TILE_SIZE;
+    } else if (rack) {
+      let distance=Infinity;
+      for (const v of troughs) distance=Math.min(distance,Math.hypot(p.x-v.x,p.y-v.y));
+      near=distance<=1.5;
+      score-=Math.abs(distance-1)*5+.18*p.steps;
+    } else {
+      score+=(grass ? hungry?5:1.1:0)-.45*Math.abs(p.steps-(hungry?1:2.2));
+      if (!pen) score-=.18*Math.hypot(x-homeX,y-homeY)/TILE_SIZE;
+      if (duck && !hungry && DIRECTIONS.some(([u,v])=>getTile(world,p.x+u,p.y+v,false)?.ground==='water')) score+=1;
+    }
+    if (score>high) { best=p; high=score; onGrass=grass; byRack=near; }
+  }
+  for(let t=best;t?.parent;t=t.parent) h.path.push({x:center(t.x),y:center(t.y)});
+  h.done=danger?'watch':rest?'sleep':byRack?'feed':onGrass?'graze':sample(h)<.45?'sniff':'watch';
+  h.pause=rest ? 5+sample(h)*8 : danger ? .25 : .9+sample(h)*2;
+}
+
+export function stepHerdAnimal(game,world,b,dt,move) {
+  if (!isRanchHost(game) || !living(b) || !b.tamed || !BEAST_SPECIES[b.speciesId]?.penAnimal ||
+      game.activeLayer!=='surface' || b._siegeDeployed || !Number.isFinite(dt) || !(dt>0)) return false;
+  if (isRoping(b)) {
+    chores.delete(b);
+    b._pastureAction='follow';
+    return true;
+  }
+  const chewing=handMeals.get(b);
+  if (chewing>0) {
+    if (chewing>dt) handMeals.set(b,chewing-dt);
+    else handMeals.delete(b);
+    b.vx=b.vy=0;
+    b._pastureAction='feed';
+    return true;
+  }
+  const cache=caches.get(game.ranch);
+  const pen=cache?.byTile.get(tileKey(b)) || null;
+  let h=chores.get(b);
+  if (!h || h.world!==world || h.pen!==pen?.key || h.version!==world._buildingVersion) {
+    h={world,pen:pen?.key,version:world._buildingVersion,path:[],pause:0,replan:0,scan:0,seed:herdSeed(b.id)};
+    chores.set(b,h);
+  }
+  const night=game.timeOfDay>=21 || game.timeOfDay<5;
+  if ((h.scan-=dt)<=0) {
+    h.scan=.38+sample(h)*.18;
+    const enemies=game.enemies?.surface || [];
+    const danger=enemies.find(e=>living(e) && (e.x-b.x)**2+(e.y-b.y)**2 < (TILE_SIZE*3.5)**2);
+    if (!!danger!==!!h.danger) h.replan=0;
+    h.danger=danger ? {x:danger.x,y:danger.y} : null;
+  }
+  h.replan-=dt;
+  if (h.replan<=0 || h.night!==night || h.hungry!==(b.hunger<53) || (!h.path.length && h.pause<=0)) {
+    h.night=night; h.hungry=b.hunger<53;
+    herdPlan(game,world,b,h,pen,night,h.danger);
+  }
+  const goal=h.path.at(-1);
+  if (!goal) {
+    b._pastureAction=h.done;
+    b.vx=b.vy=0;
+    h.pause-=dt;
+    if (h.danger) b.facing=Math.atan2(h.danger.y-b.y,h.danger.x-b.x);
+    return true;
+  }
+  b._pastureAction=h.intent==='sleep' || h.intent==='feed' || h.intent==='graze' ? 'walk' : h.intent;
+  const x=b.x, y=b.y;
+  const dx=goal.x-x, dy=goal.y-y, dist=Math.hypot(dx,dy);
+  const pace=(Number(b.speed)||50)*(h.danger ? .92 : h.intent==='follow' ? .52 : .32);
+  const step=Math.min(pace*dt,dist);
+  if (dist>1) move(world,b,dx/dist*step,dy/dist*step);
+  b.vx=(b.x-x)/dt; b.vy=(b.y-y)/dt;
+  if (Math.hypot(goal.x-b.x,goal.y-b.y)<1.5) h.path.pop();
+  else if (Math.hypot(b.vx,b.vy)<1) {
+    h.stall+=dt;
+    if (h.stall>.42) h.replan=0;
+  } else h.stall=0;
+  return true;
+}
+
 export function updateRanching(game, dt) {
   if (!isRanchHost(game) || !Number.isFinite(dt) || dt <= 0) return;
   const ranch = ensureRanchState(game), cache = caches.get(ranch);
@@ -677,12 +847,12 @@ export function updateRanching(game, dt) {
   cache.butcherCd = (cache.butcherCd ?? 6) - dt;
   if (cache.butcherCd <= 1e-9) {
     cache.butcherCd = 6;
-    const summary = getHeldCarcassSummary(game);
-    if (summary.total > 0) {
+    const carcassId = CARCASS_IDS.find(id => storedUnits(game,id) > 0);
+    if (carcassId) {
       const table = findCompletedButcherTable(game);
       const worker = table && (game.disciples || []).find(d => availableForAnimalWork(d, 'craft') || availableForAnimalWork(d, 'haul'));
       if (table && worker) {
-        butcherCarcass(game, null, { x: (table.tx + 1) * TILE_SIZE, y: table.ty * TILE_SIZE });
+        butcherCarcass(game, carcassId, { x: (table.tx + 1) * TILE_SIZE, y: table.ty * TILE_SIZE });
       }
     }
   }

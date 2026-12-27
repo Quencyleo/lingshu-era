@@ -2535,7 +2535,9 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
         target = enemies.find((e) => e && e.hp > 0 && (e.id === eid || e.netId === eid)) || null;
       }
       if (target) {
-        target.hp = payload.killed ? 0 : Math.max(0, target.hp - dmg);
+        // 怪物镜像可能滞后一帧，客户端的致死标记只反映本地预判。
+        target.hp = Math.max(0, target.hp - dmg);
+        if (target.hp <= 0 && mp.isHost) EntitiesMod.settleCoopEnemyDeath(game, target, targetLayer);
         target.hitFlashTimer = 0.14;
         target.hitFlash = 0.14;
         if ((game.activeLayer || 'surface') === targetLayer) {

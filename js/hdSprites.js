@@ -1,3 +1,4 @@
+import { registerFieldDials } from './fieldDials.js';
 import { registerCommandArt } from './insigniaArt.js';
 import { registerSiegeArt } from './siegeArt.js';
 import { registerOrbitArt } from './orbitArt.js';
@@ -5,6 +6,10 @@ import { registerPortArt } from './portArt.js';
 import { registerLandscapeArt } from './landscapeArt.js';
 import { registerWildlifeArt } from './wildlifeArt.js';
 import { registerProduceArt } from './produceArt.js';
+import { registerWaterways } from './waterwayArt.js';
+import { registerVergeArt } from './vergeArt.js';
+import { registerWonderArt } from './wonderArt.js';
+import { registerDistrictArt } from './districtArt.js';
 import { registerMeadowArt } from './meadowArt.js';
 // 《灵枢纪元》v6.0.0 Milestone 2B —— 2x 高密像素（64×64 ~ 128×152）2.5D 立体建筑、动态自动化、分层林木与植物级作物引擎
 // 彻底终结“格子上贴张纸”与放大模糊感：
@@ -386,6 +391,7 @@ export function registerHdSprites(bank) {
   registerPortArt(bank);
   registerOrbitArt(bank);
   registerCommandArt(bank);
+  registerFieldDials(bank);
   registerSiegeArt(bank);
 
   bank.buildings.alchemy_stove = makeHdCanvas(64, 88, 32, 44, (ctx) => {
@@ -556,24 +562,6 @@ export function registerHdSprites(bank) {
   //    所有贴图严格采用 64×64 / 64×68 高密画布（drawW=32），与 64×80 Q 版小人及 96×128 宋风古松
   //    保持同一套像素密度、左上天光与温和宋韵青玉色系！
   // =========================================================================
-  const makeSeamlessHd64 = (drawFn) => {
-    const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
-    c.drawW = 32;
-    c.drawH = 32;
-    c.hdScale = 2;
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
-    drawFn(ctx, 64, 64);
-    return c;
-  };
-  const pxHash = (x, y, s = 0) => {
-    let n = Math.imul(x + 37, 374761393) + Math.imul(y + 17, 668265263) + Math.imul(s + 13, 1442695041);
-    n = (n ^ (n >>> 13)) >>> 0;
-    n = Math.imul(n, 1274126177) >>> 0;
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
-  };
   const strokeLine = (ctx, x0, y0, x1, y1, col, w = 2) => {
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
     ctx.fillStyle = col;
@@ -589,180 +577,11 @@ export function registerHdSprites(bank) {
   // -------------------------------------------------------------------------
   if (bank.tiles) {
     registerMeadowArt(bank);
+    registerDistrictArt(bank);
+    registerWonderArt(bank);
+    registerVergeArt(bank);
 
-    // 2.5D 宋风古杉木栈桥 (64×64 -> 32×32)
-    bank.tiles.bridge = makeSeamlessHd64((ctx) => {
-      // 桥下微暗水影衬底
-      r(ctx, 0, 0, 64, 64, '#243a40');
-      // 8 块错落古杉木板（带倒角木缝、左上暖阳木纹与铁钉！）
-      for (let i = 0; i < 8; i++) {
-        const y0 = i * 8;
-        const warm = i % 2 === 0;
-        r(ctx, 4, y0, 56, 7, warm ? '#986c43' : '#8c623b');
-        r(ctx, 4, y0, 56, 2, warm ? '#b58759' : '#a97b4f');
-        r(ctx, 4, y0 + 5, 56, 2, '#6b492b');
-        r(ctx, 4, y0 + 7, 56, 1, '#312114');
-        // 细木纹与两侧玄铁钉头
-        r(ctx, 14 + (i * 9) % 24, y0 + 2, 14, 1, warm ? '#a5784d' : '#7b5533');
-        r(ctx, 8, y0 + 2, 2, 2, '#3a2d22');
-        r(ctx, 54, y0 + 2, 2, 2, '#3a2d22');
-      }
-      // 左右雕木扶手护栏与古铜柱头
-      for (const sx of [0, 58]) {
-        r(ctx, sx, 0, 6, 64, '#5c3c21');
-        r(ctx, sx + 1, 0, 3, 64, '#8a5d37');
-        r(ctx, sx + 1, 0, 1, 64, '#c29463');
-        for (const py of [4, 36]) {
-          r(ctx, sx, py, 6, 8, '#4a2e18');
-          r(ctx, sx + 1, py + 1, 4, 4, '#c9a050');
-          r(ctx, sx + 1, py + 1, 2, 2, '#f5e1a4');
-        }
-      }
-    });
-
-    // 4 帧 2× HD 丝绸翡翠青碧深水 (water_0..3) 与 温润碧滩浅水 (shallow_water_0..3) — 1px 细腻水纹与流转玉青光斑，零 2×2 粗方格！
-    for (let f = 0; f < 4; f++) {
-      const shift = f * 16;
-      bank.tiles[`water_${f}`] = makeSeamlessHd64((ctx) => {
-        r(ctx, 0, 0, 64, 64, '#174b5e');
-        for (let y = 0; y < 64; y += 2) {
-          for (let x = 0; x < 64; x += 2) {
-            const sx = (x + shift) % 64;
-            const h = pxHash(sx, y, 313);
-            if (h < 0.14) r(ctx, x, y, 2, 1, '#144254');
-            else if (h > 0.86) r(ctx, x, y, 2, 1, '#1e586d');
-          }
-        }
-        for (let c = 0; c < 4; c++) {
-          const cx = (c * 17 + shift + 5) % 64;
-          const cy = 7 + c * 15;
-          const w1 = 9;
-          r(ctx, cx, cy, Math.min(w1, 64 - cx), 2, 'rgba(92, 184, 198, 0.11)');
-          if (cx + w1 > 64) r(ctx, 0, cy, cx + w1 - 64, 2, 'rgba(92, 184, 198, 0.11)');
-          r(ctx, (cx + 2) % 64, cy, 4, 1, 'rgba(176, 228, 236, 0.14)');
-        }
-        // 纤细 1px 流动微澜波线
-        for (let w = 0; w < 3; w++) {
-          const wx = (w * 21 + shift + 3) % 64;
-          const wy = 14 + w * 18;
-          for (let dx = 0; dx < 8; dx++) {
-            const dy = (dx === 2 || dx === 3 || dx === 4) ? -1 : 0;
-            r(ctx, (wx + dx) % 64, wy + dy, 1, 1, 'rgba(128, 206, 218, 0.22)');
-          }
-        }
-      });
-
-      bank.tiles[`shallow_water_${f}`] = makeSeamlessHd64((ctx) => {
-        r(ctx, 0, 0, 64, 64, '#1e5e72');
-        for (let y = 0; y < 64; y += 2) {
-          for (let x = 0; x < 64; x += 2) {
-            const sx = (x + shift) % 64;
-            const h = pxHash(sx, y, 419);
-            if (h < 0.13) r(ctx, x, y, 2, 1, '#195467');
-            else if (h > 0.85) r(ctx, x, y, 2, 1, '#266d83');
-          }
-        }
-        for (let c = 0; c < 5; c++) {
-          const cx = (c * 13 + shift + 4) % 64;
-          const cy = 5 + c * 12;
-          const w1 = 9;
-          r(ctx, cx, cy, Math.min(w1, 64 - cx), 2, 'rgba(126, 206, 214, 0.16)');
-          if (cx + w1 > 64) r(ctx, 0, cy, cx + w1 - 64, 2, 'rgba(126, 206, 214, 0.16)');
-          r(ctx, (cx + 3) % 64, (cy + 1) % 64, 3, 1, 'rgba(220, 242, 246, 0.22)');
-        }
-        for (let w = 0; w < 3; w++) {
-          const wx = (w * 22 + shift + 8) % 64;
-          const wy = 19 + w * 17;
-          for (let dx = 0; dx < 9; dx++) {
-            const dy = (dx >= 2 && dx <= 5) ? -1 : 0;
-            r(ctx, (wx + dx) % 64, wy + dy, 1, 1, 'rgba(168, 228, 236, 0.30)');
-          }
-        }
-      });
-    }
-  }
-
-  // 2× HD 有机鹅卵石与青草垂沿河岸 (shore_N/S/E/W/NW/NE/SW/SE) + 4帧丝滑白沫 (foam_*)
-  if (bank.terrainEdges) {
-    bank.terrainEdges.shore_N = makeSeamlessHd64((ctx) => {
-      for (let x = 0; x < 64; x++) {
-        const wave = Math.sin(x * 0.22) * 2.2 + Math.sin(x * 0.51) * 0.9;
-        const lipH = Math.round(4 + Math.sin(x * 0.35) * 1.1);
-        const bankH = Math.max(4, Math.round(8 + wave));
-        r(ctx, x, 0, 1, lipH, '#517a54');
-        r(ctx, x, lipH - 1, 1, 1, x % 3 === 0 ? '#699468' : '#3f6342');
-        r(ctx, x, lipH, 1, 3, '#978061');
-        r(ctx, x, lipH + 3, 1, Math.max(1, bankH - 3), '#735e45');
-        r(ctx, x, lipH + bankH, 1, 2, '#4d3d2c');
-        r(ctx, x, lipH + bankH + 2, 1, 5, 'rgba(8, 28, 38, 0.24)');
-      }
-      // 圆润河岸鹅卵石（2× HD 高光与水线暗底）
-      for (const [px0, py0, rx0, ry0] of [[12, 8, 4, 2.5], [29, 10, 3, 2], [45, 9, 4.5, 2.5]]) {
-        disc(ctx, px0, py0 + 1, rx0, ry0, '#505c63');
-        disc(ctx, px0, py0, rx0 - 0.5, ry0 - 0.5, '#7f8c92');
-        r(ctx, px0 - 2, py0 - 1, 3, 1, '#b5c1c5');
-      }
-    });
-    bank.terrainEdges.shore_S = makeSeamlessHd64((ctx) => {
-      for (let x = 0; x < 64; x++) {
-        const sandH = Math.round(6 + Math.sin(x * 0.26 + 1.2) * 1.8);
-        r(ctx, x, 64 - sandH - 4, 1, 4, 'rgba(170, 148, 114, 0.26)');
-        r(ctx, x, 64 - sandH, 1, sandH - 3, '#967e5f');
-        r(ctx, x, 61, 1, 3, '#517a54');
-        if (x % 4 === 0) r(ctx, x, 60, 1, 1, '#689367');
-      }
-      disc(ctx, 26, 56, 3.2, 2, '#7b8a90');
-      r(ctx, 24, 55, 2, 1, '#aebac0');
-    });
-    for (const dir of ['W', 'E']) {
-      bank.terrainEdges[`shore_${dir}`] = makeSeamlessHd64((ctx) => {
-        const isW = dir === 'W';
-        for (let y = 0; y < 64; y++) {
-          const w = Math.round(6 + Math.sin(y * 0.23 + (isW ? 0 : 2)) * 2.1);
-          if (isW) {
-            r(ctx, 0, y, 4, 1, '#517a54');
-            if (y % 3 === 0) r(ctx, 3, y, 1, 1, '#689367');
-            r(ctx, 4, y, Math.max(2, w - 2), 1, '#8f785a');
-            r(ctx, w + 2, y, 2, 1, '#624e39');
-            r(ctx, w + 4, y, 5, 1, 'rgba(10, 30, 40, 0.20)');
-          } else {
-            r(ctx, 60, y, 4, 1, '#517a54');
-            if (y % 3 === 0) r(ctx, 60, y, 1, 1, '#689367');
-            r(ctx, 60 - Math.max(2, w - 2), y, Math.max(2, w - 2), 1, '#897255');
-            r(ctx, 58 - w, y, 2, 1, '#5c4935');
-            r(ctx, 53 - w, y, 5, 1, 'rgba(10, 30, 40, 0.17)');
-          }
-        }
-        disc(ctx, isW ? 7 : 56, 30, 2.8, 3.2, '#7f8c92');
-        r(ctx, isW ? 6 : 55, 28, 2, 1, '#b5c1c5');
-      });
-    }
-    for (const corner of ['NW', 'NE', 'SW', 'SE']) {
-      bank.terrainEdges[`shore_${corner}`] = makeSeamlessHd64((ctx) => {
-        const cx = corner.includes('W') ? 0 : 63;
-        const cy = corner.includes('N') ? 0 : 63;
-        disc(ctx, cx, cy, 19, 19, 'rgba(62, 134, 148, 0.20)');
-        disc(ctx, cx, cy, 14.5, 14.5, '#8c7558');
-        disc(ctx, cx, cy, 10, 10, '#517a54');
-      });
-    }
-    for (let f = 0; f < 4; f++) {
-      const breathe = f === 1 ? 1.5 : f === 3 ? -1.5 : 0;
-      for (const dir of ['N', 'S', 'W', 'E']) {
-        bank.terrainEdges[`foam_${dir}_${f}`] = makeSeamlessHd64((ctx) => {
-          for (let i = 0; i < 64; i++) {
-            const wave = Math.sin(i * 0.22 + f * 1.57);
-            if (wave < -0.40) continue;
-            const col = wave > 0.55 ? 'rgba(248, 252, 255, 0.72)' : 'rgba(202, 240, 248, 0.48)';
-            const off = Math.round((dir === 'N' ? 16 : 10) + breathe + wave * 1.4);
-            if (dir === 'N') r(ctx, i, off, 1, 1, col);
-            else if (dir === 'S') r(ctx, i, 63 - off, 1, 1, col);
-            else if (dir === 'W') r(ctx, off, i, 1, 1, col);
-            else r(ctx, 63 - off, i, 1, 1, col);
-          }
-        });
-      }
-    }
+    registerWaterways(bank);
   }
 
   // -------------------------------------------------------------------------

@@ -14676,3 +14676,162 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 .ls-field-station img { width:20px; height:20px; image-rendering:pixelated; }
 .ls-field-station small { color:#b9c9ca; }
 .ls-field-station + div { font-size:12px; color:#d4e2e2; }
+
+/* 战后街区与驻城居民 */
+#siegeRibbon.siege-city-won {
+  max-height: calc(100dvh - 120px);
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.city-streets, .city-brief, .city-district-plan {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  line-height: 1.45;
+}
+.city-streets, .city-brief {
+  padding-top: 6px;
+  border-top: 1px solid #e9c68642;
+  font-size: 11px;
+  color: #d5e3ec;
+}
+.city-brief { margin-top: 5px; }
+.city-plan-head, .city-voice, .city-offer, .city-fork, .city-lamps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.city-plan-head { justify-content: space-between; color: #8ae7d5; }
+.city-plan-head b, .city-words b { color: #ffdb94; font-size: 11px; }
+.city-voice { align-items: flex-start; gap: 7px; }
+.city-portrait, .city-site, .city-lantern, .city-good {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.city-portrait { width: 44px; height: 44px; background: radial-gradient(#39666d,#162431); }
+.city-words { display: grid; min-width: 0; gap: 1px; }
+.city-flavor { color: #deedf5; font-size: 11px; }
+.city-hint { color: #a5c6d1; font-size: 10.5px; }
+.city-streets button { font: inherit; cursor: pointer; }
+.city-streets button:disabled { cursor: default; }
+.city-offer, .city-fork, .city-back, .city-signal {
+  color: #cee9ec;
+  border: 1px solid #43606c;
+  background: #1d3441;
+  padding: 3px 5px;
+  border-radius: 4px;
+  text-align: left;
+}
+.city-offer { justify-content: space-between; }
+.city-offer > span { flex: none; }
+.city-bundle { display: flex; flex-wrap: wrap; gap: 3px 6px; }
+.city-unit { display: inline-flex; align-items: center; gap: 1px; color: #aceec6; }
+.city-unit small, .city-fork small, .city-signal small { font-size: 10px; }
+.city-good { width: 17px; height: 17px; }
+.city-missing { color: #ffb0a1; }
+.city-forks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.city-fork { padding: 2px; gap: 3px; }
+.city-site { width: 31px; height: 38px; }
+.city-fork.working, .city-signal.lit { border-color: #d5ab61; background: #463a28; }
+.city-fork.working small { color: #ffdb94; }
+.city-lantern { width: 20px; height: 25px; }
+.city-signal { display: grid; justify-items: center; flex: 1; padding: 1px; }
+.city-back { flex: none; padding: 2px 5px; }
+.city-streets button:is(:focus-visible,:hover):not(:disabled) { border-color: #83dcca; background: #285056; }
+
+/* 百兵宝库的技法图用真实武器、来敌和当前衣装。 */
+.armory-browser .v6-medallion-vault-stage {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  min-height: 150px;
+  max-height: clamp(154px, calc(100dvh - 448px), 400px);
+  gap: 18px 9px;
+  padding: 15px 10px;
+}
+.armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
+  grid-template-columns: repeat(7,minmax(92px,1fr));
+  min-height: 138px;
+  max-height: 154px;
+  align-content: center;
+}
+.armory-browser .v6-star-medallion { width:76px; height:76px; }
+.armory-browser .v6-star-icon { width:54px; height:54px; }
+.armory-browser .v6-star-label { font-size:13px; line-height:1.25; max-width:122px; }
+.armory-browser .v6-star-cost-badge { font-size:12px; min-width:23px; text-align:center; }
+.armory-browser .v6-tech-inspector-dock { padding:12px 16px; gap:18px; }
+.armory-browser .v6-dock-emblem { width:80px; height:80px; }
+.armory-browser .v6-dock-emblem img { width:64px; height:64px; }
+.armory-browser .v6-dock-title-row { font-size:16px; }
+.armory-browser .v6-mini-stats-inline { flex-wrap:wrap; gap:6px 12px; }
+.armory-browser .v6-mini-stats-inline, .armory-browser .v6-dock-desc, .armory-browser .v6-dock-unlock-strip,
+.armory-browser .v6-dock-action button, .armory-browser .armory-source { font-size:13px; line-height:1.48; }
+.armory-browser .v6-dock-unlock-strip img { width:22px; height:22px; image-rendering:pixelated; }
+.armory-browser .v6-unlock-pill { font-size:12px; cursor:help; }
+.armory-browser .v6-dock-action > div { flex-wrap:wrap; justify-content:flex-end; }
+.armory-browser .v6-dock-action { max-width:255px; }
+.armory-browser .v6-dock-desc { margin:6px 0; }
+.temper-lesson:not([hidden]) {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  background:radial-gradient(ellipse at 40% 65%,#162937,#0d1724);
+  padding:8px 6px;
+  border-top:1px solid #375058;
+  border-bottom:1px solid #375058;
+}
+.temper-timing {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  align-items:center;
+  min-width:0;
+  color:#dbded4;
+  font-size:13px;
+  font-weight:600;
+  letter-spacing:.08em;
+}
+.temper-timing + .temper-timing { border-left:1px solid #304451; }
+.temper-timing canvas { image-rendering:pixelated; width: min(100%,300px); height:auto; }
+@media (max-height:740px), (max-width:1080px) {
+  .armory-browser .v6-tech-inspector-dock { padding:7px 10px; gap:9px; }
+  .armory-browser .v6-dock-emblem { width:60px; height:60px; }
+  .armory-browser .v6-dock-emblem img { width:48px; height:48px; }
+  .armory-browser .v6-star-medallion { width:62px; height:62px; }
+  .armory-browser .v6-star-icon { width:46px; height:46px; }
+  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage { min-height:122px; max-height:136px; }
+  .temper-timing canvas { width: min(100%,230px); }
+  .temper-timing { letter-spacing:normal; font-size:12px; }
+}
+@media (max-width:860px) {
+  .armory-browser .v6-tech-inspector-dock { flex-wrap:wrap; align-items:flex-start; }
+  .armory-browser .v6-dock-action { width:100%; max-width:none; align-items:center; flex-direction:row; flex-wrap:wrap; }
+  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
+    grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); max-height:245px; align-content:start;
+  }
+  .armory-browser .v6-star-label { font-size:12px; }
+  .armory-browser .v6-dock-title-row { gap:5px; font-size:14px; }
+  .temper-timing b { text-align:center; }
+}
+@media (max-width:535px) {
+  .armory-browser .v6-medallion-vault-stage { grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); }
+  .armory-browser .v6-dock-emblem { display:none; }
+  .temper-lesson:not([hidden]) { grid-template-columns:repeat(3,minmax(145px,1fr)); overflow-x:auto; }
+}
+
+@media(max-height:670px) and (min-width:861px) {
+  .armory-browser { gap:5px; }
+  .armory-browser .v6-astrolabe-topbar { padding-block:3px; }
+  .armory-browser .armory-filter button { padding-block:3px; }
+  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage { min-height:100px; max-height:110px; padding-block:7px; }
+  .armory-browser .v6-star-medallion { width:54px; height:54px; }
+  .armory-browser .v6-star-icon { width:42px; height:42px; }
+  .armory-browser .v6-star-label { font-size:12px; line-height:1.1; }
+  .armory-browser .v6-tech-inspector-dock { padding-block:5px; }
+  .armory-browser .v6-dock-unlock-strip img { width:17px; height:17px; }
+  .armory-browser .v6-dock-desc { margin:2px 0; font-size:12px; }
+  .armory-browser .v6-mini-stats-inline, .armory-browser .v6-dock-unlock-strip { font-size:12px; line-height:1.24; }
+  .armory-browser .temper-lesson:not([hidden]) { padding-block:4px; }
+  .temper-timing canvas { width:min(100%,198px); }
+  .temper-timing { gap:2px; }
+}

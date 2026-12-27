@@ -1,0 +1,408 @@
+import { KITCHEN_MENU } from './kitchenCatalog.js';
+import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispatchNetCommand } from './coreRegistry.js';
+import { registerModuleState } from './saveMigrator.js';
+
+import { TILE_SIZE, ITEMS } from './config.js';
+import { storedUnits, storageRoom, reconcilePocketAndStorage, STORAGE_BUILDING_CAP } from './coreOverhaul.js';
+import { consumeLedgerStock, exchangeStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
+import { getTile, forEachBuildingTile, isTileSolid } from './world.js';
+import { releaseOwnerReservations } from './sandboxFusion.js';
+
+const source = { source:'kitchen' };
+const ids = Object.keys(KITCHEN_MENU);
+const edible = ['mess_porridge','mess_dairy','mess_broth','spirit_meal','rice','fish','ration','meat'];
+const produce = [...new Set([...edible,...ids,...Object.values(KITCHEN_MENU).flatMap(m => Object.keys(m.cost))])];
+const orders = [0,1,4,8];
+export const MEAL_RULES = {
+  regular: ['家常','先吃熟食，精力低先分薯泥，羊酪羹留给伤员。'],
+  frugal: ['节用','优先蛋粥与基础口粮，留住薯泥、羊酪羹和灵米仙膳。'],
+  nursing: ['养伤','重伤门人在饥饿前也能领羊酪羹，其他人吃家常饭。'],
+};
+export const MARCH_MENU = ['none','mess_flatbread','mess_medicine'];
+const shifts = new WeakMap();
+const mirror = new WeakMap();
+const idOf = d => typeof d?.lifeId === 'string' && d.lifeId ? d.lifeId : String(d?.id ?? '');
+const member = d => d && d.hp > 0 && !d.dead && !d.downed && !d.away && !d.onExpedition &&
+  !d.isSiegeEngine && !d.isTemporary && !d._temporaryAlly && !d._isAllyReinforcement && !d.isAllyReinforcement;
+const cut = (v,n=80) => typeof v==='string' ? v.slice(0,n) : '';
+const count = (n,max=1000000) => Number.isSafeInteger(n) && n>0 ? Math.min(n,max) : 0;
+const clamp = (n,max=100) => Number.isFinite(n) ? Math.max(0,Math.min(max,n)) : 0;
+const dayOf = g => count(g.day) || 1;
+const known = v => typeof v === 'string' && Object.hasOwn(KITCHEN_MENU,v);
+const fail = reason => ({ ok:false,reason });
+const station = b => b && !b.blueprint && !b.hostile && !b.isPart && !b.isSubTile &&
+  !(b.hp<=0) && ['campfire','alchemy_stove','alchemy_hall'].includes(b.id);
+const empty = () => ({ rev:0, diet:'regular', reserve:0, march:'none', orders:[], log:[], run:'', kits:[] });
+const wallet = g => ({ day:dayOf(g), inv:g.inv, farmEconomy:ensureEconomyState(g) });
+
+function clean(raw) {
+  const k=empty();
+  k.rev=count(raw?.rev,1e9);
+  if (Object.hasOwn(MEAL_RULES,raw?.diet)) k.diet=raw.diet;
+  if ([0,4,8,16].includes(raw?.reserve)) k.reserve=raw.reserve;
+  if (MARCH_MENU.includes(raw?.march)) k.march=raw.march;
+  if (Array.isArray(raw?.orders)) for (const o of raw.orders.slice(0,ids.length)) {
+    if (!known(o?.id) || !o.target || !orders.includes(o.target) || k.orders.some(x=>x.id===o.id)) continue;
+    k.orders.push({id:o.id,target:o.target,progress:clamp(o.progress,KITCHEN_MENU[o.id].sec),
+      station:cut(o.station), chef:cut(o.chef) });
+  }
+  if (Array.isArray(raw?.log)) for (const r of raw.log.slice(0,6)) {
+    if (!['cook','serve','issue','eat','return'].includes(r?.action) || !produce.includes(r.item)) continue;
+    k.log.push({ item:r.item,action:r.action,n:count(r.n,120),name:cut(r.name,24),day:count(r.day) });
+  }
+  k.run=cut(raw?.run,128);
+  if (k.run && Array.isArray(raw?.kits)) for (const r of raw.kits.slice(0,120)) {
+    if (!known(r?.item) || KITCHEN_MENU[r.item].route!=='march' || !cut(r.who) ||
+        k.kits.some(x=>x.who===r.who) || !['legacy','crafted','market'].includes(r.source)) continue;
+    k.kits.push({ item:r.item,who:cut(r.who),source:r.source,
+      quality:r.source!=='legacy' && ['gold','silver'].includes(r.quality) ? r.quality : 'normal',
+      harvestedDay:r.source==='legacy' ? 0 : count(r.harvestedDay) || 1 });
+  }
+  return k;
+}
+registerModuleState('kitchen', {
+  version:1, defaultState:empty, serialize:g=>clean(g.kitchen),
+  hydrate(g,data) { g.kitchen=clean(data); shifts.delete(g); mirror.delete(g); },
+},source);
+
+function note(g,action,item,n,actor) {
+  const k=g.kitchen;
+  k.log.unshift({action,item,n,name:cut(actor?.name,24),day:dayOf(g)});
+  if (k.log.length>6) k.log.length=6;
+  if (actor && g.activeLayer==='surface') {
+    g.spawnFloat?.(actor.x,actor.y-25,KITCHEN_MENU[item]?.name || ITEMS[item]?.name || '用餐',
+      action==='cook' ? '#f4c178' : '#94ddbc');
+  }
+}
+
+function validate(_g,p) {
+  if (!Number.isSafeInteger(p?.rev) || p.rev<0) return false;
+  if (p.op==='diet') return typeof p.value==='string' && Object.hasOwn(MEAL_RULES,p.value);
+  if (p.op==='march') return MARCH_MENU.includes(p.value);
+  if (p.op==='reserve') return [0,4,8,16].includes(p.value);
+  return p.op==='order' && known(p.id) && orders.includes(p.value);
+}
+registerNetCommand('kitchen:plan', {
+  domain:'colony', syncChannel:'kitchen', allowGuest:false,
+  validate,
+  executeHost(g,p,ctx) {
+    if (!hasSimulationAuthority(g) || ctx?.isRemoteGuest) return fail('host_only');
+    if (!validate(g,p)) return fail('invalid');
+    const k=g.kitchen ??= empty();
+    if (p.rev!==k.rev) return fail('stale');
+    if (p.op==='order') {
+      const old=k.orders.find(o=>o.id===p.id);
+      if (!p.value) k.orders=k.orders.filter(o=>o.id!==p.id);
+      else if (old) old.target=p.value;
+      else k.orders.push({id:p.id,target:p.value,progress:0,station:'',chef:''});
+    } else k[p.op]=p.value;
+    k.rev++;
+    shifts.delete(g);
+    return { ok:true,rev:k.rev };
+  },
+},source);
+export function kitchenPlan(g,op,value,id,rev=g.kitchen?.rev || 0) {
+  return dispatchNetCommand(g,'kitchen:plan',{op,value,...(id ? {id} : {}),rev});
+}
+
+function deliver(g,d,id,away=false) {
+  const dish=KITCHEN_MENU[id], needs=d.needs;
+  const base=away ? d.hunger : needs?.hunger ?? d.hunger;
+  const hunger=dish?.hunger ?? (id==='spirit_meal' ? ITEMS.spirit_meal.hunger : 48);
+  d.hunger=clamp((base||0)+hunger);
+  if (needs) {
+    needs.hunger=d.hunger;
+    if (dish?.rest) needs.rest=clamp((needs.rest??70)+dish.rest);
+    if (dish?.joy) needs.recreation=clamp((needs.recreation??70)+dish.joy);
+  }
+  if (dish?.hp && d.maxHp) d.hp=Math.min(d.maxHp,d.hp+dish.hp);
+  if (dish) {
+    d.bubble={text:away ? '拆开'+dish.name+'，接着走。' :
+      id==='mess_broth' ? '一碗热羹，身上暖和多了。' :
+      id==='mess_dairy' ? '奶香里还有豆子的清甜。' : '刚出锅的粥最香。',timer:2.6};
+  }
+}
+
+// 只动仓内实存；不调用玩家服食、修为增益或任务产出接口。
+export function serveHomeMeal(g,d) {
+  if (!hasSimulationAuthority(g) || !g.inv || !member(d) || (g.activeLayer && g.activeLayer!=='surface')) return false;
+  const hunger=d.needs?.hunger ?? d.hunger ?? 100;
+  const k=g.kitchen ??= empty();
+  const injury=d.hp < .65*d.maxHp;
+  const early=k.diet==='nursing' && injury && hunger<=54;
+  if (hunger>28 && !early) return false;
+  const menu=hunger>28 ? ['mess_broth'] : k.diet==='frugal' ? ['mess_porridge','rice','fish','ration','meat'] :
+    [...(injury ? ['mess_broth'] : []),...(d.needs?.rest<48 ? ['mess_dairy','mess_porridge'] :
+      ['mess_porridge','mess_dairy']),'spirit_meal','rice','fish','ration','meat'];
+  for (const item of menu) {
+    if (storedUnits(g,item) <= (item==='rice' ? k.reserve : 0)) continue;
+    if (!consumeLedgerStock(wallet(g),item,1).ok) continue;
+    deliver(g,d,item);
+    note(g,'serve',item,1,d);
+    reconcilePocketAndStorage(g);
+    g.syncBackpack?.();
+    return true;
+  }
+  return false;
+}
+
+
+// 按真实参战名单配给，每份都从原批次中取出。开包后即注销；未开包的随队退仓。
+// 保存投影会退出战场，因而把待退物资存在本机扩展段，不将可兑付记录广播给队友。
+function deployed(g,d) {
+  return member(d) && d._siegeDeployed && d.layer==='siege' && g.worlds?.siege?.returnUnits?.has(d) &&
+    !['siege_ram','siege_cannon'].includes(d.unitClass) && !!idOf(d);
+}
+export function issueMarchMeals(g,army) {
+  if (!hasSimulationAuthority(g) || g.activeLayer!=='siege' || !g.siegeBattleId || !Array.isArray(army)) return 0;
+  const k=g.kitchen, run=cut(g.siegeBattleId,128);
+  if (!k || !run || k.run===run || k.kits.length || KITCHEN_MENU[k.march]?.route!=='march') return 0;
+  const fighters=new Set();
+  for (const d of army) if (deployed(g,d) && g.disciples?.includes(d)) fighters.add(idOf(d));
+  const n=Math.min(120,fighters.size,storedUnits(g,k.march));
+  if (!n) return 0;
+  const paid=consumeLedgerStock(wallet(g),k.march,n);
+  if (!paid.ok) return 0;
+  const people=fighters.values();
+  k.run=run;
+  for (const lot of paid.batches) for (let i=0;i<lot.quantity;i++) {
+    k.kits.push({who:people.next().value,item:k.march,source:lot.source,quality:lot.quality,harvestedDay:lot.harvestedDay});
+  }
+  note(g,'issue',k.march,n);
+  reconcilePocketAndStorage(g);
+  g.syncBackpack?.();
+  g.addLog?.('行军 · 发给参战门人'+KITCHEN_MENU[k.march].name+' ×'+n+'，余粮退仓。','note');
+  return n;
+}
+export function serveAwayMeal(g,d) {
+  if (!hasSimulationAuthority(g) || g.activeLayer!=='siege' || !deployed(g,d)) return false;
+  const k=g.kitchen;
+  if (!k?.kits?.length || k.run!==cut(g.siegeBattleId,128)) return false;
+  const i=k.kits.findIndex(r=>r.who===idOf(d));
+  if (i<0) return false;
+  const item=k.kits[i].item;
+  const injury=d.hp <= d.maxHp*(item==='mess_medicine' ? .58 : .42);
+  if (!injury && d.hunger>(item==='mess_medicine' ? 20 : 40)) return false;
+  k.kits.splice(i,1);
+  deliver(g,d,item,true);
+  note(g,'eat',item,1,d);
+  g.spawnFloat?.(d.x,d.y-24,KITCHEN_MENU[item].name,'#eed682');
+  return true;
+}
+export function clearMarchMeals(g) {
+  if (!hasSimulationAuthority(g) || !g.kitchen?.kits?.length || g.activeLayer!=='surface') return 0;
+  const k=g.kitchen, tx=wallet(g);
+  const available=storageRoom(g);
+  if (!available) return 0;
+  let n=0;
+  const item=k.kits[0].item;
+  while (k.kits.length && n<available) {
+    const r=k.kits[0];
+    const put=recordProduction(tx,{ itemId:r.item,quantity:1,source:r.source,quality:r.quality,
+      harvestedDay:Math.min(dayOf(g),r.harvestedDay) });
+    if (!put.ok) break;
+    k.kits.shift();
+    n++;
+  }
+  if (n) {
+    note(g,'return',item,n);
+    reconcilePocketAndStorage(g);
+    g.syncBackpack?.();
+    g.addLog?.('撤营 · 未开封的'+KITCHEN_MENU[item].name+'退仓 ×'+n,'good');
+  }
+  return n;
+}
+
+
+// 一口锅一次只占一名司厨。门人休息、出勤或遇险会暂停火候，材料留到出锅时原子核销。
+const skill = d => count(d.skills?.cooking,20);
+const priority = d => count(d.colonyWorkPriorities?.cook,4);
+const cookRate = d => 1+skill(d)*.025;
+const retired = d => d._haulCarrying || d.holdPosition || d.moveTarget || d.activeOrder || d.tacticalOrder ||
+  d.siegeOrder || d.draftOrder || d.mentalBreak || d.mentalState?.active || d._podLanding;
+function canCook(g,d) {
+  if (!member(d) || d.role==='soldier' || d.drafted || d.inSiege || !priority(d) || retired(d) ||
+      d.hp<d.maxHp*.5 || d.needs?.hunger<18 || d.needs?.rest<16 || d.layer && d.layer!=='surface') return false;
+  if (['sleep','joy'].includes(d.schedule?.[Math.floor(g.timeOfDay ?? 12)%24])) return false;
+  if (['rescue','bed'].includes(d._aiTask?.kind) ||
+    ['haul_to_stockpile','extinguish'].includes(d._aiTask?.zoneTask?.action || d.activeZoneTask?.action)) return false;
+  if (d.workPriorities?.doctor>0 && g.disciples.some(a=>member(a) && a.hp<a.maxHp*.4 &&
+      Math.hypot(a.x-d.x,a.y-d.y)<320)) return false;
+  return true;
+}
+function need(g,k,o) {
+  if (o.target>1 && storedUnits(g,o.id)>=o.target) return '已备足';
+  for (const [id,n] of Object.entries(KITCHEN_MENU[o.id].cost)) {
+    const have=storedUnits(g,id);
+    if (have<n) return '缺'+ITEMS[id].name;
+    if (id==='rice' && have-n<k.reserve) return '保留稻种';
+  }
+  return '';
+}
+// 与取仓半径一致。遗迹或野外的火堆不能隔空消耗仓货。
+function hearths(g) {
+  const w=g.worlds?.surface;
+  if (!w) return [];
+  const result=[], stores=[{x:w.spawnX,y:w.spawnY}];
+  forEachBuildingTile(w,t=>{
+    const b=t.building;
+    if (STORAGE_BUILDING_CAP[b.id] && !b.blueprint && !b.hostile && !(b.hp<=0)) stores.push(t);
+    if (!station(b)) return;
+    const {x,y}=t;
+    result.push({x,y,kind:t.building.id,
+      key:t.building.id+'@'+x+','+y, px:(x+.5)*TILE_SIZE, py:(y+.5)*TILE_SIZE });
+  });
+  return result.filter(t=>stores.some(s=>Math.hypot(t.x-s.x,t.y-s.y)<=7));
+}
+function route(g,d,h) {
+  const near=[];
+  for (const [dx,dy] of [[0,0],[0,1],[1,0],[0,-1],[-1,0]]) {
+    if (isTileSolid(g.worlds.surface,h.x+dx,h.y+dy)) continue;
+    const x=h.px+dx*TILE_SIZE,y=h.py+dy*TILE_SIZE;
+    const distance=Math.hypot(d.x-x,d.y-y);
+    if (distance<=32*TILE_SIZE) near.push({h,x,y,distance});
+  }
+  return near.sort((a,b)=>a.distance-b.distance)[0];
+}
+function rank(a,b) {
+  return priority(a)-priority(b) || skill(b)-skill(a);
+}
+
+export function planShift(g,dt,watch) {
+  if (!hasSimulationAuthority(g) || g.activeLayer!=='surface' || !g.kitchen || g.paused) return;
+  const k=g.kitchen;
+  if (!k.orders.length && !k.kits.length) { shifts.delete(g); return; }
+  let rt=shifts.get(g);
+  if (!rt || rt.k!==k) {
+    rt={k,timer:0,active:null,blocked:null,delay:0};
+    shifts.set(g,rt);
+  }
+  rt.timer-=dt;
+  rt.delay-=dt;
+  if (rt.timer>0) return;
+  rt.timer=.7;
+  if (k.kits.length) clearMarchMeals(g);
+  const busy=rt.active;
+  rt.active=null;
+  const ready=k.orders.filter(o=>!need(g,k,o));
+  if (!ready.length) return;
+  const workers=g.disciples.filter(d=>d!==watch && canCook(g,d)).sort(rank);
+  const fires=hearths(g);
+  if (!workers.length || !fires.length) return;
+  for (const order of ready) {
+    const menu=KITCHEN_MENU[order.id];
+    for (const d of workers) {
+      const choices=[];
+      for (const h of fires) {
+        if ((menu.stove && h.kind==='campfire') || (rt.delay>0 && rt.blocked===h.key)) continue;
+        const walk=route(g,d,h);
+        if (walk) choices.push(walk);
+      }
+      const best=choices.find(w=>w.h.key===order.station) || choices.sort((a,b)=>a.distance-b.distance)[0];
+      if (!best) continue;
+      if (order.station!==best.h.key) order.progress=0;
+      order.station=best.h.key;
+      order.chef=idOf(d);
+      if (busy?.d===d && busy.order===order && busy.h.key===order.station) rt.active=busy;
+      else rt.active={d,order,...best,last:Infinity,stuck:0};
+      return;
+    }
+  }
+}
+export function runCookDuty(g,d,dt,stepToDuty,speed) {
+  const rt=shifts.get(g), active=rt?.active;
+  if (!active || active.d!==d || rt.k!==g.kitchen || !hasSimulationAuthority(g) || g.paused ||
+      g.activeLayer!=='surface' || !canCook(g,d) || !(dt>0) || !Number.isFinite(dt)) return false;
+  const {h,order}=active, k=rt.k, menu=KITCHEN_MENU[order.id];
+  const tile=getTile(g.worlds.surface,h.x,h.y,false);
+  if (!k.orders.includes(order) || !station(tile?.building) || h.kind!==tile.building.id || need(g,k,order)) {
+    rt.active=null;
+    return false;
+  }
+  if (d._aiTask || d.activeZoneTask) {
+    releaseOwnerReservations(g,d.id);
+    d._aiTask=d.activeZoneTask=null;
+  }
+  const distance=Math.hypot(d.x-h.px,d.y-h.py);
+  if (distance>40) {
+    const left=Math.hypot(d.x-active.x,d.y-active.y);
+    if (left<active.last-2) { active.last=left; active.stuck=0; }
+    else active.stuck+=dt;
+    if (active.stuck>=6) {
+      rt.blocked=h.key;
+      rt.delay=12;
+      rt.active=null;
+      return false;
+    }
+    d.state='赶往伙房';
+    stepToDuty(g,g.worlds.surface,d,active.x,active.y,dt*speed);
+    return true;
+  }
+  d.state='掌勺 · '+menu.name;
+  d.facing=Math.atan2(h.py-d.y,h.px-d.x);
+  d.facingDir=Math.abs(h.px-d.x)>Math.abs(h.py-d.y) ? (h.px>d.x?'east':'west') : (h.py>d.y?'south':'north');
+  const before=order.progress;
+  order.progress=Math.min(menu.sec,order.progress+Math.min(.25,dt)*cookRate(d));
+  if (Math.floor(before/2)!==Math.floor(order.progress/2)) g.spawnParticles?.(h.px,h.py-8,'#f2dab5',3);
+  if (order.progress+1e-7<menu.sec) return true;
+  if (!hearths(g).some(t=>t.key===h.key)) { rt.active=null; return false; }
+  // 每锅成品更少，使用原料腾出的仓位。禁止走快捷制作、自动补料或成倍产出。
+  const paid=exchangeStock(wallet(g),menu.cost,{ [order.id]:menu.portions });
+  rt.active=null;
+  rt.timer=.3;
+  if (!paid.ok) { rt.timer=4; return false; }
+  order.progress=0;
+  k.orders.splice(k.orders.indexOf(order),1);
+  if (order.target>1) k.orders.push(order);
+  else k.rev++;
+  note(g,'cook',order.id,menu.portions,d);
+  reconcilePocketAndStorage(g);
+  g.syncBackpack?.();
+  d.bubble={ text:menu.name+'出锅，趁热！',timer:3 };
+  g.spawnFloat?.(h.px,h.py-30,'入仓 +'+menu.portions,'#b7edaf');
+  g.addLog?.('伙房 · '+d.name+'做成'+menu.name+' ×'+menu.portions+'，已入仓。','good');
+  return true;
+}
+
+
+// 客机只看已开单、可用原料与进度。授权、库存和退仓记录均留在原主机。
+function overview(g) {
+  const k=g.kitchen || empty(), rt=shifts.get(g), active=rt?.k===k ? rt.active : null;
+  const duties=(g.disciples||[]).filter(d=>member(d) && d.role!=='soldier' && priority(d)>0);
+  const chefs=duties.filter(d=>canCook(g,d)).sort(rank);
+  const cook=active?.d || chefs[0] || duties[0];
+  const fires=hearths(g);
+  return {
+    day:dayOf(g), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
+    orders:k.orders.map(o=>({id:o.id,target:o.target,progress:Math.floor(o.progress*10)/10})),
+    log:k.log.slice(0,3), pending:k.kits.length, home:g.activeLayer==='surface',
+    active:active?.order.id || '', cook:cut(cook?.name,24), skill:skill(cook || {}), available:chefs.length,
+    staff:duties.length, fires:fires.length, stoves:fires.filter(h=>h.kind!=='campfire').length,
+    stock:Object.fromEntries(produce.map(id=>[id,storedUnits(g,id)])),
+    blocked:!!(rt?.delay>0),
+  };
+}
+registerSyncChannel('kitchen', {
+  intervalSec:1.5,
+  serializeHost:overview,
+  hydrateGuest(g,data) {
+    if (hasSimulationAuthority(g) || !Array.isArray(data?.orders)) return;
+    const k=clean(data);
+    mirror.set(g,{ day:count(data.day), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
+      orders:k.orders, log:k.log, pending:count(data.pending,120), home:!!data.home,
+      active:known(data.active)?data.active:'', cook:cut(data.cook,24), skill:count(data.skill,20),
+      available:count(data.available,120), staff:count(data.staff,120), fires:count(data.fires),
+      stoves:count(data.stoves), stock:Object.fromEntries(produce.map(id=>[id,count(data.stock?.[id])])),
+      blocked:!!data.blocked });
+  },
+  onHostMigrate(g) { mirror.delete(g); shifts.delete(g); },
+},source);
+
+export function kitchenView(g) {
+  if (!hasSimulationAuthority(g)) return mirror.get(g) || null;
+  const info=overview(g);
+  const rt=shifts.get(g);
+  const actor=rt?.active?.d || (g.disciples||[]).filter(d=>canCook(g,d)).sort(rank)[0];
+  if (actor) info.portrait={ name:actor.name, id:actor.id, role:actor.role, appearance:actor.appearance };
+  return info;
+}

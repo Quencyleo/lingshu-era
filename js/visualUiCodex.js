@@ -1,4 +1,5 @@
 import { FIELD_TECHNIQUES } from './arsenalCatalog.js';
+import { TEMPERINGS, temperingSource } from './duelForge.js';
 import { getPlayerStats, GUARDIAN_BOSS_TEMPLATES } from './entities.js';
 import { encounterPattern } from './bossPatterns.js';
 import { victoryRewards, previewVictoryRewards } from './combatRewards.js';
@@ -714,9 +715,9 @@ export function buildFullBestiaryEntries(game = null) {
       hp:def.hp, dmg:def.dmg, speed:def.speed, dao:table.dao, guardian:Boolean(def.isGuardian),
       danger:lore.danger || extra.danger || (def.isColossalTitan ? 5 : isBoss ? 4 : isTactical ? 3 : 2),
       habitat:lore.habitat || extra.habitat || TERRITORIES[id] || def.biomeTag || '九州荒野',
-      behaviorLabel, moves, forgeId, cast:technique?.cast,
+      behaviorLabel, moves, forgeId, temperId:temperingSource(id), cast:technique?.cast,
       lore:lore.lore || extra.lore || '',
-      weakness:technique?.hint || BOSS_HINT[first] || lore.weakness || extra.weakness || '打断起手，拉开距离。',
+      weakness:technique?.hint || profile?.hint || BOSS_HINT[first] || lore.weakness || extra.weakness || '打断起手，拉开距离。',
       dropTable,
     });
   }
@@ -749,7 +750,8 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
   const dossier=shell.querySelector('.v6-bestiary-dossier');
   const search=shell.querySelector('.hunt-query');
   const bar=shell.querySelector('#v6BestiaryCatTabs');
-  const fields = e=>[e.name,e.habitat,e.behaviorLabel,...e.dropTable.map(d=>d.name)].join(' ');
+  const fields = e=>[e.name,e.habitat,e.behaviorLabel,EQUIPMENT.weapons[e.forgeId]?.name,
+    EQUIPMENT.weapons[e.temperId]?.name,TEMPERINGS[e.temperId]?.title,...e.dropTable.map(d=>d.name)].join(' ');
   const show = e=>{
     ui._selectedBestiaryId=e.id;
     for (const btn of grid.querySelectorAll('button')) {
@@ -764,7 +766,7 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
       <small>${d.chancePct<100 ? d.chancePct+'%' : d.tier}</small></span>`;
     const fixed=e.dropTable.filter(d=>d.chancePct===100);
     const draw=e.dropTable.filter(d=>d.chancePct<100);
-    const weapon = EQUIPMENT.weapons[e.forgeId];
+    const weapon = EQUIPMENT.weapons[e.forgeId], temper=TEMPERINGS[e.temperId];
     dossier.innerHTML=`
       <div class="hunt-header ${e.isBoss?'boss':''}">
         <div class="hunt-illustration">${img(e.id,e.name)}${img(e.id+'_1')}</div>
@@ -789,11 +791,17 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
       ${draw.length ? `<div class="hunt-reward-heading"><b>额外卷轴 · 随机一卷</b></div>
         <div class="v6-drops-list">${draw.map(item).join('')}</div>` : ''}
       ${weapon ? `<button type="button" class="hunt-forge">${img(weapon.id)}<span>灵核可铸 · <b>${esc(weapon.name)}</b></span><strong>查看配方</strong></button>` : ''}
+      ${temper ? `<button type="button" class="hunt-forge hunt-temper">${img(temper.icon)}<span>锻印 · <b>${esc(temper.title)}</b></span><strong>${esc(EQUIPMENT.weapons[e.temperId].name)}</strong></button>` : ''}
       <div class="hunt-fineprint">${e.guardian ? '首斩山灵时，标有入库的材料直接收取，卷轴与沧海灵珠落地。' : '数量含当前战利品加成，额外悬赏与试炼另计。'}</div>`;
     dossier.scrollTop=0;
-    dossier.querySelector('.hunt-forge')?.addEventListener('click',()=>{
+    dossier.querySelector('.hunt-forge:not(.hunt-temper)')?.addEventListener('click',()=>{
       ui._selectedWeaponId=weapon.id;
       ui._armoryView='all';
+      ui.openModal('craft','weapons');
+    });
+    dossier.querySelector('.hunt-temper')?.addEventListener('click',()=>{
+      ui._selectedWeaponId=e.temperId;
+      ui._armoryView='temper';
       ui.openModal('craft','weapons');
     });
   };

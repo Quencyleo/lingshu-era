@@ -3,6 +3,8 @@ import { operatingSite } from './frontierSites.js';
 // Without a world, farm.plots is a dictionary of the same tile records. Use
 // "x,y" or "surface:x,y" for commands. Time is in simulation seconds.
 import { CROPS, ERAS, ITEMS, SEASONS, TILE_SIZE, WEATHERS } from './config.js';
+import { storedUnits } from './coreOverhaul.js';
+import { hasSimulationAuthority as host } from './coreRegistry.js';
 import { forEachTilledTile, getRoomAtTile, getTile, markTileDirty } from './world.js';
 import {
   consumeLedgerStock, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
@@ -32,8 +34,6 @@ const GRADES = ['normal', 'silver', 'gold'];
 const VALUE = { normal: 1, silver: 1.35, gold: 1.75 };
 const owners = new WeakMap();
 const tileCache = new WeakMap();
-const host = g => g && g.isHost !== false && !g._isCoopIsolatedWorld && !g._inCoopIsolatedWorld &&
-  (!g.multiplayer?.connected || g.multiplayer.isHost === true);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const nonnegative = n => Number.isFinite(n) && n >= 0;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -233,8 +233,9 @@ export function discipleSeed(game, plot, cropId, till = false) {
   if (!plot || !host(game) || (game.tutorialDone === false && !(game.tutorialStep >= 1))) return null;
   const seed = cropSeeds.get(cropId);
   if (!seed) return null;
-  const stock = game.inv?.[seed] || 0;
-  const saving = stock === 0 && cropId === 'rice' && isStewarding(game) && game.inv.rice >= RICE_FLOOR + 2;
+  const stock = storedUnits(game,seed);
+  const saving = stock === 0 && cropId === 'rice' && isStewarding(game) &&
+    storedUnits(game,'rice') >= Math.max(RICE_FLOOR, game.kitchen?.reserve || 0) + 2;
   if (!saving && stock < 1) return null;
   const candidate = till && !plot.tilled ? { ...plot, tilled: true } : plot;
   if (!canPlant(candidate, seed, { season: seasonOf(game), world: surface(game), lockedRow: lockedRow(game) })) return null;

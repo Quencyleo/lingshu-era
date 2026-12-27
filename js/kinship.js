@@ -1,6 +1,8 @@
 // 同门春秋 & 署名传奇杰作引擎：门人友情值 / 师徒传艺 / 共同记忆 / 挚友共铸传奇杰作 / 阵亡遗愿纪念物 / 宗门编年史权威入口
 import { TILE_SIZE } from './config.js';
 import * as Traditions from './traditions.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
+import { observeDuty, observeEncounter, stepSectLives } from './sectLives.js';
 
 export const MAX_MASTERWORKS = 36;
 export const MAX_CHRONICLE_ENTRIES = 80;
@@ -186,12 +188,13 @@ export function appendSectChronicle(game, entry) {
 }
 
 // 统一门人经验与成长曲线（常规劳作/战斗与师徒传艺 100% 共用单一成长公式！）
-export function grantDiscipleXp(d, amount, game = null) {
-  if (!d || !isPermanentDisciple(d) || d.hp <= 0) return { leveledUp: false, level: d?.level || 1 };
+export function grantDiscipleXp(d, amount, game = null, source = '') {
+  if ((game && !hasSimulationAuthority(game)) || !d || !isPermanentDisciple(d) || d.hp <= 0) return { leveledUp: false, level: d?.level || 1 };
   const gain = Number(amount);
   if (!Number.isFinite(gain) || gain <= 0) return { leveledUp: false, level: d.level || 1 };
 
   ensureDiscipleLifeId(d);
+  if (source === 'duty') observeDuty(game,d,gain);
   d.level = Math.max(1, Math.floor(d.level || 1));
   d.xp = Math.max(0, Number(d.xp || 0)) + gain;
 
@@ -312,21 +315,7 @@ export function ensureKinshipState(game) {
   return st;
 }
 
-export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
-  if (!game) return null;
-  const st = ensureKinshipState(game);
-  const d1 = resolveDisciple(game, d1Ref);
-  const d2 = resolveDisciple(game, d2Ref);
-  // 严格排除临时同盟援军参与永久社交图
-  if (!isPermanentDisciple(d1) || !isPermanentDisciple(d2) || d1.id === d2.id) return null;
-
-  const [a, b] = String(d1.id) < String(d2.id) ? [d1, d2] : [d2, d1];
-  const key = `${a.id}|${b.id}`;
-  const cfg = INTERACTION_CONFIG[kind] || INTERACTION_CONFIG.chat;
-  const day = Math.max(1, Math.floor(game.day || 1));
-  const year = Math.max(1, Math.floor(game.year || 1));
-  const nowSim = getSimTime(game);
-
+function getOrStartPair(st,key,a,b,kind,day) {
   let pair = st.pairs[key];
   if (!pair) {
     pair = {
@@ -354,6 +343,52 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
       }
     }
   }
+  return pair;
+}
+
+function recordLifeOutcome(game, owner, peer, result) {
+  const { label, line, title, relation, id } = result;
+  const day = game.day || 1, year = game.year || 1;
+  const names = peer ? [owner.name,peer.name] : [owner.name];
+  const text = names.join('与')+' · '+line;
+  if (peer) {
+    const [a,b] = String(owner.id) < String(peer.id) ? [owner,peer] : [peer,owner];
+    const pair = getOrStartPair(game.sectKinship,a.id+'|'+b.id,a,b,'promise',day);
+    if (result.inherited !== undefined) {
+      pair.friendship = result.inherited;
+      pair.tier = getFriendshipTier(pair.friendship);
+      if (result.recent) pair.sharedMemories = [{ ...result.recent, year, kind:'promise' }];
+      return;
+    }
+    pair.friendship = Math.max(0,Math.min(100,(pair.friendship || 0)+relation));
+    pair.tier = getFriendshipTier(pair.friendship);
+    pair.interactions = (pair.interactions || 0) + 1;
+    pair.lastKind = 'promise';
+    pair.lastDay = day;
+    if (!Array.isArray(pair.sharedMemories)) pair.sharedMemories = [];
+    pair.sharedMemories.unshift({ day,year,kind:'promise',label,text });
+    if (pair.sharedMemories.length > 6) pair.sharedMemories.length = 6;
+  }
+  appendSectChronicle(game, { id:'sect_lives_'+id, category:'kinship', title:label, text,
+    actors:names, cause:title, outcome:line });
+}
+
+export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
+  if (!hasSimulationAuthority(game)) return null;
+  const st = ensureKinshipState(game);
+  const d1 = resolveDisciple(game, d1Ref);
+  const d2 = resolveDisciple(game, d2Ref);
+  // 严格排除临时同盟援军参与永久社交图
+  if (!isPermanentDisciple(d1) || !isPermanentDisciple(d2) || d1.id === d2.id) return null;
+
+  const [a, b] = String(d1.id) < String(d2.id) ? [d1, d2] : [d2, d1];
+  const key = `${a.id}|${b.id}`;
+  const cfg = INTERACTION_CONFIG[kind] || INTERACTION_CONFIG.chat;
+  const day = Math.max(1, Math.floor(game.day || 1));
+  const year = Math.max(1, Math.floor(game.year || 1));
+  const nowSim = getSimTime(game);
+
+  const pair = getOrStartPair(st,key,a,b,kind,day);
 
   // 按交互类型独立追踪冷却（围炉/切磋/急救/传艺互不阻塞！）
   const minGap = cfg.cd ?? 6.0;
@@ -394,6 +429,7 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
     if (pair.sharedMemories.length > 6) pair.sharedMemories.length = 6;
   }
 
+  if (!dupRecent) observeEncounter(game,d1,d2,kind);
   if (kind === 'campfire' || kind === 'rescue') {
     const locTx = Math.floor(((a.x + b.x) * 0.5) / (TILE_SIZE || 32));
     const locTy = Math.floor(((a.y + b.y) * 0.5) / (TILE_SIZE || 32));
@@ -526,10 +562,12 @@ export function recordDiscipleFallen(game, fallenRef) {
 }
 
 export function updateDiscipleKinship(game, dt) {
-  if (!game || dt <= 0) return;
+  if (!hasSimulationAuthority(game) || dt <= 0) return;
   const st = ensureKinshipState(game);
   st.masterworkCd = Math.max(0, (st.masterworkCd || 0) - dt);
   if (game.activeLayer !== 'surface') return;
+
+  stepSectLives(game,dt,recordLifeOutcome);
 
   // 严格仅统计存活的常驻宗门门人（排除临时同盟援军！）
   const alive = (game.disciples || []).filter(d => isPermanentDisciple(d) && d.hp > 0);
@@ -565,9 +603,14 @@ export function updateDiscipleKinship(game, dt) {
   st.mentorScanTimer = (st.mentorScanTimer ?? 2.5) - dt;
   if (st.mentorScanTimer <= 0) {
     st.mentorScanTimer = 6.0;
-    const seniors = alive.filter(d => (d.level || 1) >= 3 && !(d.state || '').includes('激战') && !(d.state || '').includes('搀扶'));
-    const juniors = alive.filter(d => !(d.state || '').includes('激战') && !(d.state || '').includes('搀扶'));
+    // 每名弟子每天至多听一课，要在双方醒着且真实休整、演武或研习时才授课。
     const day = Math.max(1, Math.floor(game.day || 1));
+    const hour = Math.floor(game.timeOfDay ?? 12) % 24;
+    const available = alive.filter(d => !d.away && !d.onExpedition && !d.inSiege && !d.isSiegeEngine &&
+      !d.drafted && !d.mentalBreak && !d.mentalState?.active && d.schedule?.[hour] !== 'sleep' &&
+      /^(宗门休整|篝火夜话|屋檐避雨|演武修练|研习|潜心悟道)/.test(d.state));
+    const seniors = available.filter(d => (d.level || 1) >= 3);
+    const juniors = available.filter(d => st.mentors[d.id]?.lastLessonDay !== day);
 
     let taughtThisTick = 0;
     for (const sen of seniors) {
@@ -577,6 +620,7 @@ export function updateDiscipleKinship(game, dt) {
       for (const jun of juniors) {
         if (jun.id === sen.id || (jun.level || 1) >= (sen.level || 1)) continue;
         const existingMentor = st.mentors[jun.id];
+        if (existingMentor?.lastLessonDay === day) continue;
         if (existingMentor && existingMentor.mentorId !== sen.id) {
           if (alive.some(x => x.id === existingMentor.mentorId)) continue;
         }

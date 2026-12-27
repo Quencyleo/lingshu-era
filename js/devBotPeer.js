@@ -86,7 +86,6 @@ const _activeGames = new Set();
 let _beforeUnloadBound = false;
 let _globalBotSeq = 1;
 let _globalRpcSeq = 1;
-let _globalDropSeq = 1;
 
 // ============================================================================
 //  基础工具函数
@@ -432,16 +431,8 @@ function sendBotAction(bot, kind, payload = {}) {
     });
   }
 
-  // Synthetic local injection: align sender identity for Host-only trusted paths where needed
-  const mp = bot.game?.multiplayer;
-  const senderId = kind === 'coop_drop_spawn'
-    ? (mp?.hostId || mp?.playerId || bot.playerId)
-    : bot.playerId;
-  if (kind === 'coop_drop_spawn' && !enriched.dropId) {
-    enriched.dropId = `devdrop_${Date.now().toString(36)}_${(_globalDropSeq++).toString(36)}`;
-    enriched.fromPlayerId = bot.playerId;
-    enriched.fromName = bot.nickname;
-  }
+  // 本地模拟保留机器人身份，交给与实际房间相同的主机处理程序。
+  const senderId = bot.playerId;
   if (kind === 'coop_rpc_req') {
     enriched.fromPlayerId = bot.playerId;
     enriched.fromNickname = bot.nickname;
@@ -656,17 +647,13 @@ function emitBotGiftDrop(bot, opts = {}) {
   const dropX = Math.round(Number.isFinite(Number(opts?.x)) ? Number(opts.x) : (px + 42));
   const dropY = Math.round(Number.isFinite(Number(opts?.y)) ? Number(opts.y) : (py + (bot.index % 3) * 10));
   const layer = bot.game?.activeLayer || bot.layer || 'surface';
-  return sendBotAction(bot, 'coop_drop_spawn', {
-    itemId,
-    qty,
-    x: dropX,
-    y: dropY,
-    layer,
-    meta: { quality: 'normal', source: 'legacy' },
+  // 机器人和客机使用相同的扣料摘要，由房主发布已托管的礼物。
+  return emitBotInventoryRequest(bot, {
+    cmdId: 'coop:drop_gift', args: { itemId, qty, x:dropX, y:dropY, layer },
   });
 }
 
-function emitBotTreasuryDeposit(bot, opts = {}) {
+function emitBotInventoryRequest(bot, opts = {}) {
   const cmdId = typeof opts?.cmdId === 'string' && opts.cmdId ? opts.cmdId : 'treasury:deposit';
   const args = (opts?.args && typeof opts.args === 'object')
     ? { ...opts.args }
@@ -675,10 +662,10 @@ function emitBotTreasuryDeposit(bot, opts = {}) {
         qty: Math.max(1, Math.floor(Number(opts?.qty ?? 10))),
         fromBot: true,
       };
-  if (cmdId === 'treasury:deposit') {
+  if (cmdId === 'treasury:deposit' || cmdId === 'coop:drop_gift') {
     args._escrowSummary = [{ itemId: args.itemId, quantity: args.qty, quality: 'normal', source: 'legacy', harvestedDay: 0 }];
   }
-  const reqId = makeBotReqId(bot, 'treasury');
+  const reqId = makeBotReqId(bot, cmdId === 'coop:drop_gift' ? 'gift' : 'treasury');
   return sendBotAction(bot, 'coop_rpc_req', {
     reqId,
     cmdId,
@@ -1152,25 +1139,6 @@ function handleBotIncomingMessage(bot, raw) {
     return;
   }
 
-  // 3) Server-confirmed coop_drop_spawn mirror for Host testing:
-  //    multiplayer.js gates inbound coop_drop_spawn to hostId, so when local player is Host,
-  //    mirror our server-assigned dropId into local activeDrops so [F] claims it atomically via WS!
-  if (kind === 'coop_drop_spawn') {
-    const dropId = String(payload.dropId || '');
-    if (
-      dropId
-      && payload.fromPlayerId === bot.playerId
-      && bot.game?.multiplayer?.isHost
-      && !bot.game?._netAuthority?.activeDrops?.has(dropId)
-    ) {
-      try {
-        NetAuthority.handleCoopDropSpawn(bot.game, msg);
-      } catch (_) {}
-    }
-    return;
-  }
-
-  // 4) 6-Floor Procedural Secret Realm invite & state sync
   if (kind === 'realm_invite') {
     if (!payload.runId) return;
     if (bot.behavior === 'endgame_companion' || bot.autoJoinEndgame !== false) {
@@ -1421,7 +1389,7 @@ function tickSingleBot(bot, dt) {
     if (bot._giftPending) {
       bot._giftPending = false;
       emitBotGiftDrop(bot, { itemId: 'spirit_stone', qty: 15 });
-      emitBotTreasuryDeposit(bot, {
+      emitBotInventoryRequest(bot, {
         cmdId: 'treasury:deposit',
         args: { itemId: 'spirit_stone', qty: 10, fromBot: true },
       });
@@ -1778,7 +1746,7 @@ export async function spawnDevBotPeer(game, opts = {}) {
   } else if (initialBehavior === 'gift_and_treasury') {
     bot._giftPending = false;
     emitBotGiftDrop(bot, { itemId: 'spirit_stone', qty: 15 });
-    emitBotTreasuryDeposit(bot, {
+    emitBotInventoryRequest(bot, {
       cmdId: 'treasury:deposit',
       args: { itemId: 'spirit_stone', qty: 10, fromBot: true },
     });
@@ -1956,7 +1924,7 @@ export function setDevBotBehavior(game, mode, opts = {}) {
         itemId: opts?.dropItemId || 'spirit_stone',
         qty: opts?.dropQty ?? 15,
       });
-      emitBotTreasuryDeposit(bot, {
+      emitBotInventoryRequest(bot, {
         cmdId: 'treasury:deposit',
         args: {
           itemId: opts?.treasuryItemId || 'spirit_stone',
@@ -2083,13 +2051,13 @@ function executeOneShotOnBot(bot, actionKind, opts = {}) {
   }
 
   if (kind === 'treasury_deposit' || kind === 'treasury' || kind === 'coop_rpc_req') {
-    const sent = emitBotTreasuryDeposit(bot, opts);
+    const sent = emitBotInventoryRequest(bot, opts);
     return { ok: sent };
   }
 
   if (kind === 'gift_and_treasury') {
     const dropOk = emitBotGiftDrop(bot, { itemId: opts?.dropItemId || 'spirit_stone', qty: opts?.dropQty ?? 15 });
-    const rpcOk = emitBotTreasuryDeposit(bot, {
+    const rpcOk = emitBotInventoryRequest(bot, {
       cmdId: 'treasury:deposit',
       args: { itemId: opts?.treasuryItemId || 'spirit_stone', qty: opts?.treasuryQty ?? 10, fromBot: true },
     });

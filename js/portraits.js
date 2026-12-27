@@ -4353,7 +4353,9 @@ function onKey(e) {
   e.stopPropagation();
   if (k === 'Escape') { e.preventDefault(); dismiss(); return; }
   if (k === ' ' || k === 'Enter') { e.preventDefault(); advance(); return; }
-  if (/^[1-9]$/.test(k) && !state.typing && state.idx >= state.pages.length - 1) {
+  if (/^[1-9]$/.test(k) && state.idx >= state.pages.length - 1) {
+    if (e.repeat || e.isComposing) return;
+    if (state.typing) finishPage();
     const btn = dlg.choices.querySelectorAll('button')[+k - 1];
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
   }
@@ -4443,6 +4445,7 @@ function typePage() {
   updateMoodForCurrentPage();
   dlg.choices.innerHTML = '';
   dlg.text.textContent = '';
+  if (state.opts.instantChoices && state.idx === state.pages.length - 1) { finishPage(); return; }
   let hold = 0;
   state.timer = setInterval(() => {
     if (!state) return;

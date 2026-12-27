@@ -2,11 +2,13 @@
 // whole night. Orders are paid on the actor's side and consumed once on the host.
 import { registerModuleState } from './saveMigrator.js';
 import { dispatchNetCommand, registerNetCommand, registerSyncChannel, hasSimulationAuthority, matchesGuestEscrow } from './coreRegistry.js';
-import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
+import { accessibleUnits, spendPersonalGoods, storedUnits, reconcilePocketAndStorage } from './coreOverhaul.js';
+import { consumeLedgerStock } from './farmEconomy.js';
 
 const dishes = Object.freeze({
   rice: { qty:4, label:'粥', heal:12, reduction:.12 },
   spirit_meal: { qty:2, label:'膳', heal:24, reduction:.24 },
+  mess_watch: { qty:2, label:'羹', heal:32, reduction:.24, warehouse:true },
 });
 function clean(raw) {
   return {
@@ -74,13 +76,24 @@ const getCost=id=>({ [id]:dishes[id].qty });
 registerNetCommand('watch:supply', {
   domain:'defense', syncChannel:'night_watch', rateLimitMs:120,
   validate(_g,p) { return Number.isSafeInteger(p?.day) && Object.hasOwn(dishes,p?.dish); },
-  prepareGuestEscrow(_g,p) { return {items:getCost(p.dish),fieldCost:true}; },
+  prepareGuestEscrow(_g,p) {
+    if (dishes[p.dish]?.warehouse) return {ok:false,reason:'host_only'};
+    return {items:getCost(p.dish),fieldCost:true};
+  },
   executeHost(g,p,ctx) {
     if (!hasSimulationAuthority(g)) return {ok:false,reason:'host_only'};
     const signal=watchSignal(g);
     if (!signal?.crew || signal.day!==p.day || signal.dish || !Object.hasOwn(dishes,p.dish)) return {ok:false,reason:'closed'};
     const cost=getCost(p.dish);
-    if (ctx.isRemoteGuest ? !matchesGuestEscrow(p,cost) : !spendPersonalGoods(g,cost)) return {ok:false,reason:'stock'};
+    if (dishes[p.dish].warehouse) {
+      if (ctx.isRemoteGuest) return {ok:false,reason:'host_only'};
+      if (storedUnits(g,p.dish)<cost[p.dish] || !consumeLedgerStock(g,p.dish,cost[p.dish]).ok) {
+        return {ok:false,reason:'stock'};
+      }
+      reconcilePocketAndStorage(g);
+    } else if (ctx.isRemoteGuest ? !matchesGuestEscrow(p,cost) : !spendPersonalGoods(g,cost)) {
+      return {ok:false,reason:'stock'};
+    }
     g.nightWatch=clean(p);
     g.nightWatch.served=0;
     if (g.bloodMoonWave?.phase==='fighting') serveWatch(g);
@@ -123,7 +136,8 @@ export function renderWatch(ui,host,signal) {
     el.className='night-rations';
     host.appendChild(el);
   }
-  const inventory=Object.keys(dishes).map(k=>accessibleUnits(g,k)>=dishes[k].qty);
+  const inventory=Object.keys(dishes).map(k=>dishes[k].warehouse ?
+    hasSimulationAuthority(g) && storedUnits(g,k)>=dishes[k].qty : accessibleUnits(g,k)>=dishes[k].qty);
   const key=[signal.day,signal.crew,signal.dish,signal.wave,signal.dir,...inventory].join('/');
   if (el.dataset.order===key) return;
   el.dataset.order=key;
@@ -148,9 +162,10 @@ export function renderWatch(ui,host,signal) {
     return;
   }
   for (const [i,[id,d]] of Object.entries(dishes).entries()) {
+    if (d.warehouse && !inventory[i]) continue;
     const btn=document.createElement('button');
     btn.type='button';
-    btn.title='留守门人 '+signal.crew+' 人，每波恢复 '+d.heal+' 气血，至退潮减伤 '+Math.round(d.reduction*100)+'%。两种守山餐任选一种。';
+    btn.title='留守门人 '+signal.crew+' 人，每波恢复 '+d.heal+' 气血，至退潮减伤 '+Math.round(d.reduction*100)+'%。'+(d.warehouse ? '只取仓内参香咸蛋羹。' : '守山餐任选一种。');
     btn.disabled=!inventory[i];
     btn.innerHTML=ui._pxIconHtml(id,20)+' 备'+d.label+' ×'+d.qty;
     btn.addEventListener('click',()=>{

@@ -4,6 +4,8 @@
 
 import * as Config from './config.js';
 import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
+import { TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
+import { drawTechniqueLesson } from './armoryArt.js';
 import {
   ITEMS, BUILDINGS, EQUIPMENT, RECIPES, TECHS, ERAS, POLICIES, REALMS,
   ARMY_UNITS, BEAST_SPECIES, DAO_SKILLS, TILE_SIZE,
@@ -124,14 +126,34 @@ CoreRegistry.registerNetCommand('armory:forge_equip', {
   }
 });
 
+function temperPanel(ui,g,q) {
+  if (!q) return '';
+  const icon=pxUrl(g,q.icon);
+  const learned=q.reason==='already_tempered';
+  const source=Config.ENEMY_TYPES[q.source].name.replace(/^【[^】]+】/,'');
+  const prices=q.reason==='weapon_required' || learned ? '' : Object.entries(q.cost).map(([id,n])=>{
+    const url=pxUrl(g,id), name=ui._esc(ITEMS[id].name), have=q.stock[id];
+    return `<span class="v6-unlock-pill ${have>=n?'ok':'lack'}" title="${name} · ${have}/${n}">
+      ${url?`<img src="${url}" alt="${name}" title="${name}">`:name}<b>${have}/${n}</b></span>`;
+  }).join('');
+  return `<div class="v6-dock-unlock-strip" style="align-items:center;color:#c5d8db">
+    ${icon?`<img src="${icon}" alt="" width="19" height="19" style="image-rendering:pixelated">`:''}
+    <b style="color:${learned?'#7eefc7':'#ffd793'}">${learned?'已锻':'锻印'} · ${ui._esc(q.title)}</b>
+    <span>${ui._esc(q.result)}</span>
+    ${learned?'':`<button class="armory-source temper-source" type="button">寻材 · ${ui._esc(source)}</button>`}
+    ${prices}
+  </div>`;
+}
+
 function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, renderDock) {
   const filter=document.createElement('div');
   filter.className='armory-filter';
-  const modes=[['all','全部'],['owned','已藏'],['ready','可锻'],['melee','近战'],['ranged','远射'],['magic','御术'],['free','无消耗']];
+  const modes=[['all','全部'],['owned','已藏'],['ready','可锻'],['temper','锻印'],['melee','近战'],['ranged','远射'],['magic','御术'],['free','无消耗']];
   const listFor = key=>entries.filter(e=>{
     if (key==='all') return true;
     if (key==='owned') return game.ownedEquip?.includes(e.id);
     if (key==='ready') return quoteArmory(game,e).canForge;
+    if (key==='temper') return Object.hasOwn(TEMPERINGS,e.id);
     if (key==='free') return !e.ammo && !e.qiCost && !e.batteryCost;
     return e.type===key;
   });
@@ -139,6 +161,7 @@ function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, rende
     const ids=new Set(listFor(key).map(e=>e.id));
     if (!ids.size) return key==='all' ? undefined : activate('all');
     ui._armoryView=key;
+    shell.dataset.filter=key;
     for (const btn of filter.children) {
       btn.classList.toggle('active',btn.dataset.mode===key);
       btn.setAttribute('aria-pressed',String(btn.dataset.mode===key));
@@ -1051,9 +1074,18 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
     const dock = document.createElement('div');
     dock.className = 'v6-tech-inspector-dock';
 
+    const lesson=document.createElement('div');
+    lesson.className='temper-lesson';
+    lesson.hidden=true;
+    if (tab==='weapons') shell.classList.add('armory-browser');
     const renderDock = (eid) => {
       const eq = entries.find(x => x.id === eid) || entries[0];
       if (!eq) return;
+      const temper=tab==='weapons'?temperQuote(g,eq.id):null;
+      if (temper && ui._armoryView==='temper' && g.sprites) {
+        const hero=CharAppearance.getCharacterMapSprite(g.player,0,{dir:'east'});
+        drawTechniqueLesson(lesson,g.sprites,hero,temper.source,eq.id,temper.reason==='already_tempered');
+      } else lesson.hidden=true;
       const owned = Boolean(g.ownedEquip?.includes(eq.id));
       const equipped = (eq.slot === 'weapon' ? g.player.weapon : eq.slot === 'armor' ? g.player.armor : g.player.relic) === eq.id;
       const { locked, stock, cost, canForge } = quoteArmory(g,eq);
@@ -1094,6 +1126,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           </div>
           ${!owned && coreId ? '<button type="button" class="armory-source">追查灵核来源</button>' : ''}
           <div class="v6-dock-desc">${ui._esc(eq.desc || '')}</div>
+          ${temperPanel(ui,g,temper)}
           ${!owned ? `<div class="v6-dock-unlock-strip">${costPillsHtml(ui, {sprites:g.sprites, inv:stock}, cost)}</div>` : ''}
         </div>
         <div class="v6-dock-action">
@@ -1107,9 +1140,28 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
             ${owned && typeof Config.rollEquipmentAffix === 'function' ? '<button type="button" class="btn-reforge btn-sm" id="v6EqReforgeBtn">灵火淬炼</button>' : ''}
             ${owned && (g.inv?.void_pearl || 0) >= 1 ? '<button type="button" class="btn-reforge btn-sm" id="v6EqPearlBtn" style="border-color:#c084fc">保仙重铸</button>' : ''}
           </div>
+          ${owned && temper && temper.reason!=='already_tempered' ?
+            `<button type="button" class="btn-primary btn-sm" id="armoryTemperBtn" ${temper.reason?'disabled':''}>
+              ${temper.reason==='materials'?'锻印缺料':temper.reason==='tech_locked'?'需解锁科技':'锻印 · '+ui._esc(temper.title)}
+            </button>`:''}
         </div>
       `;
 
+      dock.querySelector('#armoryTemperBtn')?.addEventListener('click',()=>{
+        const out=temperWeapon(g,eq.id);
+        if (out.ok) {
+          g.audio?.play?.('gong');
+          g.toast?.(eq.name+' · '+temper.title+'已锻成','good');
+          g.ui?.updateHud?.();
+        } else g.toast?.('无法锻印，请核对材料和装备。','warn');
+        renderDock(eq.id);
+      });
+      dock.querySelector('.temper-source')?.addEventListener('click',()=>{
+        ui._bestiaryCat='all';
+        ui._bestiaryQuery='';
+        ui._selectedBestiaryId=temper.source;
+        ui.openModal('tech','bestiary');
+      });
       dock.querySelector('#v6EqMainBtn')?.addEventListener('click', () => {
         const result=CoreRegistry.dispatchNetCommand(g,'armory:forge_equip',{ id:eq.id });
         if (!result.ok) {
@@ -1124,7 +1176,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
         }
         ui.renderModal();
       });
-      dock.querySelector('.armory-source')?.addEventListener('click',()=>{
+      dock.querySelector('.armory-source:not(.temper-source)')?.addEventListener('click',()=>{
         ui._bestiaryCat='boss';
         ui._bestiaryQuery=ITEMS[coreId].name;
         ui._selectedBestiaryId=null;
@@ -1170,6 +1222,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       stage.appendChild(node);
     }
     shell.append(stage, dock);
+    if (tab==='weapons') shell.appendChild(lesson);
     bodyEl.appendChild(shell);
     if (tab === 'weapons') armoryFilter(ui,g,entries,shell,orbEls,stage,selKey,renderDock);
     else renderDock(ui[selKey]);

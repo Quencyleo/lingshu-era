@@ -1,4 +1,5 @@
 // 百兵图谱。斜持的柄首指向右上，平持的机括口指向右，手位也供战斗渲染复用。
+import { cueFor, techniqueCue } from './duel.js';
 import { MAT, ramp, PALETTES } from './pixelKernel.js';
 import { art, face, stroke, box, gem, rivet, metal, organic,
   stone, timber, jade, ink, lacquer, ice, bronze, gold, ember, water } from './pixelCraft.js';
@@ -357,7 +358,155 @@ const firearms = ['rune_pistol','spirit_rifle','railgun','chukonu_crossbow','fir
   'flintlock_duals','hand_crank_gatling','tactical_smg','pump_shotgun','assault_carbine','anti_materiel_sniper',
   'combat_flamethrower','rotary_minigun','plasma_carbine','cryo_emitter','tesla_arc_cannon','singularity_cannon','needle_thrower'];
 
+// 金色裂盾标记截招时机，环绕碧剑标记这一次踏隙的还击目标。
+function opening(s) {
+  face(s,[4,8,12,5,17,3,12,13,16,13,10,24,5,19],bronze.dk,1,metal);
+  face(s,[5,8,12,5,15,4,10,13,14,14,9,21,6,18],gold.b,1,metal);
+  stroke(s,[5,8,14,5,12,8,7,10,7,15],gold.lt,2,1,metal);
+  s.line(5,8,13,5,gold.hi,1,metal);
+  face(s,[21,5,27,8,26,19,21,25,15,28,19,18,16,17],bronze.dk,2,metal);
+  face(s,[22,6,26,8,25,18,21,23,17,25,21,16,18,16],gold.b,2,metal);
+  stroke(s,[22,7,19,14,23,15,20,21],gold.lt,2,2,metal);
+  s.line(22,6,26,8,gold.hi,2,metal);
+}
+function riposte(s) {
+  stroke(s,[16,27,22,25,26,20,27,14,24,18],jade.dk,4,1,metal);
+  stroke(s,[16,26,22,24,25,20,26,16,23,18],jade.lt,2,1,metal);
+  stroke(s,[5,15,7,10,11,6,17,5,13,8],jade.dk,4,1,metal);
+  stroke(s,[5,15,7,10,11,6,16,5,13,8],jade.lt,2,1,metal);
+  blade(s,12,19,15,3,ice);
+  hilt(s,12,19,6,gold,jade);
+}
+
+function chevrons(s, p) {
+  for (const x of [3,14]) {
+    face(s,[x,4,x+6,5,x+14,15,x+13,18,x+5,27,x,27,x+6,16],p.dk,1,metal);
+    face(s,[x+1,5,x+5,5,x+13,15,x+6,15],p.lt,1,metal);
+    face(s,[x+6,16,x+13,16,x+5,25,x+2,26],p.b,1,metal);
+    s.line(x+1,5,x+6,7,p.hi,1,metal);
+    s.line(x+6,15,x+12,15,p.hi,1,metal);
+    stroke(s,[x+6,17,x+1,26],p.dk,2,1,metal);
+  }
+}
+
+export function drawDuelCue(ctx, sprites, en, drawY, dw, elapsed, netHints) {
+  const ring = netHints?.parts?.[0] || en.bossPattern?.telegraph;
+  const gate = sprites.items?.duel_gate;
+  if (gate && ring?.shape === 'ring' && ring.timer > 0 && Number.isFinite(ring.angle)) {
+    // 仅指示弹幕真实留空方向。客端旧协议没有缺口个数，至少保留首条安全通道。
+    const count = Math.max(1,Math.min(4,ring.gapCount || 1));
+    const r = ring.radius + 16 + Math.round(6*(1-ring.timer/ring.maxTimer));
+    for (let i=0;i<count;i++) {
+      const angle = ring.angle + i*Math.PI*2/count;
+      ctx.save();
+      ctx.translate(Math.round(ring.x + Math.cos(angle)*r),Math.round(ring.y + Math.sin(angle)*r));
+      ctx.rotate(angle);
+      ctx.drawImage(gate,-8,-8,16,16);
+      ctx.restore();
+    }
+  }
+  const key = cueFor(en,netHints);
+  const mark=techniqueCue(en);
+  if (mark && !key && sprites.items?.['forge_'+mark.art]) {
+    ctx.save();
+    ctx.translate(Math.round(en.x),Math.round(drawY-7));
+    ctx.globalAlpha=Math.min(1,mark.life*4);
+    ctx.drawImage(sprites.items['forge_'+mark.art],-8,-8,16,16);
+    if (mark.art==='brand') {
+      // 暖色弧内重击不会破印。绕到弧外后开火。
+      ctx.strokeStyle='#ffd787';
+      ctx.lineWidth=2;
+      ctx.beginPath();
+      ctx.arc(0,en.y-drawY+7,23,mark.angle-Math.PI/8,mark.angle+Math.PI/8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (!key || !sprites.items?.[key]) return;
+  const x = Math.round(en.x + dw * 0.36);
+  const y = Math.round(drawY - 13 + Math.sin(elapsed*10)*1.5);
+  ctx.drawImage(sprites.items[key],x,y,16,16);
+}
+
+// 锻印图谱也用作场上的护弧、入射方位、余火与裂缝指示。
+const temperArt={
+  ward(s) {
+    face(s,[4,8,16,3,28,8,25,20,16,29,7,20],timber.dk,1,organic);
+    face(s,[5,8,16,4,27,8,24,19,16,27,8,19],jade.md,1,organic);
+    face(s,[5,8,16,4,16,26,8,18],jade.b,1,organic);
+    stroke(s,[5,9,16,4,26,8],gold.lt,2,1,metal);
+    stroke(s,[6,10,16,6,25,9],bronze.b,1,1,metal);
+    stroke(s,[8,12,12,19,16,23,16,8],leaf.hi,2,2,organic);
+    stroke(s,[16,20,21,16,23,11],leaf.lt,2,2,organic);
+    cut(s,16,13,3,gold);
+  },
+  edge(s) {
+    face(s,[3,8,13,8,22,11,29,16,21,22,12,25,4,24,13,21,18,16,13,12],water.md,1,metal);
+    face(s,[4,8,13,8,22,11,29,16,18,16,12,11],ice.lt,1,metal);
+    face(s,[5,24,14,21,19,16,27,16,20,20,13,23],ice.b,1,metal);
+    stroke(s,[4,8,12,8,21,11,28,15],ice.hi,1,2,metal);
+    stroke(s,[10,12,15,16,11,20],jade.lt,2,2,metal);
+    cut(s,7,16,3,gold);
+  },
+  ember(s) {
+    face(s,[4,20,7,10,10,15,16,3,17,10,22,7,22,15,26,11,28,20,23,27,14,29,6,25],lacquer.md,1,organic);
+    face(s,[5,20,7,12,10,16,16,4,16,13,21,8,20,18,26,13,26,20,21,26,14,27,8,24],ember.b,1,organic);
+    face(s,[8,19,11,21,15,10,18,17,21,15,23,21,17,27,11,25],gold.lt,2,organic);
+    stroke(s,[8,22,12,24,17,22,19,19],gold.hi,2,2,organic);
+    cut(s,15,21,4,lacquer);
+    cut(s,15,21,2,gold);
+  },
+  brand(s) {
+    face(s,[4,12,15,4,28,13,26,21,17,28,6,23],lacquer.dk,1,metal);
+    stroke(s,[5,13,15,5,26,13,25,20,17,26,7,22,5,13],bronze.b,3,1,metal);
+    stroke(s,[5,13,15,5,26,13],gold.lt,2,1,metal);
+    stroke(s,[8,15,13,11,21,14,21,19,16,22,11,18],ember.b,2,2);
+    stroke(s,[12,4,15,11,19,17,18,22,21,27],gold.hi,2,2,metal);
+    cut(s,16,16,4,ember); cut(s,16,16,2,gold);
+    rivet(s,7,20,gold); rivet(s,25,16,gold);
+  },
+  arc(s) {
+    stroke(s,[6,22,10,13,16,17,21,7,25,11],water.b,5,1,metal);
+    stroke(s,[6,22,10,12,16,16,21,6,25,10],ice.hi,2,1,metal);
+    stroke(s,[12,24,20,21,21,16],jade.lt,2,2,metal);
+    for (const [x,y] of [[7,23],[24,9]]) {
+      cut(s,x,y,5,water); cut(s,x,y,3,ice);
+      rivet(s,x,y,gold);
+    }
+  },
+  wing(s) {
+    blade(s,11,21,17,2,jade);
+    stroke(s,[10,17,15,12,20,9],ice.hi,1,2,metal);
+    hilt(s,11,21,6,gold,ice);
+    cut(s,17,15,2,jade);
+  },
+  triad(s) {
+    blade(s,6,18,13,2,jade);
+    blade(s,15,27,13,2,jade);
+    blade(s,11,21,17,3,ice);
+    hilt(s,11,21,5,gold,jade);
+    stroke(s,[5,12,10,7],gold.lt,1);
+    stroke(s,[21,26,26,21],gold.b,1);
+  },
+  fault(s) {
+    for (const d of [1,-1]) for (const a of [1,-1]) {
+      const x=16+10*d,y=16+10*a;
+      face(s,[x,y,x-7*d,y+1*a,16,16,x+1*d,y-7*a],violet.md,1,metal);
+      stroke(s,[x-6*d,y,16,16,x,y-6*a],a===-1?violet.lt:violet.b,2,1,metal);
+      s.line(x,y,16,16,violet.hi,2,metal);
+    }
+    cut(s,16,16,6,ink);
+    cut(s,16,16,5,violet);
+    cut(s,16,16,2,ice);
+  },
+};
+
 export function registerArmoryArt(bank) {
+  for (const [name,paint] of Object.entries(temperArt)) bank.items['forge_'+name]=art(32,32,paint,'icon32');
+  bank.items.duel_step = art(32,32,s => chevrons(s,gold),'icon32');
+  bank.items.duel_gate = art(32,32,s => chevrons(s,jade),'icon32');
+  bank.items.duel_opening = art(32,32,opening,'icon32');
+  bank.items.duel_riposte = art(32,32,riposte,'icon32');
   for (const [id, paint] of Object.entries(ICONS)) {
     bank.items[id] = art(32, 32, paint, 'icon32');
     bank.items[id]._grip = ['moon_guard','crescent_ring','dragon_prism','silk_net','caltrop','orbital_beacon'].includes(id)
@@ -397,8 +546,84 @@ export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed) {
   return true;
 }
 
+function drawTechnique(ctx,sprites,pr) {
+  const icon=sprites?.items?.['forge_'+pr.art];
+  const angle=pr.zone?pr.angle:Math.atan2(pr.vy,pr.vx);
+  const phase=pr.maxLife?Math.max(0,Math.min(1,pr.life/pr.maxLife)):1;
+  ctx.save();
+  ctx.imageSmoothingEnabled=false;
+  ctx.strokeStyle=pr.color;
+  ctx.lineWidth=1.5;
+  ctx.translate(Math.round(pr.x),Math.round(pr.y));
+  const arc=(r,start,end)=>{
+    ctx.beginPath();
+    ctx.arc(0,0,r,start,end);
+    ctx.stroke();
+  };
+  const slash=(x,y,toX,toY)=>{
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    ctx.lineTo(toX,toY);
+    ctx.stroke();
+  };
+  if (pr.art==='ward') {
+    ctx.rotate(angle);
+    ctx.globalAlpha=Math.min(1,phase*3);
+    ctx.lineWidth=2.5;
+    arc(62,-1.24,1.24);
+    ctx.lineWidth=1;
+    arc(58,-1.24*phase,1.24*phase);
+    if (icon) for(let i=0;i<pr.capacity;i++) {
+      const a=(i-(pr.capacity-1)*0.5)*0.48;
+      ctx.drawImage(icon,Math.round(60*Math.cos(a))-8,Math.round(60*Math.sin(a))-8,16,16);
+    }
+  } else if (pr.art==='ember') {
+    ctx.globalAlpha=0.65;
+    arc(pr.radius,0,Math.PI*2);
+    arc(pr.radius*(1-phase),0,Math.PI*2);
+    ctx.globalAlpha=1;
+    if (icon) ctx.drawImage(icon,-12,-12,24,24);
+  } else if (pr.zone==='fault_line') {
+    ctx.rotate(angle);
+    ctx.setLineDash([5,5]);
+    slash(-pr.radius,0,pr.radius,0);
+    ctx.setLineDash([]);
+    ctx.lineWidth=3;
+    for (const sign of [-1,1]) slash(pr.radius*sign,0,pr.radius*phase*sign,0);
+    if (icon) ctx.drawImage(icon,-10,-10,20,20);
+  } else if (pr.art==='link') {
+    const x=pr.originX-pr.x,y=pr.originY-pr.y;
+    ctx.lineWidth=3;
+    slash(x,y,x*0.44-3,y*0.44+4);
+    slash(x*0.44-3,y*0.44+4,0,0);
+    ctx.strokeStyle='#f0ffff';
+    ctx.lineWidth=1;
+    slash(x,y,0,0);
+  } else {
+    ctx.rotate(angle);
+    const blade=pr.art==='triad'||pr.art==='cut'||pr.art==='fault';
+    ctx.globalAlpha=0.72;
+    ctx.lineWidth=blade?3:2;
+    slash(-17,0,-3,0);
+    ctx.globalAlpha=1;
+    if (blade) {
+      const spr=pr.art==='triad'?sprites?.items?.forge_wing:sprites?.items?.[pr.weaponId];
+      ctx.rotate(Math.PI/4);
+      if (spr) ctx.drawImage(spr,-10,-10,20,20);
+    } else if (icon) {
+      const r=pr.art==='edge'?13:6;
+      ctx.drawImage(icon,-r,-r,r*2,r*2);
+    }
+  }
+  ctx.restore();
+}
+
 export function drawFieldShot(ctx, sprites, pr, elapsed) {
   if (pr.delay > 0) return true;
+  if (pr.art && pr.from==='player' && !pr.isRemote) {
+    drawTechnique(ctx,sprites,pr);
+    return true;
+  }
   const circle = pr.move === 'crescent_return' || pr.move === 'frost_orbit';
   if (!circle && !pr.zone) return false;
   const spr = sprites?.items?.[pr.weaponId];
@@ -453,4 +678,127 @@ export function drawFieldShot(ctx, sprites, pr, elapsed) {
   }
   ctx.restore();
   return true;
+}
+
+// 武库三拍图取用实战的招式、敌人和当前衣装。展示站位与方向，不运行模拟或发放战果。
+const beats={
+  wood_sword:['起手 · 面向来弹','第三剑 · 张开护弧','挡弹 · 留意两侧'],
+  steel_sword:['贴身 · 连斩两次','收招 · 剑气离刃','贯穿 · 对齐后排'],
+  flame_blade:['首击 · 点燃','第三剑 · 种火','延迟 · 引燃周围'],
+  rune_pistol:['第一枪 · 烙印','移步 · 绕出金弧','第二枪 · 破印'],
+  spirit_rifle:['首击 · 留下电极','换靶 · 选中另一敌','回流 · 穿过连线'],
+  flying_sword:['放剑 · 三路起势','分翼 · 夹击两侧','合击 · 交于准星'],
+  quantum_saber:['瞄准 · 敌群中线','钉落点 · 延迟横斩','截击 · 扫过两翼'],
+};
+export function drawTechniqueLesson(host,sprites,hero,source,id,learned) {
+  host.replaceChildren();
+  if (!sprites || !beats[id]) { host.hidden=true; return; }
+  host.hidden=false;
+  const target=sprites.units?.[source] || sprites.units?.zombie;
+  for (let i=0;i<3;i++) {
+    const col=document.createElement('div');
+    col.className='temper-timing';
+    const caption=document.createElement('b');
+    caption.textContent=beats[id][i];
+    const canvas=document.createElement('canvas');
+    canvas.width=520; canvas.height=184;
+    canvas.setAttribute('aria-hidden','true');
+    col.append(canvas,caption);
+    host.appendChild(col);
+    const ctx=canvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.scale(2,2);
+    ctx.imageSmoothingEnabled=false;
+    const image=(spr,x,y,h=40,a=0)=>{
+      if (!spr || !spr.height) return;
+      const w=Math.round(h*spr.width/spr.height);
+      ctx.save(); ctx.translate(x,y); ctx.rotate(a);
+      ctx.drawImage(spr,Math.round(-w/2),Math.round(-h/2),w,h); ctx.restore();
+    };
+    const enemy=(x,y,h=38)=>image(target,x,y,h);
+    const path=(x,y,a,b,c='#ffe497',weight=2)=>{
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(a,b);
+      ctx.lineWidth=weight; ctx.strokeStyle=c;ctx.stroke();ctx.restore();
+    };
+    const arc=(x,y,r,a,b,col='#ffcd79')=>{
+      ctx.save();ctx.strokeStyle=col;ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(x,y,r,a,b);ctx.stroke();ctx.restore();
+    };
+    const ax=35,ay=id==='rune_pistol'?[22,47,70][i]:48;
+    ctx.setLineDash([2,5]);
+    path(15,73,245,73,'#34545d',1);
+    ctx.setLineDash([]);
+    image(hero||sprites.units?.player,ax,ay,41);
+    const swing=[-0.4,0.95,-0.85][i];
+    image(sprites.items?.[id],ax+17,ay+1,28,
+      ['rune_pistol','spirit_rifle'].includes(id)?(48-ay)*0.01:swing+Math.PI/4);
+    const art=(name,x,y,size=22)=>image(sprites.items?.['forge_'+name],x,y,size);
+    if (id==='wood_sword') {
+      enemy(216,48);
+      if (i) {
+        ctx.save();
+        ctx.translate(ax+18,ay);
+        ctx.scale(0.72,0.72);
+        drawTechnique(ctx,sprites,{art:'ward',zone:'guard_arc',x:0,y:0,angle:0,
+          maxLife:1,life:0.95,color:'#86edca',capacity:learned?3:1});
+        ctx.restore();
+      }
+      const pos=[185,134,103][i];
+      path(pos,ay,pos+22,ay,'#f56b54',4);path(pos,ay,pos+14,ay,'#fff5a4');
+      if (i===2) for(const a of [-1,1]) path(108,ay+4*a,123,ay+18*a);
+    } else if (id==='steel_sword') {
+      for(const x of [89,157,220]) enemy(x,48);
+      if (i) {
+        const x=i===1?123:223;
+        path(75,48,x,48,'#74eaea',3); art('edge',x,48,30);
+      } else arc(47,48,38,-1.1,1.1);
+    } else if (id==='flame_blade') {
+      enemy(110,48);enemy(164,48);enemy(207,48);
+      if (i) arc(110,49,i===2?61:22,0,Math.PI*2,'#fa9363');
+      art('ember',110,29,18+i*5);
+      if (i===2) {
+        art('ember',165,30,17);
+        if (learned) arc(110,49,90,-0.46,0.46,'#ffda7d');
+      }
+    } else if (id==='rune_pistol') {
+      enemy(150,46);
+      const first=Math.atan2(22-46,35-150);
+      if (i!==2) arc(150,46,62,first-Math.PI/8,first+Math.PI/8);
+      if (i!==1) path(ax+24,ay,144,46,'#ffcd79',2);
+      else {
+        ctx.setLineDash([3,3]); path(34,14,34,79,'#8dffd0');ctx.setLineDash([]);
+        path(26,71,34,79,'#8dffd0'); path(34,79,42,71,'#8dffd0');
+      }
+      art('brand',150,21,21);
+      if(i===2) {
+        arc(150,46,32,0,Math.PI*2);
+        if(learned) enemy(198,46);
+      }
+    } else if (id==='spirit_rifle') {
+      for (const [x,y] of [[124,22],[171,46],[218,70]]) enemy(x,y,31);
+      if(i<2) path(ax+24,ay,i?210:115,i?70:22,'#8ddcf1',2);
+      if(i===2) drawTechnique(ctx,sprites,{x:124,y:22,originX:218,originY:70,color:'#74eaea',art:'link'});
+      art('arc',i===2?220:120,i===2?52:40,18);
+    } else if (id==='flying_sword') {
+      enemy(211,48);enemy(134,18,31);enemy(134,78,31);
+      const x=[76,130,208][i],bend=[14,31,4][i];
+      for (const s of [-1,0,1]) {
+        ctx.strokeStyle=s?'#4bb4a4':'#89e8d8';ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(55,48);ctx.quadraticCurveTo(132,48+s*61,211,48);ctx.stroke();
+        image(sprites.items?.forge_wing,x,48+s*bend,23,Math.PI/4+(1-i)*s*0.55);
+      }
+      if(i===2) arc(211,48,23,0,Math.PI*2,'#98ffef');
+    } else {
+      for(const y of [16,46,76]) enemy(160,y,30);
+      if(i===0) path(ax+25,ay,160,46,'#bc9aed',3);
+      else {
+        if(i===1) ctx.setLineDash([3,4]);
+        path(149,6,149,86,'#eda2ff',i===1?2:4);
+        ctx.setLineDash([]);
+        if(i===2 && learned) path(103,46,203,46,'#dc95f8',3);
+        art('fault',149,46,26);
+      }
+    }
+  }
 }

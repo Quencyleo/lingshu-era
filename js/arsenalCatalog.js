@@ -14,6 +14,7 @@ import { registerEncounterArt } from './encounterArt.js';
 import { registerArmoryArt } from './armoryArt.js';
 import { FIELD_ARMS, executeFieldAttack } from './fieldArms.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { withinStrike } from './duel.js';
 
 export const ARSENAL_WEAPONS = Object.freeze({
   ...FIELD_ARMS,
@@ -22,7 +23,7 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'bamboo_spear', name: '青竹破阵枪', icon: '枪', eraTag: '古武冷兵',
     type: 'melee', pattern: 'spear_thrust', dmg: 24, range: 118, cd: 0.34, qiCost: 0,
     traits: [], cost: { wood: 14, stone: 4 },
-    desc: '【古武·长兵穿刺】118px 修长直线突刺并推开贴身妖邪，开局无伤控距利器。',
+    desc: '直刺并推开敌人。保持三格距离，用枪尖多伤三成。金色裂盾亮时可截断冲锋。',
   },
   iron_halberd: {
     id: 'iron_halberd', name: '玄铁方天戟', icon: '戟', eraTag: '古武冷兵',
@@ -34,13 +35,13 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'twin_daggers', name: '幽影分水双刺', icon: '刺', eraTag: '古武冷兵',
     type: 'melee', pattern: 'twin_flurry', dmg: 22, range: 58, cd: 0.16, qiCost: 0,
     traits: [], cost: { iron: 12, leather: 6 }, reqTech: 'metallurgy',
-    desc: '【古武·疾影背刺】0.16s 极速双刃连刺并附微步突进，侧后方命中必定触发 2.1 倍背刺暴击！',
+    desc: '小步突刺。绕背命中造成 2.1 倍伤害，金色裂盾亮时背刺可打断吐息。',
   },
   mountain_hammer: {
     id: 'mountain_hammer', name: '裂岳震天重锤', icon: '锤', eraTag: '古武冷兵',
     type: 'melee', pattern: 'quake_slam', dmg: 68, range: 82, cd: 0.68, qiCost: 0,
     traits: ['shatter_rock'], cost: { iron: 22, stone: 18 }, reqTech: 'metallurgy',
-    desc: '【古武·震地眩晕】重锤砸地激起 92px 碎岩冲击波，眩晕群敌 1.1 秒并可直接砸碎山岩！',
+    desc: '震地眩晕周围敌人，也能碎岩。金色裂盾亮时，用落锤中心截断蓄力。',
   },
   meteor_whip: {
     id: 'meteor_whip', name: '流星铁链锤', icon: '链', eraTag: '古武冷兵',
@@ -158,7 +159,7 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'riot_shield_baton', name: '镇暴重盾高压电锤', icon: '盾', eraTag: '现代军火',
     type: 'melee', pattern: 'shield_bash', dmg: 46, range: 72, cd: 0.34, defBonus: 22,
     traits: [], cost: { iron: 22, copper: 10, battery: 2 }, reqTech: 'electric_qi',
-    desc: '【现代·攻防一体】持握期间被动提供 +22 护甲减伤，挥击释放高压电弧麻痹眩晕身前群敌！',
+    desc: '持盾增加 22 护甲。金色裂盾亮时迎面盾击可截断冲锋、吐息和弹幕。',
   },
 
   // ================= 第四纪：科幻小说与高维修仙神兵 =================
@@ -274,7 +275,11 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
       const perp = Math.abs(rx * Math.sin(angle) - ry * Math.cos(angle));
       if (proj >= 4 && proj <= len + 12 && perp <= 24) {
         const cr = rollCrit();
-        damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#6ee7b7', p.x, p.y, { fromPlayer: true, isCrit: cr.hitCrit });
+        const tip = proj >= len * 0.72 && perp <= 16;
+        damageEnemy(game,en,Math.round(stats.dmg * cr.mult * (tip ? 1.3 : 1)),cr.hitCrit ? '#f59e0b' : '#6ee7b7',p.x,p.y,{
+          fromPlayer:true, isCrit:cr.hitCrit, pressure:tip ? 'spear' : null,
+        });
+        if (tip) game.spawnParticles?.(en.x,en.y,'#edffd5',5);
         en.kbVx = (en.kbVx || 0) + Math.cos(angle) * (en.isBoss ? 45 : 135);
         en.kbVy = (en.kbVy || 0) + Math.sin(angle) * (en.isBoss ? 45 : 135);
       }
@@ -312,9 +317,13 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
     for (const en of targets) {
       const d = Math.hypot(en.x - p.x, en.y - p.y);
       if (d <= w.range + 14) {
-        const behind = Math.cos((en.facing || 0) - angle) > 0.15 || !en.aggro;
+        const toEnemy = Math.atan2(en.y-p.y,en.x-p.x);
+        if (d > 16 && Math.cos(angle-toEnemy) < 0.24) continue;
+        const behind = d > 2 && Math.cos((en.facing || 0)-toEnemy) > 0.15;
         const mult = behind ? 2.1 : 1.0;
-        damageEnemy(game, en, Math.round(stats.dmg * mult), behind ? '#e879f9' : '#fde047', p.x, p.y, { fromPlayer: true, isCrit: behind });
+        damageEnemy(game, en, Math.round(stats.dmg * mult), behind ? '#e879f9' : '#fde047', p.x, p.y, {
+          fromPlayer:true, isCrit:behind, pressure:behind ? 'backstab' : null,
+        });
       }
     }
     return true;
@@ -333,7 +342,12 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
     for (const en of targets) {
       if (Math.hypot(en.x - cx, en.y - cy) <= rad) {
         const cr = rollCrit();
-        damageEnemy(game, en, Math.round(stats.dmg * cr.mult), isHammer ? '#fbbf24' : '#7dd3fc', p.x, p.y, { fromPlayer: true, isHeavy: true, isCrit: cr.hitCrit });
+        const centered = Math.hypot(en.x-cx,en.y-cy) <= 44;
+        const forward = Math.cos(Math.atan2(en.y-p.y,en.x-p.x)-angle) > 0.66;
+        const pressure = isHammer ? (centered ? 'hammer' : null) : (forward ? 'guard' : null);
+        damageEnemy(game,en,Math.round(stats.dmg * cr.mult),isHammer ? '#fbbf24' : '#7dd3fc',p.x,p.y,{
+          fromPlayer:true, isHeavy:true, isCrit:cr.hitCrit, pressure,
+        });
         if (!en.isBoss) en.stunTimer = Math.max(en.stunTimer || 0, isHammer ? 1.15 : 0.85);
       }
     }
@@ -688,17 +702,10 @@ function beginTell(game, en, target, move) {
   game.spawnFloat?.(en.x, en.y - 24, move.label, move.bind ? '#a7e5fa' : '#f9bf87');
 }
 
-function withinStrike(part, target) {
-  const x=target.x-part.x, y=target.y-part.y;
-  if (part.shape === 'circle') return Math.hypot(x,y) <= part.radius;
-  const along=x*Math.cos(part.angle)+y*Math.sin(part.angle);
-  if (part.shape === 'cone') return Math.hypot(x,y) <= part.range && along >= Math.cos(part.halfAngle)*Math.hypot(x,y);
-  return along >= 0 && along <= part.length && Math.abs(y*Math.cos(part.angle)-x*Math.sin(part.angle)) <= part.width/2;
-}
-
 function resolveTell(game, en, move, tell, target, ctx) {
   const { angle, parts } = tell, cos=Math.cos(angle), sin=Math.sin(angle);
   const power=Math.max(1, Math.round(en.dmg*move.dmg));
+  ctx.strike?.(en,angle);
   const available = (x,y) => !ctx.sight || ctx.sight(en,x,y);
   if (move.pellets) {
     for (let i=0;i<move.pellets;i++) {

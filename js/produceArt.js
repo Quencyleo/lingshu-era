@@ -979,6 +979,266 @@ painters.beast_bone = s => {
   spot(s,16,6);
 };
 
+// 蛋壳的雀斑、芦叶和金色裂纹，单看轮廓也能区分三类蛋。
+function hatchEgg(s, shell, kind) {
+  const duck=kind==='duck', rare=kind==='gold';
+  if (duck) {
+    leaf(s,18,26,5,11,3.6,mint,1,-2);
+    leaf(s,22,25,4,19,3.3,spring,1,-1);
+  } else {
+    stroke(s,[4,20,11,26,20,27,28,21],earth.md,3,1,organic);
+    stroke(s,[4,19,10,23,19,25,27,20],maize.lt,1,1,organic);
+  }
+  const x=duck ? 18 : 16;
+  bulb(s,x,15,duck?9:8.7,11.7,shell,2,-.24,duck?-1:1);
+  for(const [i,j] of [[-5,5],[1,-5],[4,-3],[-3,8],[5,3],[3,6]]) {
+    s.rect(x+i,15+j,j===6?2:1,1,duck?mint.md:rare?maize.md:earth.b,2,organic);
+  }
+  if (rare) {
+    stroke(s,[11,13,14,16,17,12,21,16,24,12],maize.hi,2,2,organic);
+    s.rect(25,4,1,6,cream.hi,3,shine);
+    s.rect(23,6,5,2,maize.hi,3,shine);
+  }
+  spot(s,x-4,9);
+  stroke(s,[5,23,10,26,20,28,27,24],duck?mint.b:earth.b,2,3,organic);
+  stroke(s,[6,23,10,25,17,26],duck?spring.lt:cream.lt,1,3,organic);
+}
+painters.spirit_egg=s=>hatchEgg(s,cream,'hen');
+painters.gold_spirit_egg=s=>hatchEgg(s,maize,'gold');
+painters.duck_egg=s=>hatchEgg(s,ramp('#88cfba'),'duck');
+
+// 鲜奶装瓷壶，羊奶扎草绳，大罐另加铜箍与提耳。
+function milkFlask(s,p,band,large=false,goat=false) {
+  const w=large?11:8, x=15;
+  if(!large) {
+    stroke(s,[20,11,25,10,27,14,25,20,20,22],p.md,4,1,metal);
+    stroke(s,[20,10,25,10,26,14,24,19,21,21],p.lt,2,1,metal);
+  }
+  s.rect(10,5,11,10,p.md,2,organic);
+  s.rect(11,5,7,10,p.lt,2,organic);
+  bulb(s,x,19,w,9.8,p,2,-.12);
+  s.disc(x,25,w-2,3,p.md,2,organic);
+  s.disc(x,23,w-1,4,p.b,2,organic);
+  s.rect(x-w+2,15,3,8,p.lt,2,organic);
+  s.disc(x,7,7,3,band.md,3,organic);
+  s.disc(x,6,7,3,band.b,3,organic);
+  s.disc(x,5,5,2,cream.hi,3,organic);
+  s.line(10,6,13,6,band.lt,3,organic);
+  stroke(s,[x-w+1,17,12,19,20,19,x+w-1,17],band.b,4,4,organic);
+  stroke(s,[x-w+1,16,12,18,20,18,x+w-1,16],band.lt,1,4,organic);
+  if (large) {
+    stroke(s,[4,17,4,10,8,6],bronze.md,3,5,metal);
+    stroke(s,[26,17,26,10,22,6],bronze.md,3,5,metal);
+    stroke(s,[5,24,10,26,21,26,25,24],bronze.b,2,5,metal);
+  }
+  if(goat) {
+    leaf(s,18,10,27,5,2.5,spring,6,-1);
+    stroke(s,[20,9,22,16,20,18],earth.b,2,6,organic);
+  }
+  bulb(s,15,19,2.4,3.2,cream,7,-.4,0);
+  spot(s,x-w+4,13);
+}
+painters.spirit_milk=s=>milkFlask(s,garlic,indigo);
+painters.goat_milk=s=>milkFlask(s,cream,mint,false,true);
+painters.large_spirit_milk=s=>milkFlask(s,garlic,red,true);
+painters.wild_truffle=s=>{
+  const brown=ramp('#77505a',{cool:'#221931',warm:'#eccb96',contrast:1.42});
+  leaf(s,13,19,6,4,3.6,spring,1,-1);
+  leaf(s,13,19,23,5,4,leafGreen,1,-2);
+  bulb(s,12,16,9,8,brown,2,.16,-1,8);
+  for (const [x,y,r] of [[7,12,3],[11,10,3],[16,11,3],[6,17,3],[10,15,2],[14,17,3],[10,21,4],[6,21,2],[15,21,2]]) {
+    bulb(s,x,y,r,r-.15,brown,3,0,0,4);
+  }
+  bulb(s,20,21,8.5,7,brown,4,.1);
+  bulb(s,20,20,7,5.5,earth,5);
+  s.disc(20,20,6.5,5,brown.b,6,organic);
+  stroke(s,[14,19,18,17,20,20,24,19,25,21],cream.b,1,6,organic);
+  stroke(s,[19,24,17,21,20,20,22,16],earth.lt,1,6,organic);
+  stroke(s,[22,24,21,22,24,21],cream.b,1,6,organic);
+};
+painters.meat=s=>{
+  const steak=[4,15,8,10,14,9,18,7,24,8,28,13,28,18,24,22,17,22,12,25,7,24,3,20];
+  const drop=d=>steak.map((n,i)=>n+(i%2?d:0));
+  face(s,drop(3),plum.dk,1,organic);
+  face(s,drop(2),berry.md,1,organic);
+  face(s,drop(1),peach.md,1,organic);
+  face(s,steak,cream.b,2,organic);
+  face(s,[5,16,9,11,14,11,17,13,15,18,12,22,7,22,5,20],red.b,3,organic);
+  face(s,[16,11,20,8,24,10,27,14,25,19,18,20,16,18,19,13],berry.b,3,organic);
+  stroke(s,[6,17,9,13,13,12],peach.lt,2,3,organic);
+  stroke(s,[18,11,22,10,25,13],peach.b,1,3,organic);
+  stroke(s,[9,21,12,16,16,14],peach.hi,1,3,organic);
+  bulb(s,22,15,3.5,3,cream,4);
+  s.disc(22,15,1.5,1.5,red.md,5,organic);
+  leaf(s,5,13,15,4,2.3,spring,6,1);
+  leaf(s,5,13,4,6,1.5,leafGreen,6);
+};
+function curedCheese(s,p,wax,goat) {
+  face(s,[4,14,18,7,27,11,27,22,19,26,4,22],wax.md,1,organic);
+  face(s,[4,15,20,19,20,24,4,21],p.b,2,organic);
+  face(s,[20,18,27,12,27,21,20,24],wax.b,2,organic);
+  face(s,[3,13,17,6,23,7,28,11,20,19,4,15],p.lt,3,organic);
+  stroke(s,[3,13,19,18,27,11],p.hi,1,3,organic);
+  for(const [x,y,w] of [[12,12,2],[19,10,2],[19,15,1],[8,18,1],[15,20,2]]) {
+    s.disc(x,y,w,w*.7,p.md,3,organic);
+    s.line(x-w,y,x,y-1,wax.md,3,organic);
+  }
+  if (goat) {
+    leaf(s,13,11,23,4,2,mint,4,-1);
+    leaf(s,13,11,10,5,1.8,spring,4);
+    s.line(15,8,19,7,mint.dk,4,organic);
+  }
+}
+painters.artisan_goat_cheese=s=>curedCheese(s,cream,earth,true);
+painters.artisan_cheese=s=>curedCheese(s,maize,orange,false);
+function preserveJar(s,filling,cap,kind) {
+  const pickles=kind==='pickles';
+  const w=pickles?10:9;
+  bulb(s,16,18,w,11,frost,1);
+  s.rect(16-w,13,w*2,10,ice.md,1);
+  s.rect(17-w,13,w*2-2,11,filling.b,2,organic);
+  s.disc(16,13,w-1,4,filling.lt,2,organic);
+  s.disc(16,23,w-1,4,filling.b,2,organic);
+  if (pickles) {
+    for(const [x,y,tilt,p] of [[20,19,-2,mint],[12,20,2,spring],[16,17,-1,leafGreen]]) {
+      bulb(s,x,y,3.1,6,p,3,0,tilt);
+      s.line(x+tilt,y+4,x-tilt-1,y-4,p.lt,3,organic);
+      s.px(x+1,y,p.dk,3);
+    }
+    s.disc(21,23,3,2,red.b,4,organic);
+  } else {
+    s.disc(16,19,7,5,cap.b,3,organic);
+    bulb(s,16,19,3.4,4,kind==='duck'?mint:cream,4,-.24);
+    spot(s,15,17);
+  }
+  s.rect(8,5,17,5,cap.md,5,organic);
+  s.rect(9,5,12,5,cap.b,5,organic);
+  s.disc(16,5,8,2,cap.lt,5,organic);
+  stroke(s,[8,8,13,10,21,10,25,8],cream.b,2,6,organic);
+  if(pickles) leaf(s,24,8,29,14,2.1,red,7,1);
+  s.rect(18-w,14,1,7,ice.hi,8,shine);
+  s.rect(19-w,13,1,3,cream.hi,8,shine);
+  spot(s,11,5);
+}
+painters.artisan_pickles=s=>preserveJar(s,leafGreen,red,'pickles');
+painters.artisan_mayo=s=>preserveJar(s,cream,orange,'hen');
+painters.artisan_duck_mayo=s=>preserveJar(s,maize,mint,'duck');
+
+// 伙房六味：青瓷、木托、铜锅、陶钵、荷叶包与竹食盒，各有不同器形。
+function servingBowl(s,p,broth,w=12) {
+  s.disc(16,25,6.2,2.6,p.dk,2);
+  s.disc(15,24,5.5,2.6,p.lt,2);
+  face(s,[16-w,13,16+w,13,14+w,20,21,25,11,25,18-w,20],p.md,3);
+  face(s,[16-w,13,21,14,19,24,11,24,18-w,20],p.b,3);
+  face(s,[17-w,13,14,15,14,23,11,22,19-w,19],p.lt,3);
+  s.disc(16,14,w,6.2,p.hi,4);
+  s.disc(16,14,w-1,5,p.dk,4);
+  s.disc(16,14.5,w-1.5,4.4,broth.b,5,organic);
+  s.disc(14,14,w-4,3.5,broth.lt,5,organic);
+  stroke(s,[18-w,18,11,21,21,21,14+w,18],p.dk,1,4);
+  s.line(10,20,13,20,p.hi,4,shine);
+}
+painters.mess_porridge = s => {
+  servingBowl(s,frost,cream);
+  for (const [x,y] of [[9,14],[12,11],[16,13],[20,11],[20,16],[13,16]]) {
+    s.disc(x,y,2.7,1.4,maize.b,6,organic);
+    s.line(x-1,y-1,x+1,y-1,maize.hi,6,organic);
+  }
+  s.line(20,14,26,5,timber.dk,7,organic,3);
+  s.line(20,13,26,5,timber.lt,7,organic);
+  s.disc(19,14,3,1.5,timber.md,7);
+  s.disc(18,13,2,1,cream.hi,7);
+  leaf(s,12,13,8,8,1.8,spring,8);
+  leaf(s,12,13,15,8,1.4,mint,8);
+  s.rect(16,16,2,1,mint.md,8,organic);
+  stroke(s,[9,5,8,4,9,2],ice.lt,1,8);
+  stroke(s,[17,7,16,5,17,3],cream.hi,1,8);
+};
+painters.mess_dairy = s => {
+  s.disc(16,19,13.4,7.2,timber.dk,1,organic);
+  s.disc(16,17,13.3,7,timber.lt,1,organic);
+  s.disc(16,17,11.6,5.6,timber.md,1,organic);
+  leaf(s,20,20,4,15,3.1,spring,2,2);
+  leaf(s,18,21,27,13,3,mint,2,-2);
+  bulb(s,16,15,9,6,maize,3,-.18);
+  bulb(s,16,12,7,5,cream,4,-.2);
+  bulb(s,15,9,4,4,cream,5,-.26,-.8);
+  stroke(s,[10,13,16,14,22,11],earth.b,1,5,organic);
+  stroke(s,[10,14,17,15,22,12],garlic.hi,1,5,organic);
+  for (const [x,y] of [[17,8],[12,12],[18,16],[22,16],[11,18]]) bulb(s,x,y,1.5,1.3,spring,6);
+  spot(s,14,8);
+};
+painters.mess_broth = s => {
+  for (const x of [6,25]) {
+    s.disc(x,15,4,3.5,gold.b,2,metal);
+    s.disc(x,15,2,1.6,bronze.dk,2,metal);
+    s.rect(x-1,12,3,1,gold.hi,2,metal);
+  }
+  servingBowl(s,bronze,earth,10);
+  for (const [x,y] of [[12,13],[19,12],[17,16]]) {
+    s.disc(x,y,3.3,2.5,plum.dk,5,organic);
+    s.line(x-2,y-1,x+1,y+1,earth.lt,5,organic);
+    s.line(x,y-1,x+2,y,earth.b,5,organic);
+  }
+  leaf(s,14,11,9,6,1.8,mint,6);
+  leaf(s,14,11,16,4,1.8,spring,6,1);
+  s.line(12,21,20,21,gold.hi,7,metal);
+  s.disc(16,23,1.9,2,gold.b,7,metal);
+  s.disc(16,22,1.2,1.3,jade.hi,7,metal);
+};
+painters.mess_watch = s => {
+  servingBowl(s,red,orange,11);
+  for (const [x,y] of [[12,13],[20,11]]) {
+    s.disc(x,y,4.4,3.5,cream.b,6,organic);
+    s.disc(x-.4,y-.5,4,3,cream.hi,6,organic);
+    s.disc(x,y,2.5,2.2,orange.b,7,organic);
+    s.disc(x-.5,y-.5,1.7,1.5,maize.hi,7,organic);
+  }
+  stroke(s,[15,18,18,15,23,15],berry.dk,2,8,organic);
+  stroke(s,[15,17,18,14,22,14],red.lt,1,8,organic);
+  s.rect(12,21,9,2,gold.lt,8,metal);
+  s.rect(15,20,3,4,maize.hi,8,metal);
+  leaf(s,13,10,10,4,1.4,mint,9);
+  leaf(s,14,10,18,4,1.4,spring,9);
+};
+painters.mess_flatbread = s => {
+  face(s,[3,19,10,8,21,5,28,14,23,24,14,28,4,25],mint.dk,1,organic);
+  face(s,[4,19,10,11,23,8,27,15,19,24,8,24],mint.b,1,organic);
+  face(s,[5,19,18,8,28,16,22,23,10,25],earth.md,2,organic);
+  face(s,[5,18,18,7,28,14,21,21,9,23],cream.lt,3,organic);
+  stroke(s,[7,20,13,21,20,19,26,14],red.md,3,4,organic);
+  stroke(s,[7,19,13,20,20,18,25,14],spring.b,2,5,organic);
+  face(s,[4,16,13,7,23,5,27,12,19,17,9,19],earth.b,6,organic);
+  face(s,[4,15,14,6,22,5,26,11,17,16,9,17],maize.lt,6,organic);
+  for(const [x,y] of [[9,14],[14,10],[19,8],[17,14],[21,12],[12,15]]) s.line(x,y,x+1,y,earth.b,7,organic);
+  stroke(s,[9,10,14,15,17,24],mint.dk,3,7,organic);
+  stroke(s,[9,10,14,15,17,24],spring.lt,1,7,organic);
+  leaf(s,14,16,7,12,2,spring,8,-1);
+};
+painters.mess_medicine = s => {
+  face(s,[3,12,15,6,28,11,28,22,15,28,3,22],timber.dk,1,organic);
+  face(s,[4,13,15,16,15,26,4,21],timber.lt,2,organic);
+  face(s,[16,16,27,13,27,21,16,26],timber.b,2,organic);
+  stroke(s,[4,18,15,23,27,18],earth.dk,2,2,organic);
+  stroke(s,[4,17,15,22,27,17],gold.lt,1,2,metal);
+  face(s,[3,11,15,5,28,10,28,14,15,20,3,14],timber.lt,3,organic);
+  face(s,[4,11,15,6,27,11,15,18],cream.hi,4,organic);
+  for (const [x,y] of [[10,12],[14,14],[19,15],[22,11]]) {
+    s.disc(x,y,2.6,2,earth.md,5,organic);
+    s.line(x-1,y-1,x+1,y-1,red.lt,5,organic);
+  }
+  leaf(s,13,13,6,8,1.8,spring,6);
+  leaf(s,14,14,8,11,1.6,mint,6);
+  s.line(14,13,18,8,timber.dk,7,organic,3);
+  s.disc(18,8,5.5,4.1,cream.lt,8,organic);
+  s.disc(18,7,5,3.4,red.md,8,organic);
+  s.disc(17,6,3,2,orange.b,8,organic);
+  s.line(15,6,17,5,maize.hi,8,organic);
+  s.rect(13,19,5,5,red.b,8);
+  s.rect(15,20,1,3,cream.hi,8);
+  s.rect(14,21,3,1,cream.hi,8);
+};
+
 export function registerProduceArt(bank) {
   if (!bank?.items || typeof document === 'undefined') return;
   for (const [id, paint] of Object.entries(painters)) {

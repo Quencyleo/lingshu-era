@@ -38,12 +38,14 @@ import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority, tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
-import { consumeLedgerStock } from './farmEconomy.js';
+import * as Kitchen from './kitchen.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as Duel from './duel.js';
+import { isTempered } from './duelForge.js';
 import { victoryRewards, rollVictoryRewards } from './combatRewards.js';
 import { advanceGroundShot, guideFieldShot, onFieldHit, turnRing } from './fieldArms.js';
 import * as DwarfFortress from './dwarfFortress.js';
@@ -2058,7 +2060,8 @@ export function updateLootDrops(game, dt) {
           game.spawnParticles?.(p.x, p.y - 6, d.color || '#38f9d7', d.rarity === 'legendary' ? 9 : 4);
           if (!d.visualOnly) {
             const dropName = d.name || CFG.ITEMS?.[d.itemId]?.name || CFG.EQUIPMENT?.weapons?.[d.itemId]?.name || d.itemId || '物资';
-            game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${gainedQty} ${dropName}`, d.color || '#38f9d7');
+            if (game.showReceipt) game.showReceipt(d, gainedQty, dropName);
+            else game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${gainedQty} ${dropName}`, d.color || '#38f9d7');
           }
           pickedCount += 1;
         }
@@ -3155,6 +3158,7 @@ export function updatePlayer(game, dt) {
 
   // 推进经 CoreRegistry.registerBuff 注册的主角动态状态增益计时
   tickEntityBuffs(game, p, dt);
+  Duel.tickDuel(game,dt);
 
   const stats = getPlayerStats(game);
   p.maxHp = stats.maxHp;
@@ -3417,6 +3421,7 @@ export function updatePlayer(game, dt) {
 
     p.dashTimer = hitWall ? 0 : Math.max(0, p.dashTimer - dt);
     if (p.dashTimer <= 0) {
+      Duel.finishDash(game);
       p.dashVx = 0;
       p.dashVy = 0;
       p._dashTrailAccum = 0;
@@ -3925,11 +3930,12 @@ export function playerAttack(game, worldX, worldY) {
   // v3.3.1 挥舞武器或开火声响会立刻惊动附近野生和平灵兽！
   alertNearbyPeacefulBeasts(game, p.x, p.y, w.noise ? Math.round(w.noise * 2.5) : 32, 'weapon');
 
+  const volleyStart = game.projectiles?.length || 0;
   let rigStrikeTriggered = false;
   if (w.pattern && executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle, {
     targets: playerTargets(game),
     rollCrit,
-    damageEnemy,
+    damageEnemy: (g,en,n,color,x,y,opts) => damageEnemy(g,en,n,color,x,y,{ ...opts, directStrike:true }),
     moveEntity,
     pierceSiegeMult,
     affixSnap: Array.from(affixes),
@@ -4001,7 +4007,8 @@ export function playerAttack(game, worldX, worldY) {
       game.effects.push({ type: 'slash', x: p.x, y: p.y, angle, range: w.range, life: 0.18, color: w.id === 'flame_blade' ? '#f97316' : '#38f9d7' });
     }
 
-    let meleeHitEnemy = false;
+    let meleeHitEnemy = false, heatedTarget = null;
+    const swept = isFinisher && w.id==='steel_sword' ? new Set() : null;
     const enemies = playerTargets(game);
     for (const en of enemies) {
       const d = Math.hypot(en.x - p.x, en.y - p.y);
@@ -4012,12 +4019,19 @@ export function playerAttack(game, worldX, worldY) {
         if (diff <= arcHalf || d < 36) {
           meleeHitEnemy = true;
           // 潜行背刺/偷袭未警觉敌人造成 1.35x 暴击伤害！
+          swept?.add(en);
+          if (isFinisher && w.id==='flame_blade' && !en.speciesId && en.burnTimer>0 &&
+              (!heatedTarget || d<heatedTarget.d)) heatedTarget={x:en.x,y:en.y,d};
           const sneakMult = (p.stealth && !en.aggro) ? 1.35 : 1.0;
           const cr = rollCrit();
           const finalDmg = Math.round(stats.dmg * comboMult * sneakMult * cr.mult);
           const col = cr.hitCrit ? '#f59e0b' : (isFinisher ? '#e9c46a' : (sneakMult > 1 ? '#c084fc' : (w.id === 'flame_blade' ? '#fb923c' : '#fde047')));
-          damageEnemy(game, en, finalDmg, col, p.x, p.y, { fromPlayer: true, isCrit: cr.hitCrit || isFinisher || sneakMult > 1, isHeavy: isFinisher });
-          if (isFinisher) {
+          damageEnemy(game, en, finalDmg, col, p.x, p.y, {
+            fromPlayer:true, directStrike:true, pressure:isFinisher ? 'finisher' : null,
+            isCrit:cr.hitCrit || isFinisher || sneakMult > 1, isHeavy:isFinisher,
+            holdPosition:isFinisher && w.id==='flame_blade',
+          });
+          if (isFinisher && w.id!=='flame_blade') {
             const kbAng = Math.atan2(en.y - p.y, en.x - p.x);
             en.kbVx = (en.kbVx || 0) + Math.cos(kbAng) * (en.isBoss ? 60 : 140);
             en.kbVy = (en.kbVy || 0) + Math.sin(kbAng) * (en.isBoss ? 60 : 140);
@@ -4036,6 +4050,7 @@ export function playerAttack(game, worldX, worldY) {
         }
       }
     }
+    if (isFinisher) Duel.finishSword(game,w,angle,stats,isTempered(game,w.id),swept,heatedTarget);
     const canShatterRock = CFG.weaponHasTrait(w.id, 'shatter_rock');
     if (canShatterRock && !meleeHitEnemy && game.activeLayer === 'surface') {
       const rt = findMeleeMountainRockTarget(game.getCurrentWorld(), p, worldX, worldY, angle);
@@ -4109,7 +4124,7 @@ export function playerAttack(game, worldX, worldY) {
     for (const en of playerTargets(game)) {
       if (en.hp > 0 && Math.hypot(en.x - tx, en.y - ty) <= radius) {
         const cr = rollCrit();
-        damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', tx, ty, { fromPlayer: true, isHeavy: true, isCrit: cr.hitCrit });
+        damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', tx, ty, { fromPlayer:true, directStrike:true, isHeavy:true, isCrit:cr.hitCrit });
         if (!en.speciesId) en.burnTimer = Math.max(en.burnTimer, 4.0);
       }
     }
@@ -4140,7 +4155,7 @@ export function playerAttack(game, worldX, worldY) {
         const perp = Math.abs(rx * Math.sin(angle) - ry * Math.cos(angle));
         if (perp <= (en.isBoss ? 34 : 24)) {
           const cr = rollCrit();
-          damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', p.x, p.y, { fromPlayer: true, isHeavy: true, isCrit: cr.hitCrit });
+          damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', p.x, p.y, { fromPlayer:true, directStrike:true, isHeavy:true, isCrit:cr.hitCrit });
           hits += 1;
         }
       }
@@ -4205,7 +4220,7 @@ export function playerAttack(game, worldX, worldY) {
     game.spawnParticles(p.x + Math.cos(angle) * 18, p.y + Math.sin(angle) * 18, '#fb923c', 8);
   } else {
     game.audio.play(w.type === 'ranged' ? (wepMods.silenced ? 'silenced_shot' : 'gun') : 'magic');
-    const baseCount = w.id === 'flying_sword' || w.id === 'quantum_saber' ? 3 : 1;
+    const baseCount = w.id === 'flying_sword' ? 3 : 1;
     const spreads = bMods.tripleBlade > 0
       ? (baseCount === 1 ? [-0.20, 0, 0.20] : [-0.32, -0.16, 0, 0.16, 0.32])
       : (baseCount === 1 ? [0] : [-0.16, 0, 0.16]);
@@ -4232,6 +4247,7 @@ export function playerAttack(game, worldX, worldY) {
         isBlessingSplit: isExtraBlade,
       });
     }
+    Duel.shapeVolley(game,volleyStart,worldX,worldY,angle,isTempered(game,w.id));
   }
 
   if (!rigStrikeTriggered) {
@@ -4246,6 +4262,7 @@ export function playerAttack(game, worldX, worldY) {
   }
 
   // v4.0.0 境界左键招式觉醒：每突破 1 重境界，左键普通攻击永久叠加 1 道可见实机招式（剑气波/双翼刃/落雷/碎岩罡/追踪飞剑/紫霄雷链/量子星爆）
+  Duel.tagVolley(game,volleyStart);
   if (typeof LivingWorld.triggerRealmLeftClickEvolutions === 'function') {
     LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg);
   }
@@ -4697,6 +4714,7 @@ export function playerQiDash(game, worldX, worldY) {
   p.facing = angle;
   p.invuln = Math.max(p.invuln || 0, 0.36);
   p.dashInvuln = 0.36;
+  Duel.beginDash(game);
   const dashAffixSnap = Array.from(stats.affixState?.activeAffixes || []);
   const startDashX = p.x, startDashY = p.y;
 
@@ -5097,7 +5115,7 @@ export function triggerBreakthrough(game) {
 }
 
 function gainDiscipleXp(game, d, amount) {
-  return grantDiscipleXp(d, amount, game);
+  return grantDiscipleXp(d, amount, game, 'duty');
 }
 
 function isAllyReinforcement(d) {
@@ -5590,6 +5608,7 @@ export function updateDisciples(game, dt) {
     : null;
 
   const watch = SandboxFusion.getNightWatch(game);
+  Kitchen.planShift(game,dt,watch);
   for (let dIdx = 0; dIdx < game.disciples.length; dIdx++) {
     const d = game.disciples[dIdx];
     // 临时同盟援军严格仅在 surface 层活动，严禁跨层渗入洞穴/攻城/秘境！
@@ -5673,22 +5692,12 @@ export function updateDisciples(game, dt) {
     const dTraits = Array.isArray(d.traits) ? d.traits : [];
     const hasTrait = (tid) => dTraits.some(x => (typeof x === 'string' ? x : x?.id) === tid);
 
-    // 饥饿与自动进食（表世界常驻门人已由 ColonyZones.stepColonyNeedsAndMood 推进，不重复扣饱食，仅做仙膳/干粮紧急兜底与炼丹自愈）
+    // 营地按伙房分餐，远征只开已发放的行军包，不能隔空取用地表仓库。
     const hMult = (d.trait?.hungerMult || 1) * (hasTrait('spirit_chef') ? 0.72 : 1.0);
     if (!colonyStepSummary || !isPermDisciple) {
       d.hunger = Math.max(0, d.hunger - dt * 0.25 * hMult);
     }
-    if (d.hunger < 26) {
-      const foodOrder = ['spirit_meal', 'rice', 'ration', 'meat', 'fish'];
-      for (const fid of foodOrder) {
-        if (CoreOverhaul.storedUnits(game, fid) >= 1 && consumeLedgerStock(game, fid, 1).ok) {
-          d.hunger = Math.min(100, d.hunger + (hasTrait('spirit_chef') ? 67 : 55));
-          if (d.needs && typeof d.needs === 'object') d.needs.hunger = d.hunger;
-          d.hp = Math.min(d.maxHp, d.hp + (hasTrait('alchemy_sage') ? 22 : 15));
-          break;
-        }
-      }
-    }
+    if (!colonyStepSummary) Kitchen.serveAwayMeal(game,d);
 
     // 心情计算（表世界常驻门人由 ColonyZones 思绪主导，叠加宗门传统/大长老/遗物/厢房 +45% 恢复加成！）
     const dTradMods = Traditions.getTraditionModifiers(game);
@@ -5923,6 +5932,8 @@ export function updateDisciples(game, dt) {
       }
       continue;
     }
+    if (d !== watch && ColonySim.runDiscipleVisit?.(game, d, dt, stepToDuty, dSpeed)) continue;
+    if (d !== watch && Kitchen.runCookDuty(game,d,dt,stepToDuty,dSpeed)) continue;
     if (follow || (!order && (d.role === 'soldier' || d.drafted) && game.squadOrder === 'follow')) {
       const distP = Math.hypot(game.player.x - d.x, game.player.y - d.y);
       d.state = '护卫掌门';
@@ -6697,6 +6708,7 @@ export function updateBeasts(game, dt) {
     }
     return;
   }
+  if (!Ranching.isRanchHost(game)) return;
   const world = game.getCurrentWorld();
   const enemies = game.getCurrentEnemies();
   const p = game.player;
@@ -6725,16 +6737,7 @@ export function updateBeasts(game, dt) {
     if (b.tamed) {
       b.hp = Math.min(b.maxHp, b.hp + dt * 1.5);
       if (sp.penAnimal) {
-        if (Ranching.isRoping(b)) continue;
-        b.wanderTimer = (b.wanderTimer || 0) - dt;
-        if (b.wanderTimer <= 0) {
-          const angle = Math.random() * Math.PI * 2;
-          const speed = b.speed * 0.23;
-          b.vx = Math.cos(angle) * speed;
-          b.vy = Math.sin(angle) * speed;
-          b.wanderTimer = 1.2 + Math.random() * 2.8;
-        }
-        moveEntity(world, b, b.vx * dt, b.vy * dt);
+        Ranching.stepHerdAnimal(game,world,b,dt,moveEntity);
         continue;
       }
 
@@ -8183,6 +8186,7 @@ export function updateCombatAndEnemies(game, dt) {
   });
 
   // 2. 敌人 AI (噪音感知/潜行规避 + 宗门安全区边界柔和折返 + NG+ 防重复缩放 + 攻击建筑/门人/主角 + Boss二阶段狂暴弹幕)
+  Duel.tickSight(game,dt);
   const baseNoiseRange = 175 + game.noiseLevel * 3.8;
   const isSurfaceSafeLayer = game.activeLayer === 'surface'
     && world
@@ -8191,6 +8195,21 @@ export function updateCombatAndEnemies(game, dt) {
   const safeCtr = isSurfaceSafeLayer ? getSafeZoneCenter(world) : null;
   const safeBoundaryPx = (SAFE_ZONE_RADIUS_TILES + 0.5) * TILE_SIZE;
   const safeRetreatClearPx = (SAFE_ZONE_RADIUS_TILES + 2.2) * TILE_SIZE;
+  const combatOptions = {
+    victims: chosen => {
+      const list = [p];
+      for (const disciple of game.disciples) {
+        if (isDiscipleActiveOnLayer(game,disciple)) list.push(disciple);
+      }
+      if (chosen?.speciesId) list.push(chosen);
+      return list;
+    },
+    strike: (actor, angle) => {
+      actor.facingDir = CombatAnim.angleToCardinalDir(angle, actor.facingDir || 'south');
+      CombatAnim.triggerStrike(actor,{ angle, dir:actor.facingDir, weaponType:actor.ranged ? 'ranged' : 'melee', isHeavy:!!actor.isBoss });
+    },
+    hit: (victim,dmg,actor) => hitFriendlyTarget(game,victim,{...actor,dmg},pStats),
+  };
   for (let i = enemies.length - 1; i >= 0; i--) {
     const en = enemies[i];
     if (!en || en._riftDespawnPending) {
@@ -8316,7 +8335,10 @@ export function updateCombatAndEnemies(game, dt) {
       continue;
     }
     // 平滑受击击退物理位移与阻尼衰减
-    if (en.kbVx || en.kbVy) {
+    if (en._tell || (en.isBoss && (en.bossPattern?.telegraph || en.bossPattern?.state === 'active'))) {
+      // 预警发出后，普通击退不能改变已经画出的判定原点与轨迹。
+      en.kbVx = en.kbVy = 0;
+    } else if (en.kbVx || en.kbVy) {
       moveEntity(world, en, (en.kbVx || 0) * dt, (en.kbVy || 0) * dt, false, true);
       const decay = Math.max(0, 1 - dt * 10);
       en.kbVx *= decay;
@@ -8490,7 +8512,7 @@ export function updateCombatAndEnemies(game, dt) {
     en.targetBeastId = en.aggro && target.speciesId ? target.id : null;
     if (en.targetBeastId && target.protectionTrustCd > 0) target.protectionTrustCd = PROTECTION_RESET_SECONDS;
     if (en.aggro) {
-      if (en.isBoss && BossPatterns.updateBossPattern(game, en, target, dt).handled) {
+      if (en.isBoss && BossPatterns.updateBossPattern(game, en, target, dt, combatOptions).handled) {
         en.vx = en.vy = 0;
         continue;
       }
@@ -8500,14 +8522,8 @@ export function updateCombatAndEnemies(game, dt) {
           const steps = Math.max(1,Math.ceil(Math.hypot(dx,dy)/9));
           for (let j=0;j<steps;j++) moveEntity(world,actor,dx/steps,dy/steps,false,true);
         },
-        victims: chosen => {
-          const list = [p];
-          for (const disciple of game.disciples) {
-            if (isDiscipleActiveOnLayer(game,disciple)) list.push(disciple);
-          }
-          if (chosen.speciesId) list.push(chosen);
-          return list;
-        },
+        victims: combatOptions.victims,
+        strike: combatOptions.strike,
         hit: (victim,dmg) => hitFriendlyTarget(game,victim,{...en,dmg},pStats),
       })) {
         continue;
@@ -8810,6 +8826,13 @@ export function updateCombatAndEnemies(game, dt) {
     }
     if (!(step > 0)) continue;
     updateArsenalProjectilePhysics(game, pr, enemies, step, (actor,dx,dy)=>moveEntity(world,actor,dx,dy,false,true));
+    if (pr.art && pr.from==='player' && !pr.isRemote) {
+      if (pr.zone) {
+        if (Duel.tickTechniqueZone(game,pr,enemies,step,damageEnemy)) game.projectiles.splice(i,1);
+        continue;
+      }
+      if (pr.art==='triad') Duel.bendSword(pr,step);
+    }
     if (pr.zone && pr.from === 'player') {
       if (advanceGroundShot(game, pr, enemies, step, triggerSplashExplosion)) game.projectiles.splice(i, 1);
       continue;
@@ -8900,6 +8923,7 @@ export function updateCombatAndEnemies(game, dt) {
             pr.fromPlayer = false;
             pr.homingTurn = 0;
             pr.move = null;
+            pr.art = null;
             pr.zone = null;
             pr.reflected = true;
             pr.vx = -pr.vx * 0.85;
@@ -8929,17 +8953,22 @@ export function updateCombatAndEnemies(game, dt) {
           pr.pierce--;
           continue;
         }
+        const healthBefore=en.hp;
         damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
           fromPlayer: pr.from === 'player',
+          projectile: pr,
           fromAlly: pr.from === 'ally' || !!pr.sourceVehicleId,
           townGuard: !!pr.townGuard,
           fromVehicleTurret: !!pr.sourceVehicleId || pr.kind === 'vehicle_gunner' || pr.kind === 'vehicle_turret',
           sourceVehicleId: pr.sourceVehicleId || null,
           isCrit: !!pr.isCrit,
           ignoreShield: !!pr.ignoreShield,
-          holdPosition: pr.move === 'frost_orbit' || pr.move === 'pin_detonator',
+          holdPosition: pr.move === 'frost_orbit' || pr.move === 'pin_detonator' ||
+            ['brand','arc','link','triad','fault','cut'].includes(pr.art),
+          weaponId:pr.weaponId,
           affixSnap: pr.affixSnap,
         });
+        if (pr.art && en.hp<healthBefore) Duel.onTechniqueHit(game,pr,en,enemies,damageEnemy);
         if (pr.pierce > 0) (pr.enemyHits ??= new Set()).add(en);
         if (pr.move && pr.from === 'player' && onFieldHit(game, pr, en, enemies, triggerSplashExplosion)) {
           redirected = true;
@@ -9099,6 +9128,7 @@ export function updateCombatAndEnemies(game, dt) {
     pr.x = nextX;
     pr.y = nextY;
     if (pr.life <= 0) {
+      if (pr.art==='fault') Duel.leaveFault(game,pr);
       if (pr.splash && isAlliedProj) {
         triggerSplashExplosion(game, pr);
       } else if (pr.splash && pr.from === 'enemy') {
@@ -9327,7 +9357,7 @@ function triggerSplashExplosion(game, pr) {
   if (!isNet) ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
   for (const en of playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) <= r) {
-      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', isHeavy: !isNet, holdPosition: isNet, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
+      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', projectile: pr, isHeavy: !isNet, holdPosition: isNet, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
       if (pr.burn && !en.speciesId) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
       if (pr.shred > 0 && !en.speciesId) en.shredTimer = Math.max(en.shredTimer || 0, pr.shred);
     }
@@ -9713,9 +9743,50 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   }
 }
 
+const syncedBattleLayers = new Set(['surface','cavern','cavern_z2','cavern_z3','siege']);
+function sharedFoe(enemy,layer) {
+  // 裂隙波次和奇观试炼由各自的参与者协议结算。
+  return syncedBattleLayers.has(layer) && !enemy?.isRiftEnemy && !enemy?._isWonderTrialGuardian
+    && !String(enemy?.netId || enemy?.id || '').startsWith('rift_');
+}
+
+// 主机可能与击杀者不在同一层。收到有效致命命中后立即按敌怪所属层结算，
+// 不切换主机地图，也不等待主机下次进入该层。
+export function settleCoopEnemyDeath(game,enemy,layer) {
+  if (!game?.multiplayer?.connected || !hasSimulationAuthority(game) || !sharedFoe(enemy,layer) ||
+      !enemy || !Number.isFinite(enemy.hp) || enemy.hp>0 || enemy._deathSettled ||
+      enemy._riftDespawnPending || !game.enemies?.[layer]?.includes(enemy)) return false;
+  finalizeEnemyDeath(game,enemy,false,layer);
+  return !!enemy._deathSettled;
+}
+
+function dropBattleSpoils(game,enemy,layer,goods) {
+  const {x,y}=enemy, pickupDelay=0.94;
+  if (!game.multiplayer?.connected || !sharedFoe(enemy,layer)) {
+    spawnLootBurst(game,x,y,goods,{layer,pickupDelay});
+    return;
+  }
+  if (!hasSimulationAuthority(game)) return;
+  // 和普通地面战利品执行同样的逐项加成，再合并同类，减小首领掉落时的广播量。
+  const boost=Math.max(1,getSafeExpeditionBlessingMods(game)?.lootMult || 1);
+  const batches=new Map(), local=[];
+  for (const [id,n] of goods) {
+    const qty=Math.round(n*boost);
+    if (qty>0 && Object.hasOwn(CFG.ITEMS,id)) batches.set(id,(batches.get(id)||0)+qty);
+  }
+  for (const [itemId,qty] of batches) {
+    if (itemId!=='credits') {
+      const result=dispatchNetCommand(game,'combat:publish',{itemId,qty,x,y,layer,pickupDelay});
+      if (result?.ok) continue;
+    }
+    local.push([itemId,qty]);
+  }
+  if (local.length) spawnLootBurst(game,x,y,local,{layer,pickupDelay,skipBlessingDouble:true});
+}
+
 // 统一敌人/Boss 死亡结算（幂等防重入）：登记 bestiaryKills、bossesDefeated、裂影分裂、发战利品与修为！
-function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
-  if (game.activeLayer === 'siege' && game.worlds?.siege?.operation && !hasSimulationAuthority(game)) return;
+function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.activeLayer || 'surface') {
+  if (sharedFoe(enemy,deathLayer) && !hasSimulationAuthority(game)) return;
   if (!enemy || enemy._deathSettled || enemy._riftDespawnPending) return;
   enemy._deathSettled = true;
   const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || GUARDIAN_BOSS_TEMPLATES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
@@ -9737,7 +9808,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     return;
   }
   if (enemy.typeId === 'shadow_splitter' && !enemy.isSplitChild) {
-    const curList = game.getCurrentEnemies?.();
+    const curList = game.enemies?.[deathLayer] || game.getCurrentEnemies?.();
     if (Array.isArray(curList) && curList.length < 55) {
       for (let s = 0; s < 2; s++) {
         const ang = (s === 0 ? -0.9 : 0.9) + Math.random() * 0.4;
@@ -9860,7 +9931,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
   }
 
   if (battleLoot.length > 0) {
-    spawnLootBurst(game, enemy.x, enemy.y, battleLoot, { pickupDelay: 0.94 });
+    dropBattleSpoils(game,enemy,deathLayer,battleLoot);
   }
 
   emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_KILLED, {
@@ -9868,7 +9939,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     typeId: enemy.typeId || null,
     isBoss: Boolean(enemy.isBoss),
     fromPlayer: Boolean(fromPlayer),
-    layer: game.activeLayer || 'surface',
+    layer: deathLayer,
     totalKills: game.stats.kills,
   });
 }
@@ -9959,8 +10030,15 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   }
 
   if (!Number.isFinite(finalDmg)) return;
+  const riposte = finalDmg > 0 && Duel.consumeCounter(game,enemy,opts);
+  if (riposte) finalDmg = Math.round(finalDmg * 1.6);
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
+  if (finalDmg > 0 && opts?.fromPlayer && opts.directStrike && Duel.canInterrupt(game,enemy,opts.pressure)) {
+    if (enemy.isBoss) BossPatterns.interruptBossCast(game,enemy);
+    else Duel.interruptOrdinary(game,enemy);
+    setHitStop(game,0.05);
+  }
   if (finalDmg > 0 && !opts?.townGuard) enemy._sectEngaged = true;
   if (finalDmg > 0) {
     emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_DAMAGED, {
@@ -9995,7 +10073,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     } catch (_) {}
   }
   const isKill = enemy.hp <= 0;
-  const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || isArmorBreak || finalDmg >= 75 || isKill);
+  const isHeavyHit = !!(riposte || opts?.isCrit || opts?.isHeavy || isArmorBreak || finalDmg >= 75 || isKill);
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
   CombatAnim.triggerHurt(enemy, { fromX: ax, fromY: ay, isCrit: !!opts?.isCrit, isHeavy: isHeavyHit, isShielded: wasFrontShielded, color });

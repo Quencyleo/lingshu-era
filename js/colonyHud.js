@@ -3,6 +3,7 @@ import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGO
 import * as Ranching from './ranching.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as ColonySim from './colonySim.js';
+import { pendingSectLives } from './sectLives.js';
 import * as ResearchSystem from './researchSystem.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
@@ -2009,8 +2010,18 @@ export class ColonyHudController {
       });
       btn.dataset.action = key;
       if (shortcut) btn.title = name + ' [' + shortcut + ']';
-      this.icon(btn, key, 13);
+      this.sprite(btn, 'field_' + key, 24);
       element(btn, '', name, 'span');
+      btn.setAttribute('aria-label', btn.title || name);
+      if (key === 'colony') {
+        this.wishButton = button(this.functions, 'ch-wish-counter', '', () => {
+          const ui = this.game.ui;
+          if (!ui) return;
+          ui._selectedDiscipleId = null;
+          ui.openModal('colony', 'lives');
+        });
+        show(this.wishButton, false);
+      }
       if (shortcut) element(btn, '', '[' + shortcut + ']', 'kbd');
       this.functionButtons[key] = btn;
     }
@@ -2033,7 +2044,16 @@ export class ColonyHudController {
       return unlocked(g, key) && uiVis;
     });
     const pulses = FUNCTIONS.map(([key]) => Boolean(g.isUiJustUnlocked?.(key)));
-    if (!this.changed('functions', [s.architectOpen, s.zoneSubMode, s.logisticsOverlay, ...access, ...pulses].join('/'))) return;
+    const offers = pendingSectLives(g);
+    if (!this.changed('functions', [offers, s.architectOpen, s.zoneSubMode, s.logisticsOverlay, ...access, ...pulses].join('/'))) return;
+    if (this.wishButton) {
+      show(this.wishButton, offers > 0 && access[FUNCTIONS.findIndex(([k]) => k === 'colony')]);
+      if (offers > 0) {
+        label(this.wishButton, String(offers));
+        this.wishButton.title = '门人心愿 · 待答复 ' + offers;
+        this.wishButton.setAttribute('aria-label', this.wishButton.title);
+      }
+    }
     show(this.functions, access.some(Boolean));
     FUNCTIONS.forEach(([key], i) => {
       const btn = this.functionButtons[key];

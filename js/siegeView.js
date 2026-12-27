@@ -2,28 +2,43 @@
 import * as Campaign from './siegeCampaign.js';
 import { TILE_SIZE } from './config.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
+import * as Town from './cityStewardship.js';
+import { drawQuarter, lightWick } from './cityQuarter.js';
+import { drawStreets, panelStamp, addTownPanel, addTownCard } from './cityScene.js';
 
-export function drawSiegeLandmarks(ctx, game, world, bank, elapsed) {
+export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, lights) {
   const s = world.operation, city = Campaign.CITIES[s?.id];
   if (!city || !bank?.props) return;
   const waypoints = Campaign.waypoints(game);
   const nearest = Campaign.tracking(game);
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+  // 相机移动或放大寻路时，跳过画面外的房檐、街面及它们的夜间遮罩。
+  const camX = renderer?._frameCamX, camY = renderer?._frameCamY;
+  const zoom = game.camera?.zoom || 1;
+  const halfW = 8 + renderer?._viewW / (2*zoom), halfH = 8 + renderer?._viewH / (2*zoom);
   const stamp = (key, x, y, alpha = 1) => {
     const img = bank.props['siege_' + key];
     if (!img) return;
+    const a = Math.round((x+0.5)*TILE_SIZE - img.drawW/2), b = Math.round((y+1)*TILE_SIZE + 3 - img.drawH);
+    if (a > camX+halfW || b > camY+halfH || a+img.drawW < camX-halfW || b+img.drawH < camY-halfH) return;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(img, Math.round((x+0.5)*TILE_SIZE - img.drawW/2), Math.round((y+1)*TILE_SIZE + 3 - img.drawH),
-      img.drawW, img.drawH);
+    ctx.drawImage(img,a,b,img.drawW,img.drawH);
+    if (img._emissiveCanvas) renderer?._enqueueEmissive?.(img,a,b,img.drawW,img.drawH,alpha);
+    if (key === 'quarter_wick' && renderer?._frameDarkness > 0.03 && alpha > 0.2) {
+      lights?.push({ x: a + img.drawW / 2, y: b + img.drawH / 2, r: 43 + 21 * alpha, color: 'rgba(255,167,70,0.24)' });
+    }
+    if (key === 'town_lamp') lightWick(stamp,x,y,0,45,alpha);
   };
+  const row = world.victoryClaimed ? Campaign.province(game, s.id) : null;
+  drawQuarter(game,world,row,elapsed,stamp);
   if (world.victoryClaimed) {
-    const row = Campaign.province(game, s.id);
+    drawStreets(ctx,game,world,bank,elapsed,row,stamp);
     stamp('pennant',34,14);
     if (row?.level) {
-      stamp(city.art,29,12);
-      stamp('coffer',30,12,row.stock ? 1 : 0.67);
-      if (row.level === 2) stamp('pennant',31,12);
+      stamp(city.art,31,12);
+      stamp('coffer',30,12,row.stock || row.office.reserve ? 1 : 0.67);
+      if (row.level === 2) stamp('pennant',31,11);
     }
   } else {
     city.sites.forEach(([x,y,,key], i) => {
@@ -40,7 +55,7 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed) {
     const focus = close && nearest.interact;
     const c = focus ? '#fff9c2' : world.victoryClaimed ? '#ffce76' : kind === 'duel' ? '#ff8466' : city.color;
     const bob = Math.round(Math.sin(elapsed * 4) * 2);
-    const top = kind === 'duel' ? -34 : -28;
+    const top = kind === 'district' ? -52 : kind === 'duel' ? -34 : -28;
     ctx.save();
     ctx.translate(Math.round(px), Math.round(py));
     ctx.strokeStyle = '#201727';
@@ -138,11 +153,18 @@ function story(s, row) {
   if (['xuantian','baigu','cybertianting'].includes(s.id) && s.lordDown) return `${city.title} · 守将已伏`;
   return city.title;
 }
-function goods(city,row) {
-  const [key,n] = city.supply;
-  if (row?.mode === 'raze') return '废墟停征，重建后恢复朝贡。';
-  return `${city.craft} · 日产 ${Campaign.stockText(key,n)}` +
-    (row?.level ? ` · 库存 ${row.stock}/${n*4}${row.level === 2 ? ' · 自动送仓' : ' · 到城提货'}` : ' · 待复产');
+function goods(id,row) {
+  const city = Campaign.CITIES[id];
+  if (row.mode === 'raze') return '废墟停征，重建后恢复朝贡。';
+  const [key,n] = Town.output(id,row,city.supply);
+  const name = row.office.active ? Town.CITIES[id].districts[row.office.active-1].name : city.craft;
+  const title = name + ' · 日产 ' + Campaign.stockText(key,n);
+  if (!row.level) return title + ' · 待复产';
+  const store = Town.inventory(id,row,city.supply);
+  const current = store.find(a => a[0] === key)?.[1] || 0;
+  const others = store.filter(a => a[0] !== key).map(a => ' · 旧货 ' + Campaign.stockText(...a));
+  return title + ' · 库存 ' + current + '/' + n * Town.storageDays(row) + others.join('') +
+    (row.level === 2 ? ' · 自动送仓' : ' · 到城提货');
 }
 function action(game, sw, row) {
   const div = el('div','siege-city-choices');
@@ -200,7 +222,7 @@ export function renderCampaign(game) {
   const backText = sw.victoryClaimed ? '离城回宗' : '鸣金收兵';
   if (leave && leave.textContent.trim() !== backText) leave.textContent = backText;
   let detail = ribbon.querySelector('.siege-city-detail');
-  const key = [game.siegeBattleId, row?.mode, row?.level, row?.stock, hasSimulationAuthority(game)].join(':');
+  const key = [game.siegeBattleId, row?.mode, row?.level, row?.stock, hasSimulationAuthority(game), panelStamp(game,sw,row)].join(':');
   if (detail?.dataset.key !== key) {
     detail?.remove();
     detail = el('div','siege-city-detail');
@@ -218,10 +240,11 @@ export function renderCampaign(game) {
     detail.appendChild(route);
     if (row) {
       const next = Campaign.development(row);
-      const prompt = row.mode === 'pending' ? '可先搜城，离城后仍可重访裁决。' : goods(city,row);
+      const prompt = row.mode === 'pending' ? '可先搜城，离城后仍可重访裁决。' : goods(s.id,row);
       detail.appendChild(el('div','siege-city-note',prompt));
       if (next && hasSimulationAuthority(game)) detail.appendChild(el('div','siege-city-cost',Campaign.costText(next)));
       detail.appendChild(action(game,sw,row));
+      addTownPanel(game,sw,row,detail);
     } else detail.appendChild(el('div','siege-city-note',city.plan));
     ribbon.appendChild(detail);
   }
@@ -254,7 +277,7 @@ export function drawCityCard(game,sh,info,actions,button,rerender) {
   const next = Campaign.development(row);
   if (row) {
     info.appendChild(el('div','siege-city-note',`攻克于第 ${row.day || '未知'} 日 · 日税 ${sh.tax} · 金库 ${Campaign.unlockedVaults(row)}/3`));
-    info.appendChild(el('div','siege-city-note',goods(city,row)));
+    info.appendChild(el('div','siege-city-note',goods(sh.id,row)));
     if (next) info.appendChild(el('div','siege-city-cost',`${labels[next]}　${Campaign.costText(next)}`));
     else if (row.mode === 'pending') info.appendChild(el('div','siege-city-cost','入城后可收编，或拆毁城防回收物资。'));
   } else {
@@ -270,4 +293,5 @@ export function drawCityCard(game,sh,info,actions,button,rerender) {
   if (host && next) actions.appendChild(button(labels[next],'btn-secondary',() => {
     if (Campaign.manage(game,sh.id,next)) rerender();
   },{ title: Campaign.costText(next) }));
+  if (row) addTownCard(game,sh,row,info,actions,button,rerender);
 }

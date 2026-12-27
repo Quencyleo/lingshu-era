@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ITEMS, ECONOMY_CRAFTED_ITEMS } from '../js/config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,6 +108,17 @@ function buildPythonCoreJsTuple(modules, eol) {
     (row) => '    ' + row.map((m) => `"${m}"`).join(', ') + ','
   );
   return `CORE_JS_MODULES = (${eol}${rows.join(eol)}${eol})`;
+}
+
+// 客户端新增物品或合法的自产批次时，保存端也必须认识它们。
+function syncPythonIds(raw, name, keys, eol) {
+  const start = name + ' = frozenset((';
+  const pos = raw.indexOf(start);
+  const end = raw.indexOf(eol + '))', pos);
+  if (pos < 0 || pos !== raw.lastIndexOf(start) || end < 0) throw new Error('Missing ID table ' + name);
+  if (!keys.length || keys.some(id => !/^\w+$/.test(id))) throw new Error('Invalid IDs in ' + name);
+  const rows = chunkList(keys, 6).map(row => '    ' + row.map(id => JSON.stringify(id)).join(', ') + ',');
+  return raw.slice(0, pos) + start + eol + rows.join(eol) + raw.slice(end);
 }
 
 function buildPs1CompactCoreJs(modules, eol) {
@@ -199,11 +211,20 @@ export function syncAllTargets(options = {}) {
   if (!/CORE_JS_MODULES\s*=\s*\([\s\S]*?\)/.test(serverRaw)) {
     throw new Error('Could not locate CORE_JS_MODULES tuple in server.py');
   }
-  const nextServer = serverRaw.replace(
+  let nextServer = serverRaw.replace(
     /CORE_JS_MODULES\s*=\s*\([\s\S]*?\)/,
     buildPythonCoreJsTuple(modules, serverEol)
   ).replace(/("version": ")[0-9]+\.[0-9]+\.[0-9]+(",\s*\n\s*"coreJsCount")/, `$1${version}$2`);
-  applyOrCheck('server.py', serverRaw, nextServer, 'CORE_JS_MODULES drift');
+  const goods = Object.keys(ITEMS).filter(id => ITEMS[id].cat !== 'currency').sort();
+  nextServer = syncPythonIds(nextServer, '_VALID_NON_CURRENCY_ITEMS', goods, serverEol);
+  nextServer = syncPythonIds(nextServer, '_VALID_RECIPE_OUTPUT_ITEMS', ECONOMY_CRAFTED_ITEMS, serverEol);
+  // 联机礼物也先托管到主机，只有主机能发布掉落。两种房间后端使用同一权限表。
+  const worker = readUtf8('coop_worker/src/index.js');
+  const list = /const HOST_ONLY_ACTION_KINDS = new Set\(\[([\s\S]*?)\]\);/.exec(worker)?.[1];
+  if (!list || !/^([\s,]*'\w+'[\s,]*)+$/.test(list)) throw new Error('Invalid host action table');
+  const hostOnly = Array.from(list.matchAll(/'(\w+)'/g), m=>m[1]);
+  nextServer = syncPythonIds(nextServer, '_COOP_HOST_ONLY_KINDS', hostOnly, serverEol);
+  applyOrCheck('server.py', serverRaw, nextServer, 'module, economy or authority catalogue drift');
 
   // 3. desktop/package.json
   const pkgRaw = readUtf8('desktop/package.json');

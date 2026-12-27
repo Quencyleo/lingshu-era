@@ -2,12 +2,13 @@
 // Use recordProduction IN PLACE OF addItem, and consumeLedgerStock IN PLACE OF
 // subtracting stock. Only trusted harvest / recipe completion code sets source.
 // Network requests supply an offer ID or a shipping selection, never a payout.
-import { CROPS, ITEMS, RECIPES } from './config.js';
+import { CROPS, ITEMS, RECIPES, ECONOMY_CRAFTED_ITEMS } from './config.js';
+import { hasSimulationAuthority as host } from './coreRegistry.js';
 
 const PREMIUM = { normal: 100, silver: 135, gold: 175 };
 const SOURCES = ['farm', 'crafted', 'market', 'legacy'];
 const SEEDS = new Map(Object.entries(ITEMS).filter(([, v]) => v.crop).map(([k, v]) => [v.crop, k]));
-const OUTPUTS = new Set(RECIPES.flatMap(r => Object.keys(r.out || {})));
+const OUTPUTS = new Set(ECONOMY_CRAFTED_ITEMS);
 const ORDERS = {
   cook:     { title: '食堂·鲜灵稻', itemId: 'rice', quantity: 4, payout: 120 },
   alchemy:  { title: '丹房·上品九叶芝', itemId: 'lingzhi', quantity: 3, payout: 210, minQuality: 'silver' },
@@ -33,8 +34,6 @@ const fail = reason => ({ ok: false, reason });
 const dayOf = game => game.day ?? 1;
 const hourOf = game => game.timeOfDay ?? 8;
 const clock = (game, day = dayOf(game)) => (day - 1) * 24 + hourOf(game);
-const host = g => g && g.isHost !== false && !g._isCoopIsolatedWorld && !g._inCoopIsolatedWorld &&
-  (!g.multiplayer?.connected || g.multiplayer.isHost === true);
 
 export function createEconomyState() {
   return {

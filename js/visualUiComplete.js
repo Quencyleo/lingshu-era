@@ -1427,10 +1427,12 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
       <button type="button" class="btn-primary btn-gold btn-sm" id="vcRecruitWorkerBtn">招募农工门人 (60币)</button>
       <button type="button" class="btn-secondary btn-sm" id="vcRecruitGuardBtn">招募护山剑修 (90币)</button>
+      <button type="button" class="btn-secondary btn-sm" id="vcGoSectLivesBtn">门人心愿</button>
       <button type="button" class="btn-secondary btn-sm" id="vcGoWorkMatrixBtn">分工统筹</button>
       <button type="button" class="btn-secondary btn-sm" id="vcGoScheduleBtn">作息排班</button>
     </div>
   `;
+  topBar.querySelector('#vcGoSectLivesBtn')?.addEventListener('click', () => ui.openModal?.('colony', 'lives'));
   topBar.querySelector('#vcRecruitWorkerBtn')?.addEventListener('click', () => {
     if (getCredits(g) < 60) { g.toast?.('需要 60 灵石币方可招募门人！', 'warn'); return; }
     g.inv.credits = getCredits(g) - 60;

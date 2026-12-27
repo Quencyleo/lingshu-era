@@ -5,6 +5,7 @@
 // 4) 作物四大刚需用途矩阵（灵膳修炼倍率 / 炼丹破境灵草 / 工业灵油润滑 / 茶酒士气商贸）
 
 import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
+import { KITCHEN_MENU } from './kitchenCatalog.js';
 import * as World from './world.js';
 import { registerNetCommand } from './coreRegistry.js';
 import { ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
@@ -1030,6 +1031,7 @@ export function scaleCombatCultGain(game, enemy, rawCult) {
 // 4. 作物四大刚需用途矩阵（灵膳修炼 / 炼丹破境 / 工业灵油 / 茶酒商贸）
 // =========================================================================
 export const CROP_PURPOSE_META = Object.freeze({
+  sect_meal: Object.freeze({ id:'sect_meal', label:'伙房供餐', color:'#9ee4cb', desc:'入仓后由伙房按家常、守山或出征用途分发' }),
   cultivation_meal: Object.freeze({ id: 'cultivation_meal', label: '灵膳修炼', color: '#f59e0b', desc: '烹食后赋予长效修炼速度与采集效率倍率' }),
   breakthrough_herb: Object.freeze({ id: 'breakthrough_herb', label: '炼丹破境', color: '#38f9d7', desc: '炼制破境灵丹与回复真元的核心灵草' }),
   industrial_feed: Object.freeze({ id: 'industrial_feed', label: '工业织造', color: '#a78bfa', desc: '可提炼机械灵油(+30%自动化产速)与缝制储物袋' }),
@@ -1052,6 +1054,7 @@ const MEAL_CULT_BUFFS = Object.freeze({
 
 export function classifyItemPurpose(itemId) {
   if (!itemId) return null;
+  if (Object.hasOwn(KITCHEN_MENU,itemId)) return CROP_PURPOSE_META.sect_meal;
   if (BREAKTHROUGH_HERB_IDS.has(itemId)) return CROP_PURPOSE_META.breakthrough_herb;
   if (INDUSTRIAL_FEED_IDS.has(itemId)) return CROP_PURPOSE_META.industrial_feed;
   if (MEAL_CULT_BUFFS[itemId]) return CROP_PURPOSE_META.cultivation_meal;
@@ -1075,6 +1078,7 @@ export function classifyItemPurpose(itemId) {
 
 // 食用灵膳/熟食/丹茶时触发长效修炼+采伐倍率 Buff！
 export function applyMealCultBuff(game, itemId) {
+  if (Object.hasOwn(KITCHEN_MENU,itemId)) return null;
   const st = ensureCoreOverhaulState(game);
   const def = ITEMS[itemId];
   const preset = MEAL_CULT_BUFFS[itemId] || (

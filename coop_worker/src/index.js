@@ -110,6 +110,7 @@ const ALLOWED_ACTION_KINDS = new Set([
 
 const HOST_ONLY_ACTION_KINDS = new Set([
   'world_sync',
+  'coop_drop_spawn',
   'host_snapshot',
   'coop_rpc_ack',
   'coop_state_sync',

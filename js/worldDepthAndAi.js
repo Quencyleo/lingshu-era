@@ -2,6 +2,8 @@ import { frontierLocations } from './frontierSites.js';
 import * as SiegeView from './siegeView.js';
 import { renderAtlas, placeFacilities, orbitRoutes } from './fieldAtlas.js';
 import { getLandmarkSprite } from './landmarks.js';
+import { runningWorks, waterLanding, workAt, WORKS } from './wonderWorkshop.js';
+import { readout } from './wonderScene.js';
 // 《灵枢纪元：万象宗门》深度世界生态 · 七大三阶圣境奇观 · 天地轨深空浑天星枢仪
 // 严格遵循 Tier-0 叶子模块单向依赖契约：仅导入 config / world / coreRegistry / saveMigrator / starportIndustry
 // 零 Unicode 绘文字 · 零外部作品名 · 100% 确定性防越界防 NaN · 支持单机与联机权威命令及存档无损往返
@@ -555,7 +557,6 @@ export function ensureWorldDepthState(game) {
       compassTarget: null,
       _cropTickAcc: 0,
       _trialSeq: 1,
-      _appliedPowerKw: 0,
     };
   }
   const st = game.worldDepth;
@@ -629,18 +630,19 @@ export function getWonderPassiveModifiers(game) {
 
   const wid = game?.player?.weapon || 'default_weapon';
   const swordSoulStacks = clamp(Math.floor(Number(st.weaponSwordSouls?.[wid]) || 0), 0, 3);
-  const swordBaseBonus = WONDER_SANCTUARIES.sword_tomb.passive.weaponDamageBonus[tSword] || 0;
+  const works = runningWorks(game);
+  const swordBaseBonus = (WONDER_SANCTUARIES.sword_tomb.passive.weaponDamageBonus[tSword] || 0) + works.damage;
   const weaponDamageBonus = Number((swordBaseBonus + swordSoulStacks * 0.12).toFixed(4));
   const swordSoulCritBonus = Number((swordSoulStacks * 0.05).toFixed(4));
 
-  const cropGrowthBonus = WONDER_SANCTUARIES.peach_tree.passive.cropGrowthBonus[tPeach] || 0;
-  const colonistMoodBonus = WONDER_SANCTUARIES.peach_tree.passive.colonistMoodBonus[tPeach] || 0;
-  const maxQiBonus = WONDER_SANCTUARIES.jade_pavilion.passive.maxQiBonus[tJade] || 0;
-  const qiRegenBonus = WONDER_SANCTUARIES.jade_pavilion.passive.qiRegenBonus[tJade] || 0;
-  const cleanPowerKw = WONDER_SANCTUARIES.rail_overpass.passive.cleanPowerKw[tRail] || 0;
-  const machineSpeedBonus = WONDER_SANCTUARIES.rail_overpass.passive.machineSpeedBonus[tRail] || 0;
+  const cropGrowthBonus = (WONDER_SANCTUARIES.peach_tree.passive.cropGrowthBonus[tPeach] || 0) + works.crops;
+  const colonistMoodBonus = (WONDER_SANCTUARIES.peach_tree.passive.colonistMoodBonus[tPeach] || 0) + works.mood;
+  const maxQiBonus = (WONDER_SANCTUARIES.jade_pavilion.passive.maxQiBonus[tJade] || 0) + works.capacity;
+  const qiRegenBonus = (WONDER_SANCTUARIES.jade_pavilion.passive.qiRegenBonus[tJade] || 0) + works.qi;
+  const cleanPowerKw = (WONDER_SANCTUARIES.rail_overpass.passive.cleanPowerKw[tRail] || 0) + works.power;
+  const machineSpeedBonus = (WONDER_SANCTUARIES.rail_overpass.passive.machineSpeedBonus[tRail] || 0) + works.machine;
   const defenseHpShieldBonus = WONDER_SANCTUARIES.frost_monolith.passive.defenseHpShieldBonus[tFrost] || 0;
-  const smeltForgeSpeedBonus = WONDER_SANCTUARIES.volcano_forge.passive.smeltForgeSpeedBonus[tForge] || 0;
+  const smeltForgeSpeedBonus = (WONDER_SANCTUARIES.volcano_forge.passive.smeltForgeSpeedBonus[tForge] || 0) + works.smelt;
   const combatCultBonus = WONDER_SANCTUARIES.abyss_stele.passive.combatCultBonus[tAbyss] || 0;
   const bossDropQualityBonus = WONDER_SANCTUARIES.abyss_stele.passive.bossDropQualityBonus[tAbyss] || 0;
 
@@ -2278,24 +2280,7 @@ function executeTriggerWonderRiteHost(game, landmarkId, actorId = null, payment 
       d.mood = clamp((Number(d.mood) || 75) + 18, 0, 100);
     }
   } else if (landmarkId === 'jade_pavilion') {
-    const sw = game.worlds?.surface;
-    let wateredTiles = 0;
-    const changes = [];
-    if (sw && typeof World.forEachTilledTile === 'function') {
-      World.forEachTilledTile(sw, (tile) => {
-        if (!tile) return;
-        tile.tilled = true;
-        tile.watered = true;
-        tile.moisture = Math.max(Number(tile.moisture) || 0, 0.85);
-        if (tile.crop) tile.crop.dryStress = 0;
-        World.markTileDirty?.(sw, tile);
-        World.syncCropIndexForTile?.(sw, tile);
-        if (game.multiplayer?.connected) changes.push({ tx: tile.x, ty: tile.y, tile, layer: 'surface' });
-        wateredTiles += 1;
-      });
-    }
-    if (changes.length) game.notifyTileMutation?.(changes, { layer: 'surface' });
-    details.wateredTiles = wateredTiles;
+    details.wateredTiles = waterLanding(game);
   } else if (landmarkId === 'frost_monolith') {
     if (game.sectFormation && typeof game.sectFormation === 'object' && Number.isFinite(game.sectFormation.maxShield)) {
       game.sectFormation.shield = Math.min(
@@ -2495,19 +2480,7 @@ export function updateWonderSanctuaries(game, dt) {
   const mods = getWonderPassiveModifiers(game);
   syncLegacyWonderFlags(game);
 
-  // 1) 清洁电网功率无漂移增量同步
-  if (game.power && typeof game.power === 'object') {
-    const prevKw = Number(st._appliedPowerKw) || 0;
-    const nextKw = mods.cleanPowerKw;
-    game.power.wonderCleanKw = nextKw;
-    if (Number.isFinite(game.power.gen) && prevKw !== nextKw) {
-      game.power.gen = Math.max(0, game.power.gen - prevKw + nextKw);
-      game.power.surplus = (game.power.gen || 0) - (game.power.use || 0);
-      st._appliedPowerKw = nextKw;
-    }
-  }
-
-  // 2) 碧玉灵泉仙亭被动回灵 + 甘霖科研增速 + 蟠桃盛会修炼灵韵
+  // 发电与用电比由工厂电网统一重算，独立增减会在同一帧重复计入。
   const p = game.player;
   if (p && safeDt > 0) {
     if (mods.qiRegenBonus > 0 && Number.isFinite(p.qi)) {
@@ -2587,94 +2560,12 @@ export function updateWonderSanctuaries(game, dt) {
   return mods;
 }
 
-/**
- * 在表世界已修缮的奇观周围绘制多环金玉灵脉阵基、I/II/III 阶悬浮符文石柱与秘仪就绪光标
- */
-export function renderWonderSanctuaryOverlay(ctx, game) {
-  if (!ctx || !game || (game.activeLayer && game.activeLayer !== 'surface')) return;
-  const st = game.worldDepth;
-  if (!st) return;
-  const elapsed = Number(game.elapsed) || 0;
-  const p = game.player;
-
+// 设备与阵枢铭牌随实景建筑绘制，此层只给近处玩家留下当前作业或秘仪状态。
+export function renderWonderSanctuaryOverlay(ctx,game,camera=null) {
+  if (!ctx || !game || (game.activeLayer && game.activeLayer!=='surface')) return;
   ctx.save();
-  for (const id of WONDER_ORDER) {
-    const tier = st.tiers[id] || 0;
-    if (tier < 1) continue;
-    const rec = findLandmarkRecord(game, id);
-    if (!rec) continue;
-    const { def, x, y } = rec;
-    const cx = Math.round(x);
-    const cy = Math.round(y + 10);
-    const riteReady = (Number(st.riteCooldowns[id]) || 0) <= 0.05;
-    const riteActive = (Number(st.activeRites[id]) || 0) > 0;
-
-    // 1) 多环金玉灵脉阵基台 (Tier 1..3 对应 1..3 重旋转阵环)
-    for (let ring = 1; ring <= tier; ring++) {
-      const rx = 42 + ring * 13;
-      const ry = 20 + ring * 6;
-      const rot = elapsed * (ring % 2 === 1 ? 0.55 : -0.42) + ring;
-      ctx.strokeStyle = ring === tier
-        ? (riteActive ? '#fde047' : def.color)
-        : 'rgba(233, 196, 106, 0.45)';
-      ctx.lineWidth = ring === tier ? 1.8 : 1.1;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 环上旋转像素阵眼符点
-      const nodes = 4 + ring * 2;
-      ctx.fillStyle = ring % 2 === 1 ? '#facc15' : '#38f9d7';
-      for (let k = 0; k < nodes; k++) {
-        const a = rot + (k / nodes) * Math.PI * 2;
-        const nx = Math.round(cx + Math.cos(a) * rx);
-        const ny = Math.round(cy + Math.sin(a) * ry);
-        ctx.fillRect(nx - 1, ny - 1, 3, 3);
-      }
-    }
-
-    // 2) Tier I / II / III 悬浮符文玉柱
-    const pillarAngles = tier === 1
-      ? [-Math.PI * 0.5]
-      : tier === 2
-        ? [-Math.PI * 0.78, -Math.PI * 0.22]
-        : [-Math.PI * 0.84, -Math.PI * 0.5, -Math.PI * 0.16];
-    for (let idx = 0; idx < pillarAngles.length; idx++) {
-      const a = pillarAngles[idx];
-      const bob = Math.sin(elapsed * 2.6 + idx * 1.7) * 3;
-      const px = Math.round(cx + Math.cos(a) * 58);
-      const py = Math.round(cy + Math.sin(a) * 28 - 22 + bob);
-      // 柱影
-      ctx.fillStyle = 'rgba(8, 12, 20, 0.45)';
-      ctx.fillRect(px - 3, Math.round(cy + Math.sin(a) * 28), 6, 2);
-      // 玉石碑柱体
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(px - 4, py - 9, 8, 18);
-      ctx.fillStyle = def.color;
-      ctx.fillRect(px - 3, py - 8, 6, 16);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(px - 1, py - 5, 2, 10);
-    }
-
-    // 3) 秘仪就绪光标与近距灵脉铭牌
-    const nearPlayer = p && Number.isFinite(p.x) && Math.hypot(p.x - x, p.y - y) <= 165;
-    if (riteReady || riteActive || nearPlayer) {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.0);
-      const tagY = Math.round(y - 72 - pulse * 2);
-      const statusTxt = riteActive
-        ? `[${ROMAN_TIERS[tier]}阶圣境 · 秘仪加持中]`
-        : riteReady
-          ? `[${ROMAN_TIERS[tier]}阶灵脉枢 · ${def.rite.name}就绪]`
-          : `[${ROMAN_TIERS[tier]}阶灵脉枢 · 回充 ${Math.ceil(st.riteCooldowns[id])}s]`;
-      drawPixelPlaque(
-        ctx,
-        cx,
-        tagY,
-        statusTxt,
-        riteReady ? '#facc15' : def.color,
-        riteReady ? '#fef08a' : '#e2e8f0'
-      );
-    }
+  for (const lm of game.worlds?.surface?.landmarks||[]) {
+    if (lm && WONDER_ORDER.includes(lm.id)) readout(ctx,game,lm,WONDER_SANCTUARIES[lm.id],camera);
   }
   ctx.restore();
 }
@@ -3203,6 +3094,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const trackCompassTo = (targetMeta) => {
     targetMeta.x = (targetMeta.tx + .5) * TILE_SIZE;
     targetMeta.y = (targetMeta.ty + .5) * TILE_SIZE;
+    g._trailBearing = null;
     st.compassTarget = targetMeta;
     g.astrolabeCompassTarget = targetMeta;
     ui._trackedSpecies = null;
@@ -3231,13 +3123,18 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   } else if (sel.kind === 'wonder') {
     const w = getWonderSanctuarySummary(g, sel.id) || planetary.wonders[0];
     if (w) {
+      const shop = workAt(g,w.id);
+      const progress = shop.board ? '第'+shop.board.rank+'段校准中，已走'+shop.board.moves+'步'
+        : shop.grade ? shop.line.name+' · '+shop.line.perk+' · 产能 '+shop.stock+'/'+shop.grade+' 批'
+        : '到石阶按 F 开工，初修免料';
       infoBox.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <b style="font-size:14px;color:${w.color};">${escHtml(w.name)} · ${escHtml(w.sanctuaryTitle)}</b>
           <span class="ls-astro-tag">${w.tier >= 1 ? `${w.tierRoman}阶圣境 (${escHtml(w.currentTierTitle)})` : '0阶荒古遗迹 (待修缮)'}</span>
           <span style="font-size:11.5px;color:#94a3b8;">${escHtml(w.biomeLabel)} · ${escHtml(w.compassText)}</span>
         </div>
-        <div style="font-size:12px;color:#e2e8f0;">常驻灵脉增益：<span style="color:#7de8d2;">${escHtml(w.passiveSummary)}</span></div>
+        <div style="font-size:12px;color:#e2e8f0;">${w.tier ? '常驻灵脉增益' : '初阶可得'} <span style="color:#7de8d2;">${escHtml(w.passiveSummary)}</span></div>
+        <div style="font-size:12px;color:#ffdfa8;">${escHtml(WORKS[w.id].name)} · ${escHtml(progress)}</div>
         <div style="font-size:11.5px;color:#cbd5e1;">主动奇观秘仪【<b style="color:#fde68a;">${escHtml(w.riteName)}</b>】（180秒冷却）：${escHtml(w.riteDesc)}</div>
       `;
 
@@ -3358,6 +3255,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       </div>
     `;
 
+    StarportIndustry.mountFlightWorkshop?.(g, infoBox, zn.id);
     actBox.appendChild(mkBtn(
       hasShipAccess ? (zn.id === 'trade_starport' && !fleetSummary.totalShips ? '搭乘商盟接驳船' : '率领编队出征深空') : '需造舰或购入一艘星舰',
       hasShipAccess ? 'btn-primary' : 'btn-secondary',

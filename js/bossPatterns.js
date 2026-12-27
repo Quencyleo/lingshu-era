@@ -5,6 +5,17 @@
 
 import { TILE_SIZE, ENEMY_TYPES } from './config.js';
 import * as World from './world.js';
+import { registerBuff, applyEntityBuff, hasSimulationAuthority } from './coreRegistry.js';
+import { withinStrike } from './duel.js';
+
+registerBuff('duel_frost', {
+  name:'凝霜', category:'debuff', defaultDuration:2.4, maxStacks:1,
+  modifiers:{ speedMult:0.78 }, source:'bossPatterns',
+});
+registerBuff('duel_scorch', {
+  name:'灼息', category:'debuff', defaultDuration:2.6, maxStacks:1,
+  modifiers:{ qiRegenBonus:-3 }, source:'bossPatterns',
+});
 
 export const BOSS_STAGGER_DAMAGE_MULT = 1.5;
 export const BOSS_STAGGER_DURATION = 2.5;
@@ -219,9 +230,86 @@ const HERITAGE = Object.freeze({
     cone_breath:{label:'熔流横扫',range:228,halfAngle:0.8},slam_circle:{label:'炽热裂谷',radius:140},ring_barrage:{label:'迸裂火山',count:16,gapCount:3} }),
 });
 
+// 二阶段追招由前一招、相对位置和朝向决定。先给出新预警，再结算一次，不递归。
+const LINKS = Object.freeze({
+  boss_bronze: {
+    from:'cone_breath', to:'line_charge', far:105, wind:0.76, label:'逐火冲',
+    hint:'二阶段吐息后，远离它会引出冲锋。沿侧面贴近，或让它撞向岩壁。',
+  },
+  boss_deerclops: {
+    from:'cone_breath', to:'cone_breath', turn:Math.PI, wind:0.66, label:'回首凝霜',
+    hint:'二阶段朝正后方再吐一次冰雾。绕向两侧，别停在它背后。',
+  },
+  boss_lord: {
+    from:'slam_circle', to:'cone_breath', near:142, arc:1.18, reach:156, wind:0.68, label:'近身回刀',
+    hint:'二阶段震地后会回刀横扫近身敌人。远离一步，或绕到刀锋背后。',
+  },
+  boss_crystal_dragon: {
+    from:'cone_breath', to:'ring_barrage', wind:0.64, label:'碎晶散射',
+    hint:'二阶段吐息后散射碎晶。沿青色箭头远离龙首，穿过弹幕缺口。',
+  },
+  boss_cosmic_deity: {
+    from:'cone_breath', to:'slam_circle', radius:76, wind:0.78, label:'追星坠',
+    hint:'二阶段光扇收束时锁定新落点。绕开扇面后继续走，不要折返。',
+  },
+  guardian_frost_stag: {
+    from:'cone_breath', to:'line_charge', near:180, wind:0.72, label:'近角反挑',
+    hint:'二阶段贴近吐息会引来长距离反冲。横移避开窄道，等它力竭。',
+  },
+  guardian_furnace_rhino: {
+    from:'slam_circle', to:'line_charge', wind:0.88, label:'踏火猛进',
+    hint:'二阶段踏地后接宽角冲撞。先步行脱圈，再留一段冲刺横穿角锋。',
+  },
+  guardian_hundred_eye: {
+    from:'cone_breath', to:'cone_breath', wind:0.56, arc:0.19, reach:348, label:'锁瞳追光',
+    hint:'二阶段凝视结束时会重新瞄准，第二束更窄更远。连续横移甩开照射。',
+  },
+  guardian_spring_salamander: {
+    from:'cone_breath', to:'slam_circle', self:true, near:122, radius:104, wind:0.80, label:'护身涌泉',
+    hint:'二阶段喷涌后，近身会激起以它为中心的泉圈。向外走，圈外可安全追射。',
+  },
+  forgotten_beast: {
+    from:'slam_circle', to:'slam_circle', self:true, radius:128, wind:0.92, label:'回声护巢',
+    hint:'二阶段落锤后余震会回到巨兽脚下。向外撤出两圈交叠处。',
+  },
+  titan_mountain_ape: {
+    from:'slam_circle', to:'ring_barrage', wind:0.74, label:'飞石震散',
+    hint:'二阶段坠拳后石块向外迸射。避开拳印，在青色箭头一侧接近。',
+  },
+  titan_sea_leviathan: {
+    from:'cone_breath', to:'cone_breath', turn:1.1, wind:0.68, arc:0.55, reach:292, label:'回卷潮',
+    hint:'二阶段寒流会顺时针卷过相邻扇区。逆时针移动就能连续避开。',
+  },
+  titan_magma_colossus: {
+    from:'cone_breath', to:'slam_circle', oldAim:true, radius:82, wind:0.78, label:'余烬喷发',
+    hint:'二阶段横扫后，最初瞄准的位置还会喷火。保持移动，不要冲回原点。',
+  },
+});
+
+const PROFILES = Object.freeze(Object.fromEntries(
+  Object.entries({ ...BOSS_PATTERN_CONFIGS, ...HERITAGE }).map(([id,profile]) => [
+    id, Object.freeze({ ...profile, hint:LINKS[id]?.hint, link:Object.freeze(LINKS[id] || {}) }),
+  ]),
+));
+
 export function encounterPattern(id) {
-  return Object.hasOwn(HERITAGE,id) ? HERITAGE[id]
-    : Object.hasOwn(BOSS_PATTERN_CONFIGS,id) ? BOSS_PATTERN_CONFIGS[id] : null;
+  return Object.hasOwn(PROFILES,id) ? PROFILES[id] : null;
+}
+
+function followUp(game,boss,target,st,cfg,prior) {
+  const link = cfg.link;
+  if (st.phase < 2 || prior.followUp || link?.from !== prior.kind || !(target?.hp > 0) || target.downed) return false;
+  const dist = Math.hypot(target.x-boss.x,target.y-boss.y);
+  if (dist > 460 || dist < (link.far || 0) || dist > (link.near || Infinity)) return false;
+  let aim = target;
+  if (link.self) aim = boss;
+  else if (link.oldAim) aim = { x:prior.aimX ?? target.x, y:prior.aimY ?? target.y };
+  else if (link.turn) {
+    const angle = prior.angle + link.turn;
+    aim = { x:boss.x+Math.cos(angle)*120, y:boss.y+Math.sin(angle)*120 };
+  }
+  _startPattern(game,boss,aim,st,cfg,link.to,link);
+  return true;
 }
 
 function _getConfigForBoss(boss) {
@@ -269,32 +357,43 @@ function _isSolidChargeBlocker(world, tx, ty) {
   return false;
 }
 
-function _applyDamageToTarget(game, boss, target, rawDmg, status = null, knockback = 180) {
-  if (!target || Number(target.hp ?? 0) <= 0) return 0;
-  if (target === game?.player && game?._devGodMode) return 0;
-
+function _applyDamageToTarget(game,boss,target,rawDmg,status,knockback,opts) {
+  if (!target || !(target.hp > 0) || target.downed) return 0;
+  if (target === game.player && (game._devGodMode || target.invuln > 0 || target.dashInvuln > 0)) return 0;
+  const before = target.hp;
   const dmg = Math.max(1, Math.round(Number(rawDmg) || 10));
-  if (target === game?.player && typeof game?.damagePlayer === 'function') {
-    game.damagePlayer(dmg, { source: boss, element: status || 'boss' });
+  if (opts.hit) {
+    opts.hit(target,dmg,boss);
+  } else if (target === game.player && typeof game.damagePlayer === 'function') {
+    game.damagePlayer(dmg,{source:boss, element:status || 'boss'});
   } else {
-    target.hp = Math.max(0, Number(target.hp || 0) - dmg);
+    target.hp = Math.max(0,before-dmg);
     target.hitFlash = 0.22;
   }
+  // 阵盾或护体完全吸收时，击退、异常和冲锋命中都不成立。
+  const lost = before - target.hp;
+  if (!(lost > 0)) return 0;
+  if (target.hp <= 0 || target.downed) return lost;
+  if (knockback > 0 && Number.isFinite(target.x) && Number.isFinite(boss.x)) {
+    const dx = target.x - boss.x, dy = target.y - boss.y;
+    const len = Math.hypot(dx,dy) || 1;
+    target.kbVx = (dx/len)*knockback;
+    target.kbVy = (dy/len)*knockback;
+  }
+  if (target === game.player && (status === 'frost' || status === 'burn')) {
+    const frost = status === 'frost';
+    applyEntityBuff(game,target,frost ? 'duel_frost' : 'duel_scorch');
+    game.spawnFloat?.(target.x,target.y-34,frost ? '凝霜 · 步速降低' : '灼息 · 回气减缓',frost ? '#a7e5fa' : '#ffb87c');
+  }
+  return lost;
+}
 
-  // 击退与元素异常（冰缓 / 灼烧）
-  if (knockback > 0 && Number.isFinite(target.x) && Number.isFinite(boss?.x)) {
-    const dx = target.x - boss.x;
-    const dy = target.y - boss.y;
-    const len = Math.hypot(dx, dy) || 1;
-    target.kbVx = (Number(target.kbVx) || 0) + (dx / len) * knockback;
-    target.kbVy = (Number(target.kbVy) || 0) + (dy / len) * knockback;
+function hitArea(game,boss,target,part,dmg,status,push,opts) {
+  let dealt = 0;
+  for (const victim of opts.victims?.(target) || [target]) {
+    if (withinStrike(part,victim)) dealt += _applyDamageToTarget(game,boss,victim,dmg,status,push,opts);
   }
-  if (status === 'frost') {
-    target.frostSlowTimer = Math.max(Number(target.frostSlowTimer) || 0, 2.4);
-  } else if (status === 'burn') {
-    target.burnTimer = Math.max(Number(target.burnTimer) || 0, 2.6);
-  }
-  return dmg;
+  return dealt;
 }
 
 /**
@@ -360,7 +459,7 @@ export function getBossDamageMultiplier(boss) {
 }
 
 function _enterBossStagger(game, boss, st, reason = 'charge_stagger') {
-  const dur = BOSS_STAGGER_DURATION;
+  const dur = reason === 'interrupt' ? 1.15 : BOSS_STAGGER_DURATION;
   st.state = 'staggered';
   st.staggerTimer = dur;
   st.activeMove = null;
@@ -372,7 +471,7 @@ function _enterBossStagger(game, boss, st, reason = 'charge_stagger') {
   boss.stunTimer = Math.max(Number(boss.stunTimer) || 0, dur);
   boss.state = '破防眩晕';
 
-  const msg = reason === 'wall_impact' ? '撞岩破防 1.5×' : '力竭破防 1.5×';
+  const msg = reason === 'interrupt' ? '截招破防' : reason === 'wall_impact' ? '撞岩破防 1.5×' : '力竭破防 1.5×';
   game?.addScreenShake?.(reason === 'wall_impact' ? 9.0 : 5.5);
   game?.effects?.push?.({
     type: 'shockwave',
@@ -386,6 +485,17 @@ function _enterBossStagger(game, boss, st, reason = 'charge_stagger') {
   game?.spawnParticles?.(boss.x, boss.y, '#e0a038', 18);
   game?.spawnFloat?.(boss.x, boss.y - 36, msg, '#fde68a');
   game?.audio?.play?.('crit_crunch');
+}
+
+// 每次成功截招后，首领下一招稳住架势，避免连续锁死。引它撞墙仍享受长破防。
+export function interruptBossCast(game,boss) {
+  const st = boss?.bossPattern;
+  if (!hasSimulationAuthority(game) || st?.state !== 'windup' || !st.activeMove) return false;
+  st.bracedUntil = st.totalPatternsExecuted + 2;
+  st.barrageWavesLeft = 0;
+  st.echoSlam = null;
+  _enterBossStagger(game,boss,st,'interrupt');
+  return true;
 }
 
 function _triggerPhase2Transition(game, boss, st, cfg) {
@@ -501,14 +611,20 @@ function _emitRingBarrageWave(game, boss, cfg, spec, baseAngle, isPhase2) {
   return emitted;
 }
 
-function _startPattern(game, boss, target, st, cfg, kind) {
+function _startPattern(game, boss, target, st, cfg, kind, link = null) {
   const isP2 = st.phase >= 2;
-  const spec = cfg.moves[kind] || cfg.moves.slam_circle;
+  const base = cfg.moves[kind] || cfg.moves.slam_circle;
+  const spec = link ? {
+    ...base, p2Echo:false, p2Waves:1, p2Windup:link.wind, label:link.label,
+    radius:link.radius || base.radius, range:link.reach || base.range, halfAngle:link.arc || base.halfAngle,
+    dmgMult:(base.dmgMult || 1)*0.78,
+  } : base;
   const windup = isP2 ? (spec.p2Windup || spec.windup * 0.86) : spec.windup;
   const ang = Math.atan2((target.y || 0) - (boss.y || 0), (target.x || 0) - (boss.x || 0));
   const layer = boss.layer || game?.activeLayer || 'surface';
   const tgId = `bpat_${_telegraphSeq++}`;
 
+  boss.facing = ang;
   st.lastPattern = kind;
   st.state = 'windup';
   st.totalPatternsExecuted += 1;
@@ -541,7 +657,7 @@ function _startPattern(game, boss, target, st, cfg, kind) {
       suppressDisplacement: true,
       managedByBossPatterns: true,
     };
-    st.activeMove = { kind, x: sx, y: sy, radius: r, timer: windup, maxTimer: windup, spec };
+    st.activeMove = { kind, x: sx, y: sy, angle:ang, radius: r, timer: windup, maxTimer: windup, spec };
     st.telegraph = tg;
   } else if (kind === 'cone_breath') {
     const range = spec.range || 195;
@@ -615,6 +731,7 @@ function _startPattern(game, boss, target, st, cfg, kind) {
       length: len,
       width,
       speed: (spec.speed || 620) * (isP2 ? 1.12 : 1.0),
+      x: boss.x, y: boss.y,
       traveled: 0,
       hitTarget: false,
       timer: windup,
@@ -635,6 +752,7 @@ function _startPattern(game, boss, target, st, cfg, kind) {
       y: boss.y,
       radius: r,
       innerRadius: 34,
+      angle:ang, halfAngle:(spec.gapAngle || 0.72)/2, gapCount:spec.gapCount || 2,
       timer: windup,
       maxTimer: windup,
       element: cfg.element,
@@ -652,6 +770,11 @@ function _startPattern(game, boss, target, st, cfg, kind) {
     st.telegraph = tg;
   }
 
+  if (link) st.activeMove.followUp = true;
+  if (cfg.link?.oldAim && !link) {
+    st.activeMove.aimX = target.x;
+    st.activeMove.aimY = target.y;
+  }
   boss.state = spec.label || '蓄力大招';
   game?.spawnFloat?.(boss.x, boss.y - 34, spec.label || '蓄力预警', cfg.accentColor);
 }
@@ -664,6 +787,9 @@ function _startPattern(game, boss, target, st, cfg, kind) {
  * 返回结构化帧事件，便于 entities.js 决定是否跳过常规追踪位移。
  */
 export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
+  if (!hasSimulationAuthority(game)) {
+    return { handled:true, state:'remote', phase:boss?.phase || 1, staggered:false, invulnerable:false, damageDealt:0, event:null };
+  }
   if (!boss || Number(boss.hp ?? 0) <= 0) {
     return { handled: false, state: 'dead', phase: 1, staggered: false, invulnerable: false, damageDealt: 0, event: null };
   }
@@ -735,9 +861,7 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
     if (st.echoSlam.timer <= 0) {
       const es = st.echoSlam;
       st.echoSlam = null;
-      if (target && Math.hypot((target.x || 0) - es.x, (target.y || 0) - es.y) <= es.radius + 14) {
-        damageDealt += _applyDamageToTarget(game, boss, target, es.dmg, es.status, 170);
-      }
+      damageDealt += hitArea(game,boss,target,es.telegraph,es.dmg,es.status,170,opts);
       game?.effects?.push?.({ type: 'shockwave', x: es.x, y: es.y, radius: es.radius, life: 0.42, maxLife: 0.42, color: cfg.color });
       game?.addScreenShake?.(6.5);
     }
@@ -745,40 +869,44 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
 
   if (st.barrageWavesLeft > 0) {
     st.barrageWaveCd -= safeDt;
+    if (st.telegraph) st.telegraph.timer = Math.max(0,st.barrageWaveCd);
     if (st.barrageWaveCd <= 0) {
       st.barrageWavesLeft -= 1;
       st.barrageAngleOffset += 0.34;
       _emitRingBarrageWave(game, boss, cfg, cfg.moves.ring_barrage, st.barrageAngleOffset, st.phase >= 2);
       st.barrageWaveCd = 0.36;
+      if (st.telegraph && st.barrageWavesLeft > 0) {
+        st.telegraph.timer = st.barrageWaveCd;
+        st.telegraph.angle = st.barrageAngleOffset+0.34;
+      } else st.telegraph = null;
     }
+  }
+  // 余震与连环弹有独立预警，期间不追人或穿插无预兆的贴身普攻。
+  if (st.barrageWavesLeft > 0 || st.echoSlam) {
+    return {handled:true,state:'recover',phase:st.phase,staggered:false,invulnerable:false,damageDealt,event:null};
   }
 
   // 5) 蓄力预警阶段 (windup)
   if (st.state === 'windup' && st.activeMove) {
     const mv = st.activeMove;
     mv.timer = Math.max(0, mv.timer - safeDt);
-    if (st.telegraph) {
-      st.telegraph.timer = mv.timer;
-      if (mv.kind === 'cone_breath' || mv.kind === 'ring_barrage') {
-        st.telegraph.x = boss.x;
-        st.telegraph.y = boss.y;
-      }
-    }
+    if (st.telegraph) st.telegraph.timer = mv.timer;
 
     if (mv.timer <= 0) {
+      const hitZone = st.telegraph;
       st.telegraph = null;
+      opts.strike?.(boss,mv.angle ?? mv.baseAngle ?? boss.facing ?? 0);
+      boss.atkCd = Math.max(0.56,boss.atkCd || 0);
       if (mv.kind === 'slam_circle') {
         const dmg = Math.round((Number(boss.dmg) || 36) * (mv.spec.dmgMult || 1.25));
-        if (target && Math.hypot((target.x || 0) - mv.x, (target.y || 0) - mv.y) <= mv.radius + 14) {
-          damageDealt += _applyDamageToTarget(game, boss, target, dmg, mv.spec.status || null, 220);
-        }
+        damageDealt += hitArea(game,boss,target,hitZone,dmg,mv.spec.status,220,opts);
         game?.effects?.push?.({ type: 'shockwave', x: mv.x, y: mv.y, radius: mv.radius, life: 0.48, maxLife: 0.48, color: cfg.color });
         game?.spawnParticles?.(mv.x, mv.y, cfg.color, 20);
         game?.addScreenShake?.(8.5);
         game?.audio?.play?.('boss_slam');
 
         // Phase 2 追加一处可躲避的偏移余震圈
-        if (st.phase >= 2 && mv.spec.p2Echo && target) {
+        if (st.phase >= 2 && mv.spec.p2Echo && target && cfg.link?.from !== mv.kind) {
           const ex = Number.isFinite(target.x) ? target.x : mv.x + 64;
           const ey = Number.isFinite(target.y) ? target.y : mv.y;
           const eWind = 0.72;
@@ -821,19 +949,11 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
         event = 'slam_detonated';
       } else if (mv.kind === 'cone_breath') {
         const dmg = Math.round((Number(boss.dmg) || 36) * (mv.spec.dmgMult || 1.2));
-        if (target) {
-          const dx = (target.x || 0) - boss.x;
-          const dy = (target.y || 0) - boss.y;
-          const dist = Math.hypot(dx, dy);
-          const angToT = Math.atan2(dy, dx);
-          if (dist <= mv.range + 12 && _normAngleDiff(angToT, mv.angle) <= mv.halfAngle + 0.06) {
-            damageDealt += _applyDamageToTarget(game, boss, target, dmg, mv.spec.status || null, 190);
-          }
-        }
+        damageDealt += hitArea(game,boss,target,hitZone,dmg,mv.spec.status,190,opts);
         game?.effects?.push?.({
           type: 'cone_blast',
-          x: boss.x,
-          y: boss.y,
+          x: mv.x,
+          y: mv.y,
           angle: mv.angle,
           halfAngle: mv.halfAngle,
           range: mv.range,
@@ -842,8 +962,8 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
           color: cfg.color,
         });
         game?.spawnParticles?.(
-          boss.x + Math.cos(mv.angle) * (mv.range * 0.45),
-          boss.y + Math.sin(mv.angle) * (mv.range * 0.45),
+          mv.x + Math.cos(mv.angle) * (mv.range * 0.45),
+          mv.y + Math.sin(mv.angle) * (mv.range * 0.45),
           cfg.color,
           20,
         );
@@ -866,12 +986,17 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
           st.barrageWavesLeft = (mv.spec.p2Waves || 2) - 1;
           st.barrageWaveCd = 0.36;
           st.barrageAngleOffset = mv.baseAngle;
+          st.telegraph = {
+            ...hitZone, id:'bpat_' + _telegraphSeq++, angle:mv.baseAngle+0.34, label:'回旋',
+            timer:st.barrageWaveCd, maxTimer:st.barrageWaveCd,
+          };
         }
         st.activeMove = null;
         st.state = 'idle';
         st.cooldown = st.phase >= 2 ? cfg.phase2Cooldown : cfg.phase1Cooldown;
         event = 'barrage_fired';
       }
+      if (st.state === 'idle' && followUp(game,boss,target,st,cfg,mv)) event = 'follow_up';
     }
 
     return {
@@ -892,6 +1017,10 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
     const totalStep = Math.min(mv.length - mv.traveled, mv.speed * safeDt);
     const substeps = Math.max(1, Math.min(12, Math.ceil(totalStep / 12)));
     const subDist = totalStep / substeps;
+    const victims = !mv.hitTarget ? (opts.victims?.(target) || [target]) : [];
+    // 老档中的冲锋仅保存了已行距离。
+    const originX = mv.x ?? boss.x - mv.traveled * mv.cos;
+    const originY = mv.y ?? boss.y - mv.traveled * mv.sin;
 
     let hitWall = false;
     for (let s = 0; s < substeps; s++) {
@@ -907,10 +1036,20 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
       boss.y = ny;
       mv.traveled += subDist;
 
-      if (!mv.hitTarget && target && Math.hypot((target.x || 0) - boss.x, (target.y || 0) - boss.y) <= (mv.width * 0.5 + 14)) {
-        mv.hitTarget = true;
+      // 扫过的线段严格裁在预警矩形内，端点无隐形外延。穿过无敌角色继续前冲。
+      for (const victim of victims) {
+        if (mv.hitTarget || !victim) continue;
+        const dx = victim.x - originX, dy = victim.y - originY;
+        const ahead = dx * mv.cos + dy * mv.sin;
+        if (ahead < mv.traveled - subDist - 1e-7 || ahead > mv.traveled + 1e-7
+          || Math.abs(dx * mv.sin - dy * mv.cos) > mv.width*0.5) continue;
         const dmg = Math.round((Number(boss.dmg) || 36) * (mv.spec.dmgMult || 1.32));
-        damageDealt += _applyDamageToTarget(game, boss, target, dmg, mv.spec.status || null, 280);
+        const lost = _applyDamageToTarget(game,boss,victim,dmg,mv.spec.status,280,opts);
+        if (lost > 0) {
+          damageDealt += lost;
+          mv.hitTarget = true;
+          break;
+        }
       }
     }
 
@@ -927,7 +1066,7 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
       };
     }
 
-    if (mv.traveled >= mv.length - 1) {
+    if (mv.traveled >= mv.length - 1e-7) {
       if (!mv.hitTarget) {
         // 玩家成功走位闪避空冲：Boss 收势不及进入 2.5s 破防眩晕窗口！
         _enterBossStagger(game, boss, st, 'missed_charge');

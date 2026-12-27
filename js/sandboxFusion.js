@@ -962,6 +962,7 @@ export function craftRecipe(game, recipeId, qty = 1) {
 
 // 玩家手开的膳食工单（包括暂停中的）优先，不另起隐形工单。只用剩余工位。
 function mealOrder(game, st) {
+  if (game.kitchen?.orders?.length) return null;
   if (!isStewarding(game) || game.activeLayer !== 'surface' || (game.inv?.spirit_meal || 0) >= 4) return null;
   if (st.bills.some(b => (b.recipeId === 'cook_meal' || b.recipeId === 'cook_fish_feast')
       && (b.mode === 'until' || b.remaining > 0))) return null;
@@ -1359,7 +1360,8 @@ export function onNewDayFusion(game) {
     st.freshness[id] = nextF;
     // 克制温和：仅当鲜度跌破 25 且存粮 > 3 时，转化 1~2 份为草木灰肥并把余粮鲜度拨回 68%
     if (nextF < 25 && stock > 3) {
-      const spoilQty = Math.min(2, stock - 2);
+      const spoilQty = Math.min(2, stock - 2, storedUnits(game,id));
+      if (spoilQty < 1) continue;
       const fert = spoilQty;
       const spent = FarmEconomy.exchangeStock(game, { [id]: spoilQty }, { fertilizer: fert });
       if (!spent.ok) continue;

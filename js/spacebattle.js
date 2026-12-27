@@ -16,6 +16,7 @@ import { shipArt } from './portArt.js';
 
 import { COMMAND_INSIGNIA, commandInsignia } from './insigniaArt.js';
 import { renderOrbitSky } from './orbitArt.js';
+import * as SpaceOps from './spaceOperations.js';
 import { storageRoom } from './coreOverhaul.js';
 import { getCharacterMapSprite } from './characterAppearance.js';
 import * as CosmosMod from './cosmos.js';
@@ -2065,6 +2066,32 @@ html body.space-battle-active #coopChatBar {
   backdrop-filter: blur(6px);
 }
 /* 顶部中央：泰坦母舰血盾巨条 */
+.sb-operation {
+  position:absolute; top:12px; left:288px; right:16px; margin:0 auto;
+  width:min(485px, calc(100vw - 304px)); box-sizing:border-box;
+  padding:7px 11px; display:flex; gap:10px; align-items:center; font-size:12px;
+}
+.sb-op-caption { flex:1; min-width:0; }
+.sb-op-caption > div:first-child { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.sb-op-caption span { font-size:11px; color:#afc3d7; }
+.sb-op-caption small { display:block; font-size:11px; line-height:1.4; }
+.sb-op-track { height:4px; margin:5px 0; background:#324555; overflow:hidden; }
+.sb-op-track i { display:block; height:100%; transform-origin:left; }
+.sb-operation button {
+  padding:8px 10px; border:1px solid currentColor; background:#172a3a;
+  font-family:inherit; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer;
+}
+.sb-operation button:disabled { opacity:.58; }
+.sb-operation button:is(:hover,:focus-visible) { background:#294253; }
+@media (max-width:720px) {
+  .sb-operation { left:282px; right:8px; width:auto; gap:5px; }
+  .sb-operation canvas { display:none !important; }
+  .sb-operation .sb-op-caption > div:first-child { display:block; }
+  .sb-op-caption span { display:block; }
+}
+@media (max-width:525px) {
+  .sb-operation { left:10px; top:184px; max-width:390px; }
+}
 .sb-boss-wrap {
   position: absolute;
   top: 12px;
@@ -2639,6 +2666,7 @@ function mountSpaceBattleHud(game, sb) {
       </button>
     </div>
   `;
+  SpaceOps.mountOperationHud(game,sb,root);
   document.body.appendChild(root);
 
   for (const key of Object.keys(COMMAND_INSIGNIA)) {
@@ -2844,24 +2872,7 @@ function syncHud(game, sb, force = false) {
   const bossWrapEl = document.getElementById('sbBossWrap');
   if (boss?.hiddenByZone) {
     if (bossWrapEl) bossWrapEl.style.display = 'none';
-    let zPill = document.getElementById('sbZoneStatusPill');
-    if (!zPill && h.bossName?.parentElement?.parentElement?.parentElement) {
-      zPill = document.createElement('div');
-      zPill.id = 'sbZoneStatusPill';
-      zPill.className = 'sb-panel';
-      zPill.style.cssText = 'position:absolute;top:12px;left:286px;right:16px;width:fit-content;max-width:calc(100vw - 308px);margin:0 auto;padding:6px 14px;font-size:12px;font-weight:700;color:#fef08a;border-color:rgba(56,249,215,0.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-      h.bossName.parentElement.parentElement.parentElement.appendChild(zPill);
-    }
-    if (zPill) {
-      if (sb.spaceZoneId === 'asteroid_belt') {
-        zPill.textContent = `矿带 · 剩余 ${sb.asteroids.length} 块  /  货舱 ${sb.cargoUsed} / ${sb.cargoCapacity}  /  H 返航`;
-      } else if (sb.spaceZoneId === 'derelict_graveyard') {
-        const rem = (sb.derelicts || []).filter(w => !w.salvaged).length;
-        zPill.textContent = `沉船 · 剩余 ${rem} 处  /  靠近牵引  /  货舱 ${sb.cargoUsed} / ${sb.cargoCapacity}  /  H 返航`;
-      } else {
-        zPill.textContent = '自由港  /  驶入星环交易与修复  /  H 返航';
-      }
-    }
+    SpaceOps.syncOperationHud(sb);
   } else if (bossWrapEl) {
     bossWrapEl.style.display = '';
   }
@@ -4250,10 +4261,14 @@ function setFleetOrder(game, sb, order) {
 // ============================================================================
 //  输入处理接口
 // ============================================================================
-export function handleSpaceBattleKeyDown(game, code) {
+export function handleSpaceBattleKeyDown(game, code, repeat = false) {
   if (!isSpaceBattleActive(game)) return false;
   const sb = game.spaceBattle;
 
+  if (code === 'KeyC' && sb.fieldOp) {
+    if (!repeat) SpaceOps.controlOperation(game);
+    return true;
+  }
   if (code === 'KeyH' && sb.boss?.hiddenByZone && !sb.defeatSeq) {
     endSpaceBattle(game, true);
     return true;
@@ -4449,6 +4464,7 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
     game.audio?.play?.('gong');
     const result = unloadSpaceCargo(game, sb, storageRoom(game), goods => game.unloadOrbitalFreight(goods));
     const report = ['返航 · ' + node.name];
+    if (sb.fieldOp?.report) report.push(sb.fieldOp.report);
     if (result.delivered) report.push('入仓 ' + result.delivered);
     if (result.loose) report.push('落点待搬 ' + result.loose);
     if (result.lost) report.push('战损 ' + result.lost);
@@ -5086,7 +5102,7 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   updateEnemyFleet(game, sb, dt);
 
   // 7. 更新巨型轨道戴森泰坦 Boss（若当前是非换皮实景空域如采矿带/残骸坟场/自由星港，则运行专属空域交互体！）
-  updateSpaceZoneObjects(game, sb, dt);
+  updateSpaceZoneObjects(game, sb, dt, damageFlagship);
   const isCoopGuest = isCoop && !sb.coop.isRunHost;
   if (!sb.boss?.hiddenByZone) {
     if (isCoopGuest) {
@@ -5246,6 +5262,7 @@ function pollSpaceBattleGamepad(game, sb, W, H) {
       endSpaceBattle(game, true);
     }
   } else {
+    if (justPressed(10) && sb.fieldOp) SpaceOps.controlOperation(game);
     if (justPressed(6) || justPressed(1)) triggerWarpDash(game, sb);          // LT / B -> 曲率瞬移
     if (justPressed(4) || justPressed(2)) triggerStarBeam(game, sb);          // LB / X -> [Q] 太初歼星主炮
     if (justPressed(5) || justPressed(3)) triggerDimensionalSwordDomain(game, sb); // RB / Y -> [E] 降维剑域
@@ -5762,6 +5779,8 @@ function updateFlagship(game, sb, dt) {
   if (k['KeyS'] || k['ArrowDown']) ay += 1;
   if (k['KeyA'] || k['ArrowLeft']) ax -= 1;
   if (k['KeyD'] || k['ArrowRight']) ax += 1;
+  const steering = SpaceOps.guidance(sb,Math.hypot(ax,ay)>0.05);
+  if (steering) { ax=steering.x; ay=steering.y; }
   const thrustMag = Math.hypot(ax, ay);
   const thrusting = thrustMag > 0.05;
   if (thrusting) {
@@ -5775,7 +5794,7 @@ function updateFlagship(game, sb, dt) {
   const damp = Math.exp(-2.65 * dt);
   f.vx *= damp;
   f.vy *= damp;
-  const maxSpd = (f.starBeam.state === 'firing' ? 240 : 380) * mobMult;
+  const maxSpd = Math.min(SpaceOps.operationSpeed(sb),(f.starBeam.state === 'firing' ? 240 : 380) * mobMult);
   const curSpd = Math.hypot(f.vx, f.vy);
   if (curSpd > maxSpd) {
     f.vx = (f.vx / curSpd) * maxSpd;
@@ -6341,6 +6360,7 @@ function updateEnemyFleet(game, sb, dt) {
       }
     }
 
+    if (en.convoyRaider) target=SpaceOps.courierTarget(sb) || target;
     const desiredDist = en.kind === 'cruiser' ? 350 : en.kind === 'corvette' ? 290 : 210;
     const angFromT = Math.atan2(en.y - target.y, en.x - target.x) + en.orbitDir * 0.65;
     const gx = target.x + Math.cos(angFromT) * desiredDist;
@@ -6871,6 +6891,7 @@ function updateProjectiles(game, sb, dt) {
         hit = true;
       }
       // 敌方弹幕命中友军战舰
+      if (!hit && sb.fieldOp && SpaceOps.hitCourier(sb,p)) hit=true;
       if (!hit) {
         for (let j = sb.allies.length - 1; j >= 0; j--) {
           const al = sb.allies[j];
@@ -7455,6 +7476,7 @@ export function renderSpaceBattle(ctx, canvas, game) {
   renderParticlesAndDebris(ctx, sb);
 
   renderSpaceZoneObjects(ctx, sb, game);
+  SpaceOps.renderOperation(ctx,sb);
 
   // 8. 已部署的护航舰与舰载机
   renderAlliedFleet(ctx, sb);
@@ -7489,6 +7511,7 @@ export function renderSpaceBattle(ctx, canvas, game) {
 
   // 16. 屏幕空间 HUD 辅助：泰坦离屏方位指针 + 深空战术小雷达 + 像素准星 + 受击红晕 + 超新星白金闪屏 + 凯旋横幅
   renderOffscreenBossIndicator(ctx, W, H, sb, camLeft, camTop);
+  SpaceOps.renderBearing(ctx,sb,camLeft,camTop,W,H);
   renderTacticalRadar(ctx, W, H, sb);
   renderCrosshair(ctx, sb);
   renderScreenPostFX(ctx, W, H, sb, game);
@@ -8654,6 +8677,7 @@ function renderTacticalRadar(ctx, W, H, sb) {
     ctx.fillRect(bx - 1, by - 1, 2, 2);
   }
   // 玩家旗舰青白定位点
+  SpaceOps.radarMark(ctx,sb,sx,sy);
   const fx = Math.round(sx(sb.flagship.x));
   const fy = Math.round(sy(sb.flagship.y));
   ctx.fillStyle = '#38f9d7';

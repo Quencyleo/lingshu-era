@@ -1,8 +1,10 @@
 // 九州战役。战场归当前战局，城籍、废墟和辎重账随世界保存。
-import { registerNetCommand, registerSyncChannel, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
+import { registerNetCommand, registerSyncChannel, dispatchNetCommand, hasSimulationAuthority, matchesGuestEscrow } from './coreRegistry.js';
+import * as Town from './cityStewardship.js';
+import { layQuarter } from './cityQuarter.js';
 import { registerModuleState } from './saveMigrator.js';
 import { INITIAL_SETTLEMENTS, TILE_SIZE, ITEMS } from './config.js';
-import { markTileDirty, isTileBlocked } from './world.js';
+import { markTileDirty, isTileBlocked, clearMountainRock } from './world.js';
 import { spendPersonalGoods, storageRoom } from './coreOverhaul.js';
 
 // 始终用城池 ID 查战役。归附后 faction 会改为 player，重访不应回落到同一座城。
@@ -62,7 +64,7 @@ const baseCity = id => INITIAL_SETTLEMENTS.find(s => s.id === id);
 const byId = (game, id) => game.settlements?.find(s => s.id === id);
 const owned = st => st && (st.faction === 'player' || st._capturedByPlayer);
 const validId = id => typeof id === 'string' && Object.hasOwn(CITIES, id);
-const timeDay = game => Math.max(1, game.day | 0);
+export const timeDay = game => Math.max(1, game.day | 0);
 const bound = (n, max) => Number.isSafeInteger(n) ? Math.max(0, Math.min(n, max)) : 0;
 const slot = (x, y) => y * 44 + x;
 const decode = (world, n) => world.tiles?.[Math.floor(n / 44)]?.[n % 44];
@@ -92,24 +94,26 @@ function normalize(st, raw) {
     : ['annex','raze'].includes(raw.mode) ? raw.mode : 'pending';
   const savedTax = bound(raw?.base, 1e6);
   const tax = bound(st.tax, 1e6);
+  const broken = Array.isArray(raw?.broken) ? [...new Set(raw.broken.filter(n =>
+    Number.isSafeInteger(n) && n >= 0 && n < 44 * 30))].slice(0, 256) : [];
+  const level = mode === 'annex' ? bound(raw?.level, 2) : 0;
   return {
-    mode,
+    mode, level, broken,
+    office: Town.normalizeOffice(st.id, mode === 'annex' ? raw?.office : null, level),
+    scar: Array.isArray(raw?.scar) ? broken.filter(n => raw.scar.includes(n)).slice(0,8) : [],
     base: savedTax || (mode === 'annex' ? Math.round(tax / 1.5) : tax) || baseCity(st.id).tax,
     day: bound(raw?.day || st.capturedDay, 1e8),
     paid: bound(raw?.paid, 1e8),
-    level: mode === 'annex' ? bound(raw?.level, 2) : 0,
     route: bound(raw?.route, 15),
-    stock: mode === 'annex' ? bound(raw?.stock, 72) : 0,
+    stock: level ? bound(raw?.stock, CITIES[st.id].supply[1] * 6) : 0,
     // 旧档无法追溯开过的箱子。补录城籍时不凭空重发攻城奖励。
     looted: legacy ? 7 : bound(raw.looted, 7),
-    broken: Array.isArray(raw?.broken) ? [...new Set(raw.broken.filter(n =>
-      Number.isSafeInteger(n) && n >= 0 && n < 44 * 30))].slice(0, 256) : [],
   };
 }
 
 function applyMode(st, row) {
   st.outpostMode = row.mode === 'raze' ? 'razed_ruin' : row.mode === 'annex' ? 'tribute_branch' : 'occupied';
-  st.tax = row.mode === 'raze' ? 0 : row.mode === 'annex' ? Math.round(row.base * 1.5) : row.base;
+  st.tax = row.mode === 'raze' ? 0 : row.mode === 'annex' ? Town.dailyTax(row) : row.base;
 }
 
 export function province(game, id) {
@@ -151,6 +155,7 @@ function changed(world, t) {
 function clearDefense(world, x, y) {
   const t = world.tiles[y]?.[x];
   if (!t?.building?.hostile) return;
+  world.operation?.stoodDown?.add(slot(x,y));
   t.building = null;
   changed(world, t);
 }
@@ -233,7 +238,8 @@ export function openCampaign(game, world) {
   for (const row of world.tiles) for (const t of row) {
     if (t.building?.hostile) defenses.push(slot(t.x, t.y));
   }
-  world.operation = { id: st.id, bits: 0, hold: 0, timer: 0, defenses, lordDown: false };
+  world.operation = { id: st.id, bits: 0, hold: 0, timer: 0, defenses, lordDown: false, stoodDown: new Set() };
+  layQuarter(world,isTileBlocked);
   return world.operation;
 }
 
@@ -341,7 +347,19 @@ export function waypoints(game) {
     VAULTS.forEach(([x,y], i) => {
       if (row && !(row.looted & (1 << i))) result.push([x, y, stockText(...city.cache[i]), 'vault', i]);
     });
-    if (row?.stock > 0) result.push([30, 12, '提取分舵货物', 'depot', 0]);
+    if (row?.mode === 'annex') {
+      if (row.stock > 0 || row.office.reserve > 0) result.push([30,12,'提取分舵货物','depot',0]);
+      const o = row.office;
+      if (Town.due(row,timeDay(game))) {
+        if (o.started) result.push(...Town.taskMarks(world,row));
+        else result.push([...Town.MEETING,Town.currentRequest(s.id,row).name + '的托付','help',0,o.seq]);
+      }
+      if (o.helped) Town.CITIES[s.id].districts.forEach((site,i) => {
+        const built = !!(o.built & (1 << i));
+        const title = o.active === (1 << i) ? '查看' : built ? '转产' : '筹建';
+        result.push([site.x,site.y,title + site.name,'district',i,o.seq]);
+      });
+    }
     return result;
   }
   const result = activeIndices(s).map(i => {
@@ -445,14 +463,25 @@ export function deploy(game, settlement) {
 export function tracking(game) {
   const p = game.player;
   if (!p) return null;
-  const wp = nearest(p, waypoints(game));
+  const options = waypoints(game);
+  let wp = nearest(p, options);
   if (!wp) return null;
-  const [x,y,label,kind,index] = wp;
+  if (game.worlds?.siege?.victoryClaimed && gap(p,wp[0],wp[1]) > 2.15) {
+    const world = game.worlds.siege;
+    const pinned = options.find(a => a[3] === world.cityTarget?.kind && a[4] === world.cityTarget.index);
+    const task = nearest(p,options.filter(a => a[3] === 'task' || a[3] === 'clear'));
+    const other = nearest(p,options.filter(a => a[3] !== 'district'));
+    // 工坊在无事时只保留现场交互，不用常驻箭头反复催促转产。
+    const need = options.find(a => a[3] === 'district' && !(province(game,world.operation.id).office.built & (1<<a[4])));
+    wp = pinned || task || other || need;
+    if (!wp) return null;
+  }
+  const [x,y,label,kind,index,seq] = wp;
   const distance = gap(p, x, y);
   const angle = Math.atan2(y + 0.5 - p.y / TILE_SIZE, x + 0.5 - p.x / TILE_SIZE);
   const heading = ['东','东南','南','西南','西','西北','北','东北'][(8 + Math.round(angle * 4 / Math.PI)) % 8];
-  return { x, y, label, kind, index, distance, heading,
-    interact: distance <= 2.15 && ['operate','vault','depot'].includes(kind) };
+  return { x, y, label, kind, index, seq, distance, heading,
+    interact: distance <= 2.15 && kind !== 'stand' && kind !== 'duel' };
 }
 
 // 首次战果与重访分开。入城只读取已结案的损毁坐标和账本，不再调用攻克或战利品流程。
@@ -461,9 +490,41 @@ export function rememberVictory(game, world, capture) {
   if (!op || world.victoryClaimed || !campaignWon(op) || !capture?.ok || !hasSimulationAuthority(game) || !owned(st)) return false;
   const ledger = game.siegeCampaign ??= {};
   const broken = op.defenses.filter(key => !decode(world, key)?.building);
-  ledger[st.id] = normalize(st, { day: timeDay(game), route: op.bits, broken, base: st.tax });
+  const scar = broken.filter(n => !op.stoodDown.has(n));
+  ledger[st.id] = normalize(st, { day: timeDay(game), route: op.bits, broken, scar, base: st.tax });
   applyMode(st, ledger[st.id]);
   return true;
+}
+
+// 重建只改临时攻城层。优先用本局被击毁、且从城内可达的工事缺口。
+function restoreStreets(world, row) {
+  if (row.mode !== 'annex') return;
+  if (row.scar.length && !world.repairPoint && !row.office.cleared) {
+    const reachable = new Set([slot(30,13)]);
+    for (const n of reachable) {
+      const x = n % 44, y = Math.floor(n/44);
+      for (const [a,b] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]) {
+        if (a < 0 || a >= 44 || b < 0 || b >= 30 || reachable.has(slot(a,b))) continue;
+        if (!isTileBlocked(world,a,b)) reachable.add(slot(a,b));
+      }
+    }
+    const hit = row.scar.find(n => reachable.has(n) && world.operation.defenses.includes(n));
+    world.repairPoint = hit === undefined ? [27,14] : [hit % 44, Math.floor(hit/44)];
+  }
+  if (!row.office.helped || world._restoredStreets) return;
+  const id = world.operation.id;
+  for (const [a,y,b] of Town.CITIES[id].crossing) {
+    for (let x = a; x <= b; x++) {
+      const t = world.tiles[y][x];
+      if (t.building && world.operation.defenses.includes(slot(x,y))) {
+        t.building = null;
+        changed(world,t);
+      }
+      clearMountainRock(t);
+      revealRoute(world,x,y,id === 'cybertianting' ? 'space_deck' : 'stone_floor');
+    }
+  }
+  world._restoredStreets = true;
 }
 
 export function restoreCity(game, world) {
@@ -503,6 +564,7 @@ export function restoreCity(game, world) {
   const pedestal = world.tiles[ty][tx];
   pedestal.building = { id: 'memorial_stele', dir: 1, hp: 500, maxHp: 500, hostile: false, isConquestBanner: true };
   changed(world, pedestal);
+  restoreStreets(world, row);
   game.tacticalBar?.update?.(game);
   return true;
 }
@@ -517,12 +579,139 @@ function cargo(game, drops, x, y, guest) {
 }
 const failure = reason => ({ ok: false, reason });
 
+function requestActor(game, ctx) {
+  const actor = ctx?.isRemoteGuest ? game.multiplayer?.remotePlayersById?.[ctx.actorId] : game.player;
+  return present(actor) && (!ctx?.isRemoteGuest || actor.layer === 'siege') ? actor : null;
+}
+
+function reached(game, input) {
+  const world = game.worlds?.siege;
+  if (!world?.operation || game.activeLayer !== 'siege' || input.run !== game.siegeBattleId ||
+      input.id !== world.operation.id || !world.victoryClaimed) return null;
+  return world;
+}
+
+// 先校验进度，再扣料。援助与跑腿共用同一份诉求，不会各记一次。
+function resolveRequest(game, world, row, patch, x, y) {
+  const id = world.operation.id;
+  const complete = patch.lastHelp != null;
+  const first = complete && !row.office.helped;
+  const resident = Town.currentRequest(id,row);
+  Object.assign(row.office, patch);
+  if (first) restoreStreets(world,row);
+  const line = first ? Town.CITIES[id].route + '已通' : complete ? resident.name + ' · 心愿已了'
+    : patch.cleared ? '断垣已清' : patch.started ? resident.name + ' · 托付于你' : resident.kind === 'relay'
+      ? '已取货，送往下一处' : resident.kind === 'lights' ? '灯阵已变' : '一处已修';
+  const cx = (x + 0.5) * TILE_SIZE, cy = (y + 0.5) * TILE_SIZE;
+  if (complete) {
+    const status = Town.stageText(row.office);
+    const extra = row.office.extra > 0 ? ' · 余 ' + row.office.extra + ' 班加产' : '';
+    game.addLog?.(`${world.settlement.name} · ${resident.name} 的托付已完成。街坊${status}${extra}。`, 'gold');
+    game.toast?.(line + ' · ' + status + extra, 'good');
+  }
+  game.spawnParticles?.(cx,cy,CITIES[id].color,complete ? 22 : 8);
+  game.spawnFloat?.(cx,cy-18,line,'#fce8aa');
+  game.audio?.play?.(complete ? 'gong' : 'click');
+  return { ok:true, complete };
+}
+
+function relief(game,input,ctx) {
+  const world = reached(game,input);
+  const actor = requestActor(game,ctx);
+  const row = world && province(game,input.id);
+  if (!row || !actor) return failure('not_here');
+  if (!(gap(actor,...Town.MEETING) <= 2.15)) return failure('far');
+  const patch = Town.advance(world,row,timeDay(game),'supply',0,input.seq);
+  if (!patch) return failure('inactive');
+  return { ok:true, items:Town.requestGoods(world,row), patch, world, row };
+}
+
+registerNetCommand('siege:relief', {
+  domain: 'siege', syncChannel: 'siege_campaign', rateLimitMs: 180,
+  validate(_game, input) {
+    return validId(input?.id) && Number.isInteger(input.seq) ? { ok:true } : failure('inactive');
+  },
+  prepareGuestEscrow(game,input,ctx) {
+    const check = relief(game,input,ctx);
+    return check.ok ? { ok:true, fieldCost:true, items:check.items } : check;
+  },
+  executeHost(game,input,ctx) {
+    if (!hasSimulationAuthority(game)) return failure('host_only');
+    const check = relief(game,input,ctx);
+    if (!check.ok) return check;
+    const { items, world, row, patch } = check;
+    if (ctx?.isRemoteGuest ? !matchesGuestEscrow(input,items) : !spendPersonalGoods(game,items)) {
+      return failure('insufficient_stock');
+    }
+    return resolveRequest(game,world,row,patch,...Town.MEETING);
+  },
+});
+
+export function sendGoods(game, id, seq) {
+  const result = dispatchNetCommand(game,'siege:relief',{ id, run: game.siegeBattleId, seq });
+  if (!result.ok) game.toast?.(messages[result.reason] || '请携带物资到居民身边。','warn');
+  return result;
+}
+
+function assignDistrict(game, input, ctx) {
+  if (!hasSimulationAuthority(game) || ctx?.isRemoteGuest) return failure('host_only');
+  const { id, index, seq, road } = input;
+  const row = province(game,id);
+  const day = timeDay(game);
+  const plan = Town.districtPlan(id,row,index,day);
+  if (!plan || row.office.seq !== seq || input.day !== day) return failure('inactive');
+  if (plan.reason) return failure(plan.reason);
+  const actor = requestActor(game,ctx);
+  if (!actor) return failure('not_here');
+  const { site } = plan;
+  if (road === true) {
+    if (game.activeLayer !== 'surface' || !plan.built || row.level !== 2 || row.office.helped < 3) return failure('no_road');
+  } else {
+    if (!reached(game,input)) return failure('not_here');
+    if (!(gap(actor,site.x,site.y) <= 2.15)) return failure('far');
+  }
+  if (plan.cost && !spendPersonalGoods(game, plan.cost)) return failure('insufficient_stock');
+  const o = row.office;
+  o.seq++;
+  o.built |= plan.bit;
+  o.active = plan.bit;
+  o.lastShift = day;
+  const st = byId(game,id);
+  applyMode(st,row);
+  const [item, qty] = Town.output(id,row,CITIES[id].supply);
+  game.addLog?.(`${st.name} · ${site.name}开工，明日起日产 ${stockText(item,qty)}，日税 ${st.tax} 币。`, 'gold');
+  game.toast?.(site.name + (plan.built ? '已接班' : '已建成') + ' · 明日起供货', 'good');
+  if (!road) {
+    const sw = game.worlds.siege;
+    sw.cityPreview = null;
+    sw.cityTarget = null;
+    game.spawnParticles?.((site.x+0.5)*TILE_SIZE,(site.y+0.5)*TILE_SIZE,CITIES[id].color,24);
+  }
+  game.audio?.play?.('gong');
+  return { ok:true };
+}
+
+registerNetCommand('siege:district', {
+  domain:'siege', syncChannel:'siege_campaign', allowGuest:false,
+  validate(_game, input) {
+    return validId(input?.id) && (input.index === 0 || input.index === 1) && Number.isSafeInteger(input.seq)
+      ? { ok:true } : failure('inactive');
+  },
+  executeHost: assignDistrict,
+});
+
+export function assign(game, id, index, seq, day, road = false) {
+  const result = dispatchNetCommand(game,'siege:district',{ id,index,seq,day,road,run:game.siegeBattleId });
+  if (!result.ok) game.toast?.(messages[result.reason] || '这份派工已变动。','warn');
+  return result;
+}
+
 function act(game, input, ctx) {
   if (!hasSimulationAuthority(game)) return failure('host_only');
   const world = game.worlds?.siege, op = world?.operation;
   if (!op || game.activeLayer !== 'siege' || op.id !== input.id || input.run !== game.siegeBattleId) return failure('not_here');
-  const actor = ctx.isRemoteGuest ? game.multiplayer?.remotePlayersById?.[ctx.actorId] : game.player;
-  if (!present(actor) || (ctx.isRemoteGuest && actor.layer !== 'siege')) return failure('not_here');
+  const actor = requestActor(game,ctx);
+  if (!actor) return failure('not_here');
   const mark = waypoints(game).find(w => w[3] === input.kind && w[4] === input.index);
   if (!mark) return failure('inactive');
   const [x,y,,kind,i] = mark;
@@ -534,6 +723,10 @@ function act(game, input, ctx) {
   const row = province(game, op.id);
   if (!row || !world.victoryClaimed) return failure('unclaimed');
   const city = CITIES[op.id];
+  if (kind === 'help' || kind === 'task' || kind === 'clear') {
+    const patch = Town.advance(world,row,timeDay(game),kind,i,input.seq);
+    return patch ? resolveRequest(game,world,row,patch,x,y) : failure('inactive');
+  }
   const cx = (x + 0.5) * TILE_SIZE, cy = (y + 0.5) * TILE_SIZE;
   if (kind === 'vault') {
     const tile = world.tiles[y][x];
@@ -544,15 +737,22 @@ function act(game, input, ctx) {
     game.audio?.play?.('coin');
     return cargo(game, [city.cache[i], ['credits', 54 + i * 18]], cx, cy, ctx.isRemoteGuest);
   }
-  if (kind === 'depot' && row.stock > 0) {
-    const quantity = row.stock;
-    row.stock = 0;
-    return cargo(game, [[city.supply[0], quantity]], cx, cy, ctx.isRemoteGuest);
+  if (kind === 'depot') {
+    const goods = Town.inventory(op.id,row,city.supply);
+    if (!goods.length) return failure('inactive');
+    row.stock = row.office.reserve = 0;
+    return cargo(game,goods,cx,cy,ctx.isRemoteGuest);
   }
   return failure('inactive');
 }
 
-const messages = {
+export const messages = {
+  working: '这处街区已开工。',
+  busy: '工匠今日已换班，明日可以调回。',
+  no_workshop: '先修复本城工坊。',
+  no_favor: '先办妥一桩城民托付。',
+  second_favor: '再帮一户人家，就能开建另一坊。',
+  no_road: '需已通商路并办妥三桩托付，才可从宗门调班。',
   host_only: '由房主指挥战局与分舵。',
   inactive: '此处已结算，查看下一处标记。',
   far: '请靠近地标。',
@@ -562,8 +762,15 @@ const messages = {
 export function interact(game, target = tracking(game)) {
   const op = game.worlds?.siege?.operation;
   if (!op || !target) return false;
+  if (target.kind === 'district') {
+    const mark = tracking(game);
+    if (!mark?.interact || mark.kind !== 'district' || mark.index !== target.index) return false;
+    game.worlds.siege.cityPreview = target.index;
+    game._renderSiegeVictoryBanner?.();
+    return true;
+  }
   const result = dispatchNetCommand(game, 'siege:field', {
-    id: op.id, run: game.siegeBattleId, kind: target.kind, index: target.index,
+    id: op.id, run: game.siegeBattleId, kind: target.kind, index: target.index, seq: target.seq,
   });
   if (!result.ok) game.toast?.(messages[result.reason] || '尚未解锁。', 'warn');
   return !!result.ok;
@@ -582,7 +789,7 @@ export function openVault(game, tile) {
 registerNetCommand('siege:field', {
   domain: 'siege', syncChannel: 'siege_campaign', rateLimitMs: 120,
   validate(_game, input) {
-    return validId(input?.id) && Number.isInteger(input.index) && ['operate','vault','depot'].includes(input.kind)
+    return validId(input?.id) && Number.isInteger(input.index) && ['operate','vault','depot','help','task','clear'].includes(input.kind)
       ? { ok: true } : failure('inactive');
   },
   executeHost: act,
@@ -638,7 +845,7 @@ export function manage(game, id, choice) {
   return !!result.ok;
 }
 
-// 只在新日结算。工坊积存四日，通航后可直接送入有余量的仓库，其余留城待提。
+// 只在新日结算。两坊分开存货，余量不足时按实发数量出库。
 export function collectTribute(game) {
   const result = { tax: 0, science: 0, due: new Set(), branches: 0 };
   if (!hasSimulationAuthority(game)) return result;
@@ -656,14 +863,30 @@ export function collectTribute(game) {
     if (row?.mode !== 'annex') continue;
     result.branches++;
     if (!row.level) continue;
-    const [key, qty] = CITIES[st.id].supply;
-    row.stock = Math.min(qty * 4, row.stock + qty);
+    const staple = CITIES[st.id].supply;
+    const [key,qty] = Town.output(st.id,row,staple);
+    const batch = key === staple[0] ? row : row.office;
+    const field = batch === row ? 'stock' : 'reserve';
+    const cap = qty * Town.storageDays(row);
+    batch[field] = Math.min(cap, batch[field] + qty);
+    // 满仓不会吞掉额外班次，旧品也不会因转产变成贵重材料。
+    if (row.office.extra && batch[field] + qty <= cap) {
+      batch[field] += qty;
+      row.office.extra--;
+    }
     if (row.level === 2) {
-      const moved = Math.min(row.stock, storageRoom(game));
-      if (moved > 0) {
-        game.addItem(key, moved, { toWarehouse: true });
-        row.stock -= moved;
-        game.addLog?.(`${st.name}商队送抵 ${stockText(key, moved)}。`, 'gold');
+      let free = storageRoom(game);
+      const goods = Town.inventory(st.id,row,staple);
+      // 优先清发已停产的旧货，防止有限仓位让旧货永久滞留。
+      if (goods[0]?.[0] === key) goods.reverse();
+      for (const [item, quantity] of goods) {
+        const moved = Math.min(quantity, free);
+        if (!moved || !game.addItem) continue;
+        if (game.addItem(item, moved, { toWarehouse: true }) === false) continue;
+        free -= moved;
+        if (item === staple[0]) row.stock -= moved;
+        else row.office.reserve -= moved;
+        game.addLog?.(`${st.name}商队送抵 ${stockText(item,moved)}。`, 'gold');
       }
     }
   }

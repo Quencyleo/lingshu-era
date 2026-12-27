@@ -11,14 +11,12 @@ import {
   TILE_SIZE,
   CROPS,
   BUILDINGS,
-  ITEMS,
   ITEM_CATEGORY_ORDER,
   getItemCategory,
 } from './config.js';
 import * as WorldMod from './world.js';
 import { discipleSeed } from './farming.js';
-import { storedUnits } from './coreOverhaul.js';
-import { consumeLedgerStock } from './farmEconomy.js';
+import { serveHomeMeal } from './kitchen.js';
 import {
   getStockpilePriority,
   isTargetReservedByOther,
@@ -150,7 +148,6 @@ const MAX_COORD = 100000;
 
 const CHOPPABLE_RESOURCE_TYPES = new Set(['pine', 'oak', 'bamboo', 'berry_bush', 'wild_herb']);
 const MINEABLE_RESOURCE_TYPES = new Set(['stone', 'iron_ore', 'copper_ore', 'coal', 'spirit_ore', 'spirit_crystal', 'crystal_vein']);
-const EDIBLE_FOOD_ORDER = Object.freeze(['spirit_meal', 'cooked_rice', 'spirit_stew', 'canned_food', 'berry', 'rice', 'fish']);
 
 // ============================================================================
 // 1. 通用工具函数
@@ -1088,19 +1085,6 @@ export function getDiscipleInspirationModifiers(d) {
   };
 }
 
-function tryFeedDiscipleFromStock(game, d) {
-  if (!game?.inv || typeof game.inv !== 'object') return false;
-  for (const itemId of EDIBLE_FOOD_ORDER) {
-    const have = storedUnits(game, itemId);
-    if (have > 0 && consumeLedgerStock(game, itemId, 1).ok) {
-      d.needs.hunger = clamp(d.needs.hunger + (itemId === 'spirit_meal' ? ITEMS.spirit_meal.hunger : 48), 0, 100);
-      d.hunger = d.needs.hunger;
-      return true;
-    }
-  }
-  return false;
-}
-
 /**
  * 每帧推进全体门人四维需求、心情收敛、思绪刷新、正面灵感（>=85）与克制停工散心（<=18）：
  * - 绝不触发毁坏建筑或误伤同门的恶性精神崩溃；
@@ -1150,8 +1134,8 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
     const isWorking = !isNight && !d.mentalState?.active && (d.drafted || d.activeZoneTask || d.state === '劳作中');
 
     needs.hunger = clamp(needs.hunger - dt * 0.28 * hungerMult, 0, 100);
-    if (needs.hunger <= 28 && !opts.disableAutoEat) {
-      tryFeedDiscipleFromStock(game, d);
+    if (!opts.disableAutoEat && (needs.hunger<=28 || (game.kitchen?.diet==='nursing' && needs.hunger<=54))) {
+      serveHomeMeal(game,d);
     }
     d.hunger = needs.hunger;
 

@@ -6391,8 +6391,8 @@ export function evaluateTutorial(game) {
   const stats = game.stats || {};
 
   if (ch.id === 'ch1_farm') {
-    const plantedOnMap = countPlantedCrops(game);
-    const bestCount = Math.max(plantedOnMap, stats.cropsPlanted || 0, stats.cropsHarvested || 0);
+    // 仅统计玩家及门人实际操作。地图自带的农田与异地作物不能提前跳过播种引导。
+    const bestCount = Math.max(stats.cropsPlanted || 0, stats.cropsHarvested || 0);
     cur = Math.min(ch.target, bestCount);
     completed = bestCount >= ch.target;
   } else if (ch.id === 'ch2_survive') {

@@ -4223,7 +4223,7 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
   const tile = hasWorld
     ? getTile(tileOrWorld, tx, ty, false)
     : tileOrWorld;
-  if (!tile) return true;
+  if (!tile || tile.cityHouse === true) return true;
   // v3.9.0 升降吊桥权威判定：放下时可通行（即使跨越水域/岩浆），收起时彻底封道阻挡
   const rawBld = tile.building && !tile.building.blueprint ? tile.building : null;
   let partAnchorBld = null;
