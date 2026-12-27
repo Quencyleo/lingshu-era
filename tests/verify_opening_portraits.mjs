@@ -171,6 +171,22 @@ try {
 } finally { globalThis.document=original; }
 console.log('[PASS] Live 128-pixel portrait and guest cards match identity, aging, trade and weapon. Legacy packets still load.');
 
+const controls = new Map();
+function element(tag) {
+  return {
+    tag,children:[],style:{},dataset:{},classList:{toggle(){}},
+    appendChild(c){this.children.push(c);},append(...cs){this.children.push(...cs);},
+    setAttribute(k,v){this[k]=v;},addEventListener(k,fn){this[k]=fn;},
+    querySelector(key){
+      const child=element('span');
+      controls.set(key,child);
+      return child;
+    },
+    querySelectorAll(){return [];},
+  };
+}
+const rosterDocument={...original,createElement(tag){return tag==='canvas'?original.createElement(tag):element(tag);}};
+
 // 对比气血绝对值与条长，触发实际按钮，选中态和详情一起切换。
 {
   const rows=copy(crew);
@@ -179,14 +195,8 @@ console.log('[PASS] Live 128-pixel portrait and guest cards match identity, agin
   rows[2].hp=12;
   const game={disciples:rows,inv:{credits:100},worlds:{},player:{},stats:{},day:1,timeOfDay:10,
     infirmary:{rows:[{key:rows[2].lifeId,mode:'field'}]}};
-  const element=tag=>({
-    tag,children:[],style:{},dataset:{},classList:{toggle(){}},
-    appendChild(c){this.children.push(c);},append(...cs){this.children.push(...cs);},
-    setAttribute(k,v){this[k]=v;},addEventListener(k,fn){this[k]=fn;},
-    querySelector(){return element('span');},querySelectorAll(){return [];},
-  });
   const manager={game},body=element('div');
-  globalThis.document={...original,createElement(tag){return tag==='canvas'?original.createElement(tag):element(tag);}};
+  globalThis.document=rosterDocument;
   try {
     renderGraphicalColonyRoster(manager,body);
     const stage=body.children[0].children[1];
@@ -204,3 +214,153 @@ console.log('[PASS] Live 128-pixel portrait and guest cards match identity, agin
   } finally { globalThis.document=original; }
 }
 console.log('[PASS] Roster needs, treatment priority, real health and selected portrait buttons');
+
+// 客机仍可选择头像、查看心愿。直接调用按钮持有的旧回调也不能在客机改名册或扣费。
+const restricted=['vcRecruitWorkerBtn','vcRecruitGuardBtn','vcRoleSwitchBtn','vcDraftToggleBtn',
+  'vcTalkDiscBtn','vcGiftDiscBtn','vcHealDiscBtn','vcBanishDiscBtn'];
+function rosterPage(mode) {
+  const rows=copy(crew);
+  rows[0].hp=60;
+  const game={
+    disciples:rows,worlds:{surface:{}},player:{},stats:{},day:1,timeOfDay:10,
+    tutorialDone:true,inv:{credits:180,rice:3,bandage:2},activeLayer:'surface',
+    audio:{play(){}},spawnParticles(){},spawnFloat(){},toast(){},addLog(){},
+    oracle:{talkToDisciple(){game.spoke=true;return '早';}},
+  };
+  if (mode!=='solo') {
+    game.isHost=mode==='host';
+    game._coopSaveIsolated=game._isCoopIsolatedWorld=true;
+    game.multiplayer={connected:mode!=='disconnected',isHost:game.isHost,roomCode:'A'};
+  }
+  const manager={game,renderModal(){},closeModal(){manager.closed=true;},openModal(a,b){manager.tab=b;}};
+  const body=element('div');
+  controls.clear();
+  UIManager.prototype._renderColonyBody.call(manager,body,'disciples');
+  const get=name=>controls.get('#'+name);
+  const flip=()=>{game.isHost=!game.isHost; game.multiplayer.isHost=game.isHost;};
+  const click=name=>get(name).click({currentTarget:get(name)});
+  const header=body.children[0].children[0].innerHTML;
+  const state=()=>copy([game.inv,game.disciples]);
+  return {game,manager,click,get,flip,header,state};
+}
+async function assertProtected(page,disabled) {
+  const {game,manager,click,get,state}=page;
+  const before=state();
+  for (const id of [...restricted,'vcBanishDiscBtn']){
+    if(disabled) {
+      assert.equal(get(id).disabled,true,id);
+      assert.match(get(id).title,/房主/);
+    }
+    await click(id);
+    assert.deepEqual(state(),before,id);
+  }
+  for(const button of get('vcDiscipleJobsHost').children) button.click();
+  const title=get('vcElderSelectHost').children[0];
+  assert.ok(title);
+  title.value=title.children[1].value;
+  title.change();
+  assert.deepEqual(state(),before);
+  assert.equal(game.spoke,undefined);
+  assert.equal(manager._banishConfirmId,null);
+  click('vcGoSectLivesBtn');
+  assert.equal(manager.tab,'lives');
+}
+globalThis.document=rosterDocument;
+try {
+  for (const mode of ['guest','disconnected']) {
+    const page=rosterPage(mode);
+    assert.match(page.header,/名册只读.*房主/);
+    await assertProtected(page,true);
+    page.flip();
+    await assertProtected(page,true);
+  }
+  for(const mode of ['host','solo']) {
+    const {game:g,manager,click}=rosterPage(mode);
+    const d=g.disciples[0], members=g.disciples.length;
+    click('vcRecruitWorkerBtn');
+    click('vcRecruitGuardBtn');
+    assert.equal(g.inv.credits,30);
+    assert.equal(g.disciples.length,members+2);
+    click('vcGiftDiscBtn');
+    assert.equal(g.inv.rice,2);
+    assert.equal(d.affinity,28);
+    click('vcHealDiscBtn');
+    click('vcHealDiscBtn');
+    assert.equal(g.inv.bandage,1);
+    assert.equal(d.hp,d.maxHp);
+    click('vcBanishDiscBtn');
+    assert.equal(manager._banishConfirmId,d.id);
+    click('vcBanishDiscBtn');
+    assert.equal(g.disciples.includes(d),false);
+    click('vcGiftDiscBtn');
+    assert.equal(g.inv.rice,2);
+  }
+  const page=rosterPage('host');
+  page.click('vcBanishDiscBtn');
+  let finish;
+  page.game.oracle.talkToDisciple=()=>new Promise(resolve=>{finish=resolve;});
+  const pending=page.click('vcTalkDiscBtn');
+  page.flip();
+  finish('不应触发旧会话');
+  await pending;
+  assert.equal(page.manager.closed,undefined);
+  await assertProtected(page,false);
+  const switched=rosterPage('host');
+  switched.game.multiplayer.roomCode='B';
+  await assertProtected(switched,false);
+} finally { globalThis.document=original; }
+console.log('[PASS] Guest roster read-only, solo and host fees, stale clicks, role change, room switch and deferred dialogue');
+
+// 按真实页面入口和按钮验证，尤其不能在客机仅打开页面时初始化门人资料。
+function openPlanners(manager) {
+  const work=element('div'),schedule=element('div');
+  manager._esc=String;
+  UIManager.prototype._renderColonyWorkTab.call(manager,work);
+  UIManager.prototype._renderColonyScheduleTab.call(manager,schedule);
+  const buttons=node=>node.tag==='button'?[node]:node.children.flatMap(buttons);
+  return {work,schedule,auto:controls.get('#btnAutoAssignWork'),
+    priority:buttons(work)[0],hour:buttons(schedule).find(n=>n.style.cssText?.includes('width:24px'))};
+}
+globalThis.document=rosterDocument;
+try {
+  for (const mode of ['guest','disconnected']) {
+    const {game,manager,state}=rosterPage(mode);
+    delete game.disciples[0].schedule;
+    delete game.disciples[0].colonyWorkPriorities;
+    const before=state();
+    const {work,schedule,auto}=openPlanners(manager);
+    for(const body of [work,schedule]){
+      assert.match(body.children[0].textContent,/房主/);
+      body.children[1].click();
+      assert.equal(manager.tab,'lives');
+    }
+    assert.equal(auto,undefined);
+    assert.deepEqual(state(),before);
+  }
+  for (const mode of ['solo','host','demoted','changed','swapped','removed']) {
+    const {game,manager,state,flip}=rosterPage(mode==='solo'?'solo':'host');
+    const d=game.disciples[0];
+    const {priority,auto,hour}=openPlanners(manager);
+    d.schedule[0]='sleep';
+    manager._scheduleBrush='work';
+    if(mode==='demoted') flip();
+    if(mode==='changed') game.multiplayer.roomCode='B';
+    if(mode==='swapped') game.worlds.surface={};
+    if(mode==='removed') game.disciples.shift();
+    const before=state(), row=copy(d);
+    priority.click();
+    hour.click();
+    if(mode==='solo'||mode==='host'){
+      assert.notDeepEqual(d.colonyWorkPriorities,row.colonyWorkPriorities);
+      assert.equal(d.schedule[0],'work');
+      d.colonyWorkPriorities={};
+      auto.click();
+      assert.ok(Object.keys(d.colonyWorkPriorities).length);
+    } else {
+      auto.click();
+      assert.deepEqual(copy(d),row);
+      assert.deepEqual(state(),before);
+    }
+  }
+} finally { globalThis.document=original; }
+console.log('[PASS] Work matrix, auto-assignment and hourly edits are restricted to the active host and live roster');

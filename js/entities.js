@@ -11502,7 +11502,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
     }
     const changedWorld=(wild && game.worlds?.surface) || forestWorld || game.getCurrentWorld();
     markTileDirty(changedWorld,tile);
-    if (wild) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
+    // 本机玩家的采药入口会在清空后通知同伴。客机委托、门人和晶柱在这里发一次即可。
+    if (wild && (remote || !byPlayer || t==='obsidian_spire')) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
     if (!tile.resource) Ranching.onPenTerrainCleared(game,changedWorld,tile);
     if (forestWorld) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface',reason:slashDir<0?'fell_west':'fell_east'});
     return true;

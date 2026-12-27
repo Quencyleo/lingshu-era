@@ -433,7 +433,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   const splitGrid = document.createElement('div');
   splitGrid.className = 'vc-split-vault-grid';
 
-  // --- 左殿：随身储物袋（有限物理槽位 16 / 24 / 30 / 36 格） ---
+  // --- 左殿：随身储物袋（按当前袋型限制槽位） ---
   const leftPanel = document.createElement('div');
   leftPanel.className = 'vc-vault-panel pouch-panel';
 
@@ -501,7 +501,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     leftPanel.appendChild(upCostRow);
   }
 
-  // 渲染严格等于 pouchDef.maxSlots (16 / 24 / 30 / 36) 的物理凹槽网格！
+  // 物理凹槽数量与当前袋型的 maxSlots 保持一致。
   const pouchGrid = document.createElement('div');
   pouchGrid.className = 'vc-pouch-slot-grid';
   for (let idx = 0; idx < pu.maxSlots; idx++) {
@@ -1459,10 +1459,39 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
   }
 
   // ── tab === 'disciples' (双环立绘星盘画廊 + 四向 Q 版小人检视舱) ──
-  const disciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead);
-  for (let i = 0; i < disciples.length; i++) {
-    try { ColonySim.ensureDiscipleProfile?.(disciples[i], i); } catch (_) {}
-  }
+  // 客机只读名册。独立的心愿页已有主机命令，仍可进入共议。
+  const manager = CoreRegistry.hasSimulationAuthority(g);
+  const surface = g.worlds?.surface, room = g.multiplayer?.roomCode;
+  const hostHint = '名册只读，门人事务请房主办理';
+  const active = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead);
+  const disciples = manager ? active : active.map(d => ({
+    ...d, appearance:d.appearance && { ...d.appearance }, jobs:{ ...d.jobs }, needs:{ ...d.needs },
+  }));
+  if (manager) {
+    for (let i = 0; i < disciples.length; i++) {
+      try { ColonySim.ensureDiscipleProfile?.(disciples[i], i); } catch (_) {}
+    }
+  } else ui._banishConfirmId = null;
+  // 已打开的名册、异步交谈和二次确认都不能沿用换房前的权限或旧人物引用。
+  const canManage = d => manager && ui.game === g && CoreRegistry.hasSimulationAuthority(g)
+    && g.worlds?.surface === surface && g.multiplayer?.roomCode === room
+    && (!d || (d.hp > 0 && !d.dead && g.disciples?.includes(d)));
+  const bindManagement = (control, d, run, type = 'click') => {
+    if (!control) return;
+    if (!canManage(d)) {
+      control.disabled = true;
+      control.title = hostHint;
+    }
+    control.addEventListener(type, ev => {
+      if (!canManage(d)) {
+        ui._banishConfirmId = null;
+        control.disabled = true;
+        g.toast?.(CoreRegistry.hasSimulationAuthority(g) ? '名册已变，请重新打开' : hostHint,'warn');
+        return;
+      }
+      return run(ev);
+    });
+  };
 
   if (!ui._selectedDiscipleId || !disciples.some(d => String(d.id) === String(ui._selectedDiscipleId))) {
     ui._selectedDiscipleId = disciples[0]?.id ?? null;
@@ -1482,7 +1511,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
   topBar.innerHTML = `
     <div class="v6-astro-era-pill">
       <span class="v6-astro-orb"></span>
-      <span>宗门现役门人星谱：<b>${disciples.length}</b> 名在列 · 灵币 <b class="mono">${getCredits(g)}</b></span>
+      <span>${manager ? `宗门现役门人星谱：<b>${disciples.length}</b> 名在列 · 灵币 <b class="mono">${getCredits(g)}</b>` : hostHint}</span>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
       <button type="button" class="btn-primary btn-gold btn-sm" id="vcRecruitWorkerBtn">招募农工门人 (60币)</button>
@@ -1493,7 +1522,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     </div>
   `;
   topBar.querySelector('#vcGoSectLivesBtn')?.addEventListener('click', () => ui.openModal?.('colony', 'lives'));
-  topBar.querySelector('#vcRecruitWorkerBtn')?.addEventListener('click', () => {
+  bindManagement(topBar.querySelector('#vcRecruitWorkerBtn'), null, () => {
     if (getCredits(g) < 60) { g.toast?.('需要 60 灵石币方可招募门人！', 'warn'); return; }
     g.inv.credits = getCredits(g) - 60;
     const w = g.worlds?.surface;
@@ -1505,7 +1534,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     g.toast?.(`新门人【${d.name}】拜入山门！`, 'good');
     ui.renderModal?.();
   });
-  topBar.querySelector('#vcRecruitGuardBtn')?.addEventListener('click', () => {
+  bindManagement(topBar.querySelector('#vcRecruitGuardBtn'), null, () => {
     if (getCredits(g) < 90) { g.toast?.('需要 90 灵石币方可招募护山剑修！', 'warn'); return; }
     g.inv.credits = getCredits(g) - 90;
     const w = g.worlds?.surface;
@@ -1571,17 +1600,17 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
 
     const rawTraits = Array.isArray(d.traits) && d.traits.length
       ? d.traits
-      : (typeof Strategy.ensureDiscipleTraits === 'function' ? Strategy.ensureDiscipleTraits(d) : []);
+      : (manager && typeof Strategy.ensureDiscipleTraits === 'function' ? Strategy.ensureDiscipleTraits(d) : []);
     const traitNames = rawTraits.map(t => {
       const tid = typeof t === 'string' ? t : (t?.id || t?.name || '');
       return ColonySim.getTraitDisplayName?.(tid) || ColonySim.TRAIT_DEFS?.[tid]?.name || t?.name || tid;
     }).filter(Boolean);
 
-    const colEval = ColonyZones.evaluateDiscipleThoughts?.(g, d);
+    const colEval = manager ? ColonyZones.evaluateDiscipleThoughts?.(g, d) : null;
     const thoughts = (colEval?.thoughts || []).slice(0, 4);
 
     const bondKey = typeof Bonds.resolveBondKey === 'function' ? Bonds.resolveBondKey(d.portraitKey || d.name) : null;
-    const bondSt = bondKey && typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, bondKey) : null;
+    const bondSt = manager && bondKey && typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, bondKey) : null;
 
     dock.innerHTML = `
       <div class="vc-chibi-pedestal">
@@ -1655,7 +1684,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
       jb.type = 'button';
       jb.className = `vc-job-pill ${isOn ? 'on' : ''}`;
       jb.textContent = `${isOn ? '◆' : '◇'} ${jlbl}`;
-      jb.addEventListener('click', () => {
+      bindManagement(jb, d, () => {
         d.jobs[jk] = !isOn;
         g.audio?.play?.('click');
         ui.renderModal?.();
@@ -1664,7 +1693,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     }
 
     // 角色职责切换
-    dock.querySelector('#vcRoleSwitchBtn')?.addEventListener('click', () => {
+    bindManagement(dock.querySelector('#vcRoleSwitchBtn'), d, () => {
       d.role = d.role === 'soldier' ? 'worker' : 'soldier';
       if (d.role === 'soldier') d.jobs.guard = true;
       else d.jobs.build = true;
@@ -1674,7 +1703,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     });
 
     // 征召切换
-    dock.querySelector('#vcDraftToggleBtn')?.addEventListener('click', () => {
+    bindManagement(dock.querySelector('#vcDraftToggleBtn'), d, () => {
       const next = !d.drafted;
       ColonyZones.setDiscipleDrafted?.(d, next);
       g.audio?.play?.('click');
@@ -1683,7 +1712,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     });
 
     // 交谈与羁绊秘话
-    dock.querySelector('#vcTalkDiscBtn')?.addEventListener('click', async (ev) => {
+    bindManagement(dock.querySelector('#vcTalkDiscBtn'), d, async (ev) => {
       const btn = ev.currentTarget;
       if (btn) { btn.disabled = true; btn.textContent = '问心中...'; }
       let replyText = '';
@@ -1700,6 +1729,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
           }
         }
       } catch (_) {}
+      if (!canManage(d)) return;
       if (!replyText) replyText = `「掌门安好！弟子正专心于${describeLiveTask(d)}，定护山门周全！」`;
       g.addLog?.(`${d.name}：${fromOracle ? '【天道灵识】' : ''}${replyText}`, 'ai');
       const bondData = Strategy.getCompanionBondDialogue?.(g, d) || null;
@@ -1709,14 +1739,14 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
         choices.push({
           label: `羁绊秘话与专属契约 (好感 ${aff})`,
           style: 'gold',
-          onClick: () => setTimeout(() => Strategy.openCompanionBondDialogue?.(g, d), 40),
+          onClick: () => setTimeout(() => { if (canManage(d)) Strategy.openCompanionBondDialogue?.(g, d); }, 40),
         });
       }
       if (bondKey && (bondSt?.completed || bondSt?.eligible || aff >= 90 || g._devGodMode)) {
         choices.push({
           label: bondSt?.completed ? '重温羁绊终章大典' : '开启羁绊终章誓约',
           style: 'gold',
-          onClick: () => Bonds.openBondClimax?.(g, bondKey, { allowReplay: Boolean(bondSt?.completed) }),
+          onClick: () => { if (canManage(d)) Bonds.openBondClimax?.(g, bondKey, { allowReplay: Boolean(bondSt?.completed) }); },
         });
       }
       choices.push(
@@ -1735,7 +1765,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     });
 
     // 赠礼
-    dock.querySelector('#vcGiftDiscBtn')?.addEventListener('click', () => {
+    bindManagement(dock.querySelector('#vcGiftDiscBtn'), d, () => {
       const giftPool = ['peach_elixir', 'star_tea', 'peach_fruit', 'star_flower', 'quantum_stew', 'spirit_meal', 'pill_qi', 'fish', 'rice'];
       const gid = giftPool.find(id => Math.floor(Number(g.inv?.[id]) || 0) >= 1 && ITEMS[id]);
       if (!gid) { g.toast?.('暂无可赠予的灵果、仙膳或丹药', 'warn'); return; }
@@ -1751,7 +1781,8 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     });
 
     // 疗愈门人
-    dock.querySelector('#vcHealDiscBtn')?.addEventListener('click', () => {
+    bindManagement(dock.querySelector('#vcHealDiscBtn'), d, () => {
+      if (d.hp >= (d.maxHp || 100)) return;
       const medId = ['bandage', 'pill_qi', 'spirit_meal'].find(k => Math.floor(Number(g.inv?.[k]) || 0) >= 1);
       if (medId) {
         g.inv[medId] -= 1;
@@ -1771,7 +1802,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
     });
 
     // 两步安全遣散
-    dock.querySelector('#vcBanishDiscBtn')?.addEventListener('click', () => {
+    bindManagement(dock.querySelector('#vcBanishDiscBtn'), d, () => {
       if (ui._banishConfirmId !== d.id) {
         ui._banishConfirmId = d.id;
         ui.renderModal?.();
@@ -1803,12 +1834,12 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
         if (d.elderTitle === et.id) opt.selected = true;
         sel.appendChild(opt);
       }
-      sel.addEventListener('change', () => {
+      bindManagement(sel, d, () => {
         const chosen = sel.value || null;
         if (typeof Entities.appointElder === 'function') Entities.appointElder(g, d, chosen);
         else d.elderTitle = chosen;
         ui.renderModal?.();
-      });
+      }, 'change');
       elderHost.appendChild(sel);
     }
   };

@@ -183,7 +183,8 @@ console.log('[PASS] Nine crystal harvests stop at 25 iron ore through save and r
   function send(t,ok=true) {
     for(const game of [h,guest])game._netAuthority.rateBuckets.clear();
     request=ack=null;
-    assert(Entities.requestWildGather(guest,t));
+    if(t.resource.forage) assert(Entities.forageResourceTile(guest,t));
+    else guest._mineTileAndSync(guest.worlds.surface,t,34);
     assert(request);
     const res=Net.handleIncomingRpcReq(h,request);
     assert.equal(res.ok,ok,res.reason);
@@ -202,7 +203,10 @@ console.log('[PASS] Nine crystal harvests stop at 25 iron ore through save and r
     shadow.resource=structuredClone(vein.resource);
   }
   assert.equal(vein.resource.reserves,22);
-  assert.deepEqual(drops.map(d=>[d.itemId,d.qty]),[['iron_ore',3]]);
+  const picked=()=>drops.filter(d=>!d.itemId.startsWith('geode_')).map(d=>[d.itemId,d.qty]);
+  assert.deepEqual(picked(),[['iron_ore',3]]);
+  assert(drops.length<=2,'a mine cycle can roll at most one bonus geode');
+  const beforeFungus=drops.length;
   assert.deepEqual(guest.inv,before);
   assert.equal(guest.lootDrops.length+h.lootDrops.length,0);
   const shroom=wild(h).find(t=>t.resource.type==='wild_shroom');
@@ -211,6 +215,7 @@ console.log('[PASS] Nine crystal harvests stop at 25 iron ore through save and r
   const copy=at(guest,shroom);
   send(copy);send(copy,false);
   assert(!shroom.resource && copy.resource);
-  assert.deepEqual(drops.map(d=>[d.itemId,d.qty]),[['iron_ore',3],['lingzhi',1]]);
+  assert.deepEqual(picked(),[['iron_ore',3],['lingzhi',1]]);
+  assert.equal(drops.length,beforeFungus+1);
 }
 console.log('[PASS] Host checks range, layer and reserves. Duplicate requests, stale swings and repeat acks never pay twice');

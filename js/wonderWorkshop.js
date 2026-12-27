@@ -95,10 +95,12 @@ export function materialNames(items) {
 // advances the production anchor. Time spent at a full store never accrues as debt.
 export function workAt(game,id) {
   const row=game?.worlds?.surface?.wonderWorks?.[id];
-  const grade=row?.grade||0, day=dayOf(game);
-  const stock=grade ? Math.min(grade,row.stock + Math.max(0,day-row.day)) : 0;
+  const grade=clamp(row?.grade,3), day=dayOf(game);
+  // 部分巡查记录只带修复等级。缺少上次结算日时不补发，也不把无效余量传给工坊。
+  const since=clamp(row?.day)||day;
+  const stock=grade ? Math.min(grade,clamp(row.stock,grade) + Math.max(0,day-since)) : 0;
   const tier=clamp(game.worldDepth?.tiers?.[id],3);
-  const mode=row?.mode||0, line=WORKS[id].lines[mode];
+  const mode=row?.mode===1 && grade ? 1 : 0, line=WORKS[id].lines[mode];
   return {
     seq:row?.seq||0, grade, mode, line, tier, stock, day, board:row?.board||null,
     canBuild:!row?.board && grade<3 && tier>=grade,
@@ -114,7 +116,7 @@ export function runningWorks(game) {
   for (const id of SITE_IDS) {
     const row=rows[id];
     if (!row?.grade) continue;
-    const e=WORKS[id].lines[row.mode].effect;
+    const e=WORKS[id].lines[row.mode===1 ? 1 : 0].effect;
     for (const k in e) mods[k]+=e[k];
   }
   return mods;
@@ -128,12 +130,12 @@ function savedRow(raw) {
   };
 }
 
-function readRow(id,raw) {
+function readRow(id,raw,currentDay) {
   const grade=clamp(raw.grade,3);
   const board=raw.board?.rank===Math.min(3,grade+1) ? validRound(id,raw.board) : null;
   return {
     seq:clamp(raw.seq), grade, mode:raw.mode===1 && grade>0 ? 1 : 0,
-    stock:clamp(raw.stock,grade), day:Math.max(1,clamp(raw.day)),
+    stock:clamp(raw.stock,grade), day:clamp(raw.day)||currentDay,
     total:clamp(raw.total), boost:clamp(raw.boost), board,
   };
 }
@@ -154,7 +156,7 @@ function restore(game,id,raw,remote) {
   const rows=game.worlds.surface.wonderWorks ??= {};
   // 进房后的完整状态覆盖客机同一地点的单机进度。延迟应答不能回滚后来收到的盘面。
   if (remote==='ack' && rows[id] && (!raw.row || clamp(raw.row.seq)<rows[id].seq)) return;
-  if (raw.row) rows[id]=readRow(id,raw.row);
+  if (raw.row) rows[id]=readRow(id,raw.row,dayOf(game));
   else if (remote==='sync') delete rows[id];
   if (remote) {
     lm.discovered=!!raw.known || !!game.worldDepth?.tiers?.[id];

@@ -6959,6 +6959,13 @@ export class LingShuGame {
     }
     if (primary.kind === 'disciple') {
       const d = primary.target;
+      const surface=this.worlds?.surface, room=this.multiplayer?.roomCode;
+      const canTalk=()=>this.running && this.worlds?.surface===surface && this.multiplayer?.roomCode===room
+        && CoreRegistry.hasSimulationAuthority(this) && d?.hp>0 && !d.dead && this.disciples?.includes(d);
+      if (!canTalk()) {
+        this.toast('请房主与门人交谈，心愿可在名册中共同商议。','info');
+        return;
+      }
       this.audio.play('click');
       (async () => {
         let replyText = '';
@@ -6968,6 +6975,7 @@ export class LingShuGame {
             replyText = typeof res === 'string' ? res : (res?.text || res?.reply || res?.content || '');
           }
         } catch (_) {}
+        if (!canTalk()) return;
         if (!replyText) replyText = `「掌门安好！我正在${d.state || '勤勉修行'}，宗门上下欣欣向荣，请掌门放心！」`;
         const bondData = typeof getCompanionBondDialogue === 'function' ? getCompanionBondDialogue(this, d) : null;
         const choices = [];
@@ -6975,7 +6983,7 @@ export class LingShuGame {
           choices.push({
             label: bondData.storyTier ? `触发全新羁绊剧情（好感 ${bondData.affinity}）` : `羁绊秘话与专属任务 (${bondData.hearts})`,
             style: 'gold',
-            onClick: () => setTimeout(() => openCompanionBondDialogue(this, d), 40),
+            onClick: () => setTimeout(() => { if (canTalk()) openCompanionBondDialogue(this, d); }, 40),
           });
         }
         choices.push(

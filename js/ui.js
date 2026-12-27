@@ -1,4 +1,5 @@
 import * as SiegeView from './siegeView.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
 import { mountFieldHud, refreshFieldHud, showFieldMessage, clearFieldMessages } from './fieldSignals.js';
 import { renderWatch, watchSignal } from './nightWatch.js';
 // 全系统交互 UI 控制器 (93%视野极简古风边角HUD + 统一[E]宗门卷轴 + 行囊同步10格快捷栏 + 天工军团整编 + 三大演化树 + 诸天星图)
@@ -135,6 +136,30 @@ const UI_KEYBIND_DEFS = Object.freeze([
   { id: 'worldmap',  label: '九州星图',     group: '宗门卷轴与界面', defaultCode: 'KeyM' },
   { id: 'settings',  label: '系统设置',     group: '宗门卷轴与界面', defaultCode: 'KeyG' },
 ]);
+
+// 分工矩阵和作息编辑器会补全门人档案。客机只展示心愿页同步的真实近况。
+function colonyPlanner(ui, body, name) {
+  const g = ui.game;
+  if (!hasSimulationAuthority(g)) {
+    const hint = document.createElement('p');
+    hint.textContent = name + '由房主安排。可在心愿页查看门人近况，与房主共议。';
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'btn-secondary btn-sm';
+    link.textContent = '查看门人心愿';
+    link.addEventListener('click', () => ui.openModal('colony', 'lives'));
+    body.append(hint, link);
+    return null;
+  }
+  const surface = g.worlds?.surface, room = g.multiplayer?.roomCode;
+  const resident = d => d && d.hp > 0 && !d.dead && !d.temporary;
+  const disciples = (g.disciples || []).filter(resident);
+  disciples.forEach((d, i) => ColonySim.ensureDiscipleProfile(d, i));
+  const canEdit = d => ui.game === g && hasSimulationAuthority(g)
+    && g.worlds?.surface === surface && g.multiplayer?.roomCode === room
+    && resident(d) && g.disciples?.includes(d);
+  return { disciples, canEdit };
+}
 
 export class UIManager {
   constructor(game) {
@@ -6021,14 +6046,15 @@ export class UIManager {
   _renderColonyWorkTab(bodyEl) {
     const g = this.game;
     const cols = ColonySim.WORK_COLUMNS;
-    const disciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary);
-    for (let i = 0; i < disciples.length; i++) ColonySim.ensureDiscipleProfile(disciples[i], i);
+    const planner = colonyPlanner(this, bodyEl, '分工');
+    if (!planner) return;
+    const { disciples, canEdit } = planner;
 
     const info = document.createElement('div');
     info.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:#d1d5db;';
     info.innerHTML = '<span><b style="color:#c8a464;">分工优先级（1 最高 → 4 最低 · 空为不执行）</b> · 左键切换优先级，星标代表门人热情</span><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="color:#9ca3af;">悬停人名查看技能与特性</span><button type="button" id="btnAutoAssignWork" class="btn-secondary btn-sm">智能推荐分工</button></div>';
     info.querySelector('#btnAutoAssignWork')?.addEventListener('click', () => {
-      if (disciples.length === 0) return;
+      if (!disciples.length || !disciples.every(canEdit)) return;
       for (let i = 0; i < disciples.length; i++) {
         const d = disciples[i];
         d.colonyWorkPriorities = ColonySim.recomputeColonistWorkPriorities(d.skills || {});
@@ -6091,6 +6117,7 @@ export class UIManager {
           btn.appendChild(mark);
         }
         btn.addEventListener('click', () => {
+          if (!canEdit(d)) return;
           ColonySim.cycleWorkPriority(d, c.id, 1);
           this.renderModal();
         });
@@ -6144,8 +6171,9 @@ export class UIManager {
   // ===== 宗门殖民地 24 小时作息排班表 =====
   _renderColonyScheduleTab(bodyEl) {
     const g = this.game;
-    const disciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary);
-    for (let i = 0; i < disciples.length; i++) ColonySim.ensureDiscipleProfile(disciples[i], i);
+    const planner = colonyPlanner(this, bodyEl, '作息');
+    if (!planner) return;
+    const { disciples, canEdit } = planner;
     this._scheduleBrush = this._scheduleBrush || 'work';
 
     const bar = document.createElement('div');
@@ -6188,6 +6216,7 @@ export class UIManager {
         cell.style.cssText = `width:24px;height:24px;border-radius:3px;border:1px solid ${h === curHour ? '#fde047' : '#262a33'};background:${mode.color};color:#0b0f17;font-weight:700;font-size:10px;cursor:pointer;`;
         cell.textContent = mode.short;
         cell.addEventListener('click', () => {
+          if (!canEdit(d)) return;
           ColonySim.setScheduleHour(d, h, this._scheduleBrush);
           this.renderModal();
         });

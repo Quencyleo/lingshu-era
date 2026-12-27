@@ -1,5 +1,6 @@
 // 本地 GPT / Ollama / LM Studio 天道灵智接口（内置零延迟离线国风修仙推演 + 门人个性对话 + 连通性检测）
 import { ERAS, REALMS, SEASONS, POLICIES } from './config.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
 import { getDiscipleMoodThoughts, summarizeDiscipleMood, addCompanionAffinity, getCompanionAffinity, getCompanionBondDialogue } from './strategy.js';
 
 function pickOne(arr) {
@@ -379,6 +380,12 @@ export class LocalLLMOracle {
   }
 
   async talkToDisciple(game, disciple, topic = '') {
+    if (!hasSimulationAuthority(game)) {
+      return { ok:false, reason:'host_only', fromLLM:false, moodBoost:0, text:'请房主与门人交谈。' };
+    }
+    if (disciple && (disciple.dead || disciple.hp<=0 || (Array.isArray(game.disciples) && !game.disciples.includes(disciple)))) {
+      return { ok:false, reason:'unavailable', fromLLM:false, moodBoost:0, text:'这位门人现在不在。' };
+    }
     if (!disciple) {
       return { ok: false, fromLLM: false, speaker: '门人', bg: '', trait: '', mood: 0, moodBoost: 0, text: '四周静悄悄的，没有找到可以交谈的门人。' };
     }

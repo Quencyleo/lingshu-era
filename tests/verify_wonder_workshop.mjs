@@ -66,6 +66,26 @@ function solve(g,id) {
   assert.equal(workAt(g,id).board,null);
 }
 
+{
+  const g=game(), id='jade_pavilion';
+  const lm=here(g,id);
+  lm.discovered=true;
+  g.day=376;
+  const row={grade:2};
+  g.worlds.surface.wonderWorks={[id]:row};
+  assert.equal(workAt(g,id).stock,0);
+  assert.doesNotThrow(()=>runningWorks(g));
+  assert.doesNotMatch(Landmarks.getLandmarkPromptLabel(lm,g),/NaN|undefined/);
+  assert.equal(work(g,id,'use').reason,'empty');
+  row.stock='1';
+  row.mode=8;
+  assert.equal(workAt(g,id).stock,1);
+  assert.equal(workAt(g,id).mode,0);
+  assert.doesNotThrow(()=>runningWorks(g));
+  row.day=375;
+  assert.equal(workAt(g,id).stock,2);
+}
+
 let rounds=0;
 for (const id of SITE_IDS) {
   assert(WORKS[id]);

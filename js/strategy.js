@@ -3846,14 +3846,15 @@ function buildCompanionQuests(game, key, affinity, d) {
 
 /** 领取羁绊任务奖励：tierAt 省略时自动领取首个「已解锁且完成未领」的奖励 */
 export function claimCompanionBondReward(game, discipleOrKey, tierAt = null) {
+  if (!hasSimulationAuthority(game)) return false;
   const key = resolveCompanionKey(discipleOrKey);
   if (!game || !key) return false;
   const c = COMPANION_BONDS[key];
   const d = c.kind === 'disciple'
     ? ((discipleOrKey && typeof discipleOrKey === 'object') ? discipleOrKey : findCompanionDisciple(game, key))
     : null;
-  if (c.kind === 'disciple' && !d) {
-    game.toast?.(`【${c.name}】尚未加入宗门！`, 'warn');
+  if (c.kind === 'disciple' && (!d || d.dead || d.hp<=0 || !game.disciples?.includes(d))) {
+    game.toast?.(`【${c.name}】眼下不在宗门。`, 'warn');
     return false;
   }
   const affinity = getCompanionAffinity(game, d || key);
@@ -3918,12 +3919,14 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
 
   const choices = [];
   if (present) {
+    const surface=game.worlds?.surface, room=game.multiplayer?.roomCode;
     for (const q of quests) {
       if (q.unlocked && q.done && !q.claimed) {
         choices.push({
           label: `领取羁绊奖励「${q.title}」`, style: 'gold',
           hint: q.rewardText,
-          onClick: (g) => claimCompanionBondReward(g, d || key, q.at),
+          onClick: (g) => g===game && g.worlds?.surface===surface && g.multiplayer?.roomCode===room
+            && claimCompanionBondReward(g, d || key, q.at),
         });
       }
     }
@@ -3948,6 +3951,7 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
 
 /** 一键打开伙伴羁绊对话（自动标记新剧情已读），返回对话框 api；非伙伴返回 null */
 export function openCompanionBondDialogue(game, discipleOrKey) {
+  if (!hasSimulationAuthority(game)) return null;
   const dlg = getCompanionBondDialogue(game, discipleOrKey);
   if (!dlg) return null;
   if (dlg.storyTier) {

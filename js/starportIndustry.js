@@ -197,8 +197,8 @@ export function ensureStarportState(game) {
 
 export function scanSurfaceAerospaceFacilities(game) {
   const res = {
-    shipyards: 0,
-    elevators: 0,
+    shipyards: 0, poweredShipyards: 0,
+    elevators: 0, poweredElevators: 0,
     dysonRelays: 0,
     firstShipyardTile: null,
     sites: [],
@@ -207,15 +207,19 @@ export function scanSurfaceAerospaceFacilities(game) {
   if (!sw) return res;
   const visit = (t) => {
     const b = t?.building;
-    if (!b || b.blueprint || b.hostile || (b.hp !== undefined && b.hp <= 0)) return;
+    if (!b || b.blueprint || b.isBlueprint || b.hostile || (b.hp !== undefined && b.hp <= 0)) return;
+    // 旧档尚未计算电网时保留既有行为。明确断电的实体只供定位。
+    const powered=b.powered !== false && b.opStatus !== 'no_power';
     if (Object.hasOwn(SURFACE_AEROSPACE_BUILDINGS, b.id) && Number.isInteger(t.x) && Number.isInteger(t.y)) {
-      res.sites.push({ kind: b.id, tx: t.x + 1, ty: t.y + 1, width: 3, height: 3, powered: b.powered !== false && b.opStatus !== 'no_power' });
+      res.sites.push({ kind: b.id, tx: t.x + 1, ty: t.y + 1, width: 3, height: 3, powered });
     }
     if (b.id === 'surface_shipyard') {
       res.shipyards++;
+      if (powered) res.poweredShipyards++;
       if (!res.firstShipyardTile) res.firstShipyardTile = t;
     } else if (b.id === 'orbital_elevator_base') {
       res.elevators++;
+      if (powered) res.poweredElevators++;
     } else if (b.id === 'planetary_dyson_relay') {
       res.dysonRelays++;
     }
@@ -296,7 +300,7 @@ export function getShipQuote(game, blueprintId, facilities = scanSurfaceAerospac
   const orbitalValue = materialValue(bp.orbitalCost);
   const surfaceMissing = missingMaterials(game?.inv, bp.surfaceCost);
   const orbitalMissing = missingMaterials(game?.inv, bp.orbitalCost);
-  const shipyard = facilities?.shipyards > 0;
+  const shipyard = (facilities?.poweredShipyards ?? facilities?.shipyards) > 0;
   const forgeHint = (facility, missing, cost, value) => [
     facility, missing ? '还缺 ' + missing : '材料齐备', '配方 ' + formatCostShort(cost, ITEMS),
     '耗材折合 ' + value + ' 币，较直购省 ' + (price - value) + ' 币（按基价，不含设施）',
@@ -313,7 +317,7 @@ export function getShipQuote(game, blueprintId, facilities = scanSurfaceAerospac
     canBuy: !full && (dev || !shortfall),
     canSurface: !full && (dev || (shipyard && !surfaceMissing)),
     canOrbital: !full && (dev || (port >= level && !orbitalMissing)),
-    surfaceHint: forgeHint(full ? '机库已满' : shipyard ? '地表干船坞就绪' : '需建造地表干船坞',
+    surfaceHint: forgeHint(full ? '机库已满' : shipyard ? '地表干船坞就绪' : facilities?.shipyards ? '干船坞停电，需恢复 '+SURFACE_AEROSPACE_BUILDINGS.surface_shipyard.powerUse+' 点供电' : '需建造地表干船坞',
       surfaceMissing, bp.surfaceCost, surfaceValue),
     orbitalHint: forgeHint(full ? '机库已满' : port >= level ? '轨道船台就绪' : '需轨道星港 Lv.' + level,
       orbitalMissing, bp.orbitalCost, orbitalValue),
@@ -357,6 +361,10 @@ export function manufactureShipOnSurface(game, blueprintId) {
     game.toast?.('尚未在地表基地建造【星舰建造干船坞 (3×3)】！请先按 [B] 在营造菜单建造干船坞，或前往轨道星港/势力商港购舰。', 'warn');
     return { ok: false, reason: 'no_surface_shipyard' };
   }
+  if (!fac.poweredShipyards && !game._devGodMode) {
+    game.toast?.('地表干船坞停电。恢复 '+SURFACE_AEROSPACE_BUILDINGS.surface_shipyard.powerUse+' 点供电后再造舰，或改用轨道船台、商港直购。', 'warn');
+    return {ok:false,reason:'no_power'};
+  }
   if (!game._devGodMode && !canAffordMap(game.inv, bp.surfaceCost)) {
     game.toast?.(`地表制造【${bp.name}】还缺 ${missingMaterials(game.inv, bp.surfaceCost)}`, 'warn');
     return { ok: false, reason: 'insufficient_materials' };
@@ -377,7 +385,7 @@ export function getOrbitalStarportUpgradeCost(level = 0, facilities = null) {
     { iron: 60, chip: 14, battery: 8, spirit_stone: 30, credits: 900 },
   ][level];
   if (!cost) return null;
-  if (facilities?.elevators > 0) {
+  if ((facilities?.poweredElevators ?? facilities?.elevators) > 0) {
     for (const id of Object.keys(cost)) cost[id] = Math.max(1, Math.round(cost[id] * 0.75));
   }
   return cost;
@@ -390,11 +398,12 @@ export function upgradeOrbitalStarport(game) {
     game.toast?.('近地轨道星港已达最高阶【三级武装星环母港】！', 'info');
     return { ok: false, reason: 'max_level' };
   }
-  const actualCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel, scanSurfaceAerospaceFacilities(game));
+  const fac=scanSurfaceAerospaceFacilities(game);
+  const actualCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel,fac);
   if (!actualCost) return { ok: false, reason: 'invalid_level' };
 
   if (!game._devGodMode && !canAffordMap(game.inv, actualCost)) {
-    game.toast?.(`扩建轨道星港还缺 ${missingMaterials(game.inv, actualCost)}`, 'warn');
+    game.toast?.(`${fac.elevators && !fac.poweredElevators ? '天梯停电，按原价施工。' : ''}扩建轨道星港还缺 ${missingMaterials(game.inv, actualCost)}`, 'warn');
     return { ok: false, reason: 'insufficient_materials', cost: actualCost };
   }
   if (!game._devGodMode) deductCostMap(game.inv, actualCost);
@@ -1487,8 +1496,8 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
       <div>
         <b style="color:#38f9d7;font-size:13.5px;">天地一体星际工业链 · 船坞总装与本星系四大实景空域</b>
         <span style="margin-left:8px;font-size:11.5px;color:#cbd5e1;">
-          地表干船坞：<b style="color:${fac.shipyards > 0 ? '#4ade80' : '#f97316'}">${fac.shipyards} 座</b> ·
-          天梯基座：<b>${fac.elevators}</b> ·
+          干船坞在线：<b style="color:${fac.poweredShipyards > 0 ? '#4ade80' : '#f97316'}">${fac.poweredShipyards}/${fac.shipyards}</b> ·
+          天梯在线：<b>${fac.poweredElevators}/${fac.elevators}</b> ·
           行星受能阵：<b>${fac.dysonRelays}</b> ·
           太空星港：<b style="color:#facc15">${starportTitles[st.orbitalStarportLevel]}</b>
         </span>

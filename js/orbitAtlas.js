@@ -348,8 +348,8 @@ export function renderOrbit(g,planet,selection,summary) {
 
 const business={
   planetary_dyson_relay:'每座供电 165 kW、旗舰护盾 +350。至少一座在线时，贸易护航的驳船耐久 +60。',
-  surface_shipyard:'解锁地表六型造舰。船坞在线时，古舰拖带上限 +18，回收舱多装 2 片合金板。',
-  orbital_elevator_base:'建港及扩建费用减约 25%。天梯在线时，矿带深钻提速 14%。',
+  surface_shipyard:'通电后可造六型星舰，古舰拖带上限 +18，回收舱多装 2 片合金板。',
+  orbital_elevator_base:'天梯在线时建港及扩建费用减约 25%，矿带深钻提速 14%。',
   rocket_starport:'把母舰组件装入发射井，点火后送进近轨船坞。',
   planetary_dome:'星穹塔积蓄盾能，拦截高轨袭击。护山阵开启时充能更快。',
   terraforming_nexus:'竣工解锁移山敕令，可改造山体、填海造陆或引水开河。',
@@ -409,7 +409,8 @@ export function inspectProject(ui,planet,selection,details) {
   if(selection.kind==='orbital_port') {
     const level=clamp(g.starportIndustry?.orbitalStarportLevel||0,0,3);
     const hint=level?'现役星港为旗舰增加 '+level*180+' 舰体、'+level*160+' 护盾。':'在轨组装使用独立配方，首级锚站解锁基础船台。';
-    const discount=upCost && planet.fac.elevators>0?'天梯减免已计入。':'';
+    const discount=upCost && planet.fac.elevators>0 ?
+      (planet.fac.poweredElevators ?? planet.fac.elevators)>0 ? '天梯减免已计入。' : '天梯停电，按原价施工。' : '';
     info.innerHTML=head(portNames[level],'#f6da8a',materialLine(g,upCost))+status(hint+discount);
     if(upCost) action(level?'扩建到 '+(level+1)+' 级':'建设近地锚站',upgrade,true);
     action('查看天梯',()=>pick('works_plan','orbital_elevator_base'));
@@ -474,7 +475,7 @@ export function inspectHull(ui, planet, blueprint, quote, details) {
     metric('直购',quote.price+' 币','#f4d68b')+'</div>'+
     line('船坞',surfaceCost,quote.surfaceValue)+line('轨道',orbitalCost,quote.orbitalValue);
   const route=(text,fn,hint)=>act.appendChild(btn(text,'btn-secondary',fn,{title:hint}));
-  route(planet.fac.shipyards?'定位船坞':'船坞图纸',()=>pick('works_plan','surface_shipyard'),quote.surfaceHint);
+  route(planet.fac.shipyards ? planet.fac.poweredShipyards===0 ? '船坞停电' : '定位船坞' : '船坞图纸',()=>pick('works_plan','surface_shipyard'),quote.surfaceHint);
   route(game.starportIndustry?.orbitalStarportLevel?'查看星港':'建设星港',()=>pick('orbital_port','orbital_port'),quote.orbitalHint);
   route(quote.shortfall?'商港换币':'商港航线',()=>pick('space_zone','trade_starport'),quote.buyHint);
   info.title='按材料基价与直购比较，不含设施。\n'+quote.buyHint;

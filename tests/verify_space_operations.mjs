@@ -372,3 +372,66 @@ for (const leg of [1,2]) seeded(5,()=>{
   assert.equal(ledger.fieldOps.escort.cleared,leg+1);
 });
 console.log('[PASS] replayable route rotation, alternative seams, minefields and ambush headings');
+
+{
+  for (const bp of Object.values(Port.STARSHIP_BLUEPRINTS)) {
+    const g=pilot({ships:false});
+    const dock=site(g,'surface_shipyard',false);
+    Object.assign(g.inv,bp.surfaceCost,{credits:bp.buyCredits});
+    const before={...g.inv};
+    const forge=()=>Port.orderStarship(g,'surface',bp.id);
+    const offer=()=>Port.getShipQuote(g,bp.id);
+    assert.equal(offer().canSurface,false);
+    assert.match(offer().surfaceHint,/停电/);
+    assert.equal(forge().reason,'no_power');
+    dock.powered=true;
+    dock.opStatus='no_power';
+    assert.equal(forge().reason,'no_power');
+    assert.deepEqual(g.inv,before);
+    assert.equal(g.starportIndustry.fleet.length,0);
+    assert.ok(offer().canBuy);
+    assert.ok(Port.orderStarship(g,'buy',bp.id).ok);
+    assert.equal(g.inv.credits,0);
+    const twin=site(g,'surface_shipyard',true);
+    twin.isBlueprint=true;
+    assert.equal(forge().reason,'no_power');
+    twin.isBlueprint=false;
+    const fac=Port.scanSurfaceAerospaceFacilities(g);
+    assert.equal(fac.shipyards,2);
+    assert.equal(fac.poweredShipyards,1);
+    assert.ok(offer().canSurface);
+    assert.ok(forge().ok);
+    assert.equal(g.starportIndustry.fleet.length,2);
+    for(const id of Object.keys(bp.surfaceCost)) assert.equal(g.inv[id]||0,0);
+  }
+  console.log('[PASS] 六舰断电拒造、不扣料、直购仍可用、另一座通电船坞可接单');
+}
+{
+  const g=pilot({ships:false}), lift=site(g,'orbital_elevator_base',false);
+  const quote=lv=>Port.getOrbitalStarportUpgradeCost(lv,Port.scanSurfaceAerospaceFacilities(g));
+  for(let lv=0;lv<3;lv++) {
+    lift.powered=false;
+    const full=Port.getOrbitalStarportUpgradeCost(lv);
+    assert.deepEqual(quote(lv),full);
+    lift.powered=true;
+    lift.opStatus='no_power';
+    assert.deepEqual(quote(lv),full);
+    delete lift.opStatus;
+    const cut=quote(lv);
+    for(const [id,n] of Object.entries(full)) assert.equal(cut[id],Math.round(n*.75));
+    g.inv={...cut};
+    lift.powered=false;
+    assert.equal(Port.orderStarship(g,'upgrade').reason,'insufficient_materials');
+    assert.deepEqual(g.inv,cut);
+    lift.powered=true;
+    assert.ok(Port.orderStarship(g,'upgrade').ok);
+    assert.equal(g.starportIndustry.orbitalStarportLevel,lv+1);
+    for(const id of Object.keys(cut)) assert.equal(g.inv[id]||0,0);
+  }
+  const h=pilot({ships:false});
+  site(h,'orbital_elevator_base',false);
+  h.inv=Port.getOrbitalStarportUpgradeCost(0);
+  assert.ok(Port.orderStarship(h,'upgrade').ok);
+  assert.equal(h.inv.credits||0,0);
+  console.log('[PASS] 天梯断电按原价、复电约七五折，三级星港报价与实扣一致');
+}
