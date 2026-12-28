@@ -90,6 +90,11 @@ public sealed partial class Valley
         }
         Produce();
         foreach (var b in Bots) Deliver(b);
+        if (Away)
+        {
+            if (Clock >= PortTicks) GoHome();
+            return;
+        }
         Caravan();
         if (Clock == Dark && Raid) Spawn();
         foreach (var p in People) { PersonTick(p); if (Event != null) break; }

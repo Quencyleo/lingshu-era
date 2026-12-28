@@ -25,6 +25,22 @@ void Run(Valley w, int n, int decision = 2)
         w.Advance();
     }
 }
+Ok(Atlas.HasEarth, "optional Earth geography pack installed and validated");
+var earth = new Atlas(Atlas.EarthSeed);
+Ok(earth.Moons.SequenceEqual(new[] { "月球" }) && new Atlas(seed).Moons.Count == 0, "Earth has one natural satellite, independent of procedural maps");
+int yangtze = earth.Pick(Biome.River), tibet = earth.Near(Biome.Mountain, 88, 33);
+Ok(earth.Cells.Length == 28800 && earth.Cells[yangtze].Kind == Biome.River && Math.Abs(earth.Longitude(yangtze) - 114) < 1.5 &&
+    Math.Abs(earth.Latitude(yangtze) - 30.5) < 1.5 && earth.Cells[tibet].Kind == Biome.Mountain && Math.Abs(earth.Latitude(tibet) - 33) < 2 &&
+    earth.Cells[60 * earth.Columns + 26].Kind == Biome.Sea, "Earth land, Pacific, highland and river geography");
+var earthStart = Start(Atlas.EarthSeed, yangtze);
+var highland = Start(Atlas.EarthSeed, tibet);
+Ok(earthStart.Tiles.Count(t => t.T == Terrain.Water) > 25 && highland.Tiles.Count(t => t.T == Terrain.Rock) > earthStart.Tiles.Count(t => t.T == Terrain.Rock) &&
+    Read(earthStart.Serialize()).Site == yangtze, "Earth choice drives local terrain, large grid site survives save");
+var eastShip = Flotilla(Atlas.EarthSeed, yangtze, 0);
+eastShip.Apply(new(Op.Sail, 1, Pos(29, 11))); eastShip = Read(eastShip.Serialize());
+Ok(eastShip.Away && eastShip.Origin == yangtze && eastShip.Site == earth.Port(yangtze, 1) && eastShip.Ground == Biome.Mountain, "Earth voyage resolves against the loaded grid");
+eastShip.Apply(new(Op.GoHome));
+Ok(eastShip.Site == yangtze && eastShip.Seed == Atlas.EarthSeed && !eastShip.Away, "Earth return preserves origin and world identity");
 var a = new Atlas(seed);
 var b = Start(seed, a.Pick(Biome.Mountain));
 var c = New();
@@ -131,6 +147,50 @@ Run(v, 45); int fermenting = v.Tiles[barrel + delta].Work;
 v = Read(v.Serialize()); v.Apply(new(Op.Moor, landing, helm));
 Ok(v.Dockings == 2 && fermenting > 0 && v.Tiles[barrel].Work == fermenting && v.Tiles[barrel + delta].B == Block.None, "reverse move keeps in-progress recipe after reload");
 Run(v, 130); Ok(v.Tiles[barrel + 1].Count == 1 && v.Tiles[keg].Work == 0, "ship and shore logistics stay independent after moving");
+// Launch from a selected region while one carrier is in transit and a shore brewery is running.
+v = Flotilla(seed, a.Pick(Biome.Mountain), 2);
+v.Apply(new(Op.Touch, 0, keg));
+v.Apply(new(Op.Place, (int)Block.Bot, Pos(17, 12)));
+v.People[0].At = Pos(28, 11); v.People[0].Task = "驻守"; v.People[0].Target = v.People[0].At;
+for (int n = 0; n < 35 && v.Bots[0].Cargo == 0; n++) v.Advance();
+var origin = v.Freeze(); int startSite = v.Site; var boat = v.Hull(helm);
+Ok(v.Mode == 2 && v.Ground == Biome.Mountain && v.Bots.Count == 2 && v.Bots[0].Cargo == -2, "selected terrain and mode, independent carriers");
+v.Apply(new(Op.Sail, 7, helm)); v.Apply(new(Op.Sail, 0, basket));
+v.Foes.Add(new() { At = Home - 1 }); v.Apply(new(Op.Sail, 0, helm)); v.Foes.Clear();
+Ok(!v.Away && v.Pack[3] == origin.Pack[3] && v.Tiles.SequenceEqual(origin.Tiles), "invalid port, bad helm and raid cost nothing");
+v.Apply(new(Op.Sail, 0, helm));
+int moved = v.Find(Block.Helm).Single() - helm;
+Ok(v.Away && v.Site == a.Port(startSite, 0) && v.Site != startSite && v.Local == 0 && v.Pack[3] == origin.Pack[3] - Fare &&
+   v.Hull(helm + moved).SetEquals(boat.Select(i => i + moved)) && v.Rate[barrel + moved] == 4,
+   "foreign harbor uses a different atlas site and the original 45-tile workshop");
+Ok(v.People[0].At == origin.People[0].At + moved && v.Bots.Single().Cargo == -2 && v.Bots[0].Reserved == barrel + moved, "crew and loaded carrier keep relative coordinates and reservation");
+v.Apply(new(Op.Place, (int)Block.Remove, helm + moved)); v.Apply(new(Op.Moor, helm + moved, landing));
+v.Apply(new(Op.Touch, -1, helm + moved)); v.Apply(new(Op.Trade, 3)); v.Apply(new(Op.Sail, 1, helm + moved)); v.Apply(new(Op.Unload));
+Ok(v.Victory == 0 && v.Tiles[helm + moved].B == Block.Helm && v.Pack[6] == origin.Pack[6] && v.Unloaded == 0 && v.Local == 0, "port blocks reconstruction, duplicate sailing, launch, remote purchases and empty orders");
+Run(v, 45); v = Read(v.Serialize());
+Ok(v.Away && v.Clock == 45 && v.Tiles[barrel + moved].Work > 0, "in-port save restores the running barrel and suspended home");
+Run(v, 104);
+Ok(v.InBaskets == 1 && v.Produced == 1, "real carrier finishes a batch abroad");
+v.Apply(new(Op.Touch, -1, Home)); v.Apply(new(Op.Unload));
+Ok(v.InBaskets == 0 && v.Unloaded == 1 && v.Pack[6] == origin.Pack[6] + 9 && v.Sales == 1, "market right click consumes exactly one physical bottle");
+v = Read(v.Serialize()); var snapshot = v.Freeze(); string checkpoint = snapshot.Serialize();
+v.Apply(new(Op.GoHome)); v.Apply(new(Op.GoHome));
+Ok(!v.Away && v.Voyages == 1 && v.Site == startSite && v.Clock == origin.Clock && v.People.SequenceEqual(origin.People) &&
+    v.Bots.Contains(origin.Bots[1]) && Enumerable.Range(0, W * H).Where(i => !boat.Contains(i)).All(i => v.Tiles[i].Equals(origin.Tiles[i])),
+    "return restores all non-ship cells, shore robot, assignments and clock with no second fare");
+Ok(boat.All(i => v.Tiles[i].Equals(snapshot.Tiles[i + moved])) && v.Bots.Single(bot => boat.Contains(bot.At)).Cargo == snapshot.Bots[0].Cargo,
+    "return preserves the latest in-flight work without copying old ship stock");
+Run(v, 15); Ok(checkpoint == snapshot.Serialize(), "resuming homeland does not mutate the renderer's port snapshot");
+v = Flotilla(seed, a.Port(startSite, 1), 2); v.Tiles[barrel + 1].Count = 5;
+int mineral = v.Pack[2], jade = v.Pack[3]; v.Clock = 209; v.Apply(new(Op.Sail, 1, helm));
+Ok(v.Away && v.Site != v.Origin && v.Local == 1, "a colony on the preferred harbor is routed to a distinct site");
+for (int i = 0; i < 5; i++) v.Apply(new(Op.Unload));
+Ok(v.Unloaded == 3 && v.InBaskets == 2 && v.Pack[2] == mineral + 12 && v.Pack[3] == jade - Fare + 3, "stone port order limit, no excess payout");
+Run(v, PortTicks);
+Ok(!v.Away && v.Clock == 209 && v.Pace == 0 && v.Voyages == 1 && v.Event == null && v.Foes.Count == 0, "timed return pauses without a phantom raid");
+v.Advance(); Ok(v.Event?.Title == "西桥的铃声", "home event not skipped by a voyage");
+v = Demonstration(); v.Pack[3] = 1; v.Apply(new(Op.Sail, 1, helm));
+Ok(!v.Away && v.Pack[3] == 1, "no stranding when fuel runs short");
 if (args.Length > 0)
 {
     var mods = new ModHub(); var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));

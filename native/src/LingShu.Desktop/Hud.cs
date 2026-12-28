@@ -12,13 +12,22 @@ sealed partial class View
         d.Fill(0, 0, Width, Top, Black); d.Rule(0, Top - 1, Width, Top - 1, C(0xb18d54));
         d.Sprite("i_jade_pendant", 40, 59, 46);
         d.Text("灵枢纪元", 71, 4, 160, 43, 32, Gold, 0, true, true);
-        d.Text("归 灯 谷   /   " + Atlas.Regions[(int)v.Ground], 74, 40, 180, 24, 14, Dim);
+        d.Text((v.Away ? Ports[v.Local] : "归 灯 谷") + "   /   " + Atlas.Regions[(int)v.Ground], 74, 40, 180, 24, 14, Dim);
         d.Rule(237, 16, 237, 55, Line);
-        d.Text($"第 {v.Day} 日", 257, 9, 130, 32, 22, White, 0, true);
-        d.Text(v.Clock >= Dark ? "入夜" : v.Clock >= 330 ? "薄暮" : v.Clock >= 180 ? "日中" : "清晨", 258, 39, 74, 21, 14, v.Clock >= Dark ? Blue : Mint);
-        d.Text(v.Endless ? "长居" : v.Mode == 0 ? "安居  /  七夜" : v.Mode == 1 ? "守灯  /  七夜" : "烽火  /  七夜", 363, 10, 162, 30, 16, Dim);
-        d.Bar(341, 47, 180, 6, Math.Min(DayTicks, v.Clock), DayTicks, v.Clock >= Dark ? Blue : Gold);
-        d.Fill(341 + 180 * Dark / DayTicks, 43, 2, 14, Red);
+        if (v.Away)
+        {
+            d.Text($"停靠 {v.InPortSeconds} 秒", 255, 8, 230, 32, 20, White, 0, true);
+            d.Text("返航", 257, 40, 75, 21, 14, Gold);
+            d.Bar(311, 47, 207, 6, PortTicks - v.Clock, PortTicks, Mint);
+        }
+        else
+        {
+            d.Text($"第 {v.Day} 日", 257, 9, 130, 32, 22, White, 0, true);
+            d.Text(v.Clock >= Dark ? "入夜" : v.Clock >= 330 ? "薄暮" : v.Clock >= 180 ? "日中" : "清晨", 258, 39, 74, 21, 14, v.Clock >= Dark ? Blue : Mint);
+            d.Text(v.Endless ? "长居" : v.Mode == 0 ? "安居  /  七夜" : v.Mode == 1 ? "守灯  /  七夜" : "烽火  /  七夜", 363, 10, 162, 30, 16, Dim);
+            d.Bar(341, 47, 180, 6, Math.Min(DayTicks, v.Clock), DayTicks, v.Clock >= Dark ? Blue : Gold);
+            d.Fill(341 + 180 * Dark / DayTicks, 43, 2, 14, Red);
+        }
         d.Sprite("spirit_lamp", 570, 60, 40);
         d.Text("灯火 " + v.Lamp, 601, 10, 126, 29, 17, Mint, 0, true); d.Bar(604, 46, 102, 6, v.Lamp, 100, Mint);
         Button(746, 15, 112, 42, v.Pace == 0 ? "开始  ▸" : "暂 停", () => Key(Keys.Space), v.Pace == 0, "空格 · 暂停时仍可建造、投料");
@@ -27,18 +36,20 @@ sealed partial class View
             int speed = 1 << k;
             Button(867 + k * 60, 15, 53, 42, speed + "×", () => send(new(Op.Speed, speed)), v.Pace == speed);
         }
-        Button(1080, 15, 128, 42, "山河 · 交涉", () => Open("trade"), false, "M   出售米酒、采购、议和");
+        Button(1080, 15, 128, 42, v.Away ? "交货 · 返航" : "山河 · 交涉", () => Key(Keys.M), v.Away, v.Away ? "G   船筐交货或提前返航" : "M   出售米酒、采购、议和");
         Button(1217, 15, 94, 42, "指引", () => Open("help"), false, "F1   操作与玩法");
         Button(1320, 15, 101, 42, "宗务", () => Open("menu"), false, "Esc   存读档、新局、退出");
     }
     (string, string) Objective()
     {
         var v = world; int keg = Array.FindIndex(v.Tiles, c => c.B == Block.Keg);
+        if (v.Away) return ($"{Ports[v.Local]}   ·   交酒 {v.Unloaded}/{OrderSize}",
+            v.Unloaded >= OrderSize ? "订单已满。按 G 返航，余货和正在酿的酒都会随船回去。" :
+            $"空手右键市集交酒，每壶换 {Rewards[v.Local]}。只收船筐里的酒，按 G 可提前返航。");
         if (helm >= 0) return ("选新泊位", "按船舵定位。移到南边的空地，整片变青后右键确认。红格有障碍。");
-        if (v.Shipyard && v.Dockings == 0) return ("把酒坊搬上船", "右边是逐格拼的酒坊船。F 选船，右键把船舵落在南边空地。按空格开工。");
-        if (v.Shipyard && v.Dockings > 0) return ("船到，酒坊还在", "仓、桶、筐和机关人随船抵达。R 看船舱顶棚。想改船形，可继续铺舟板。");
         if (v.People.Any(p => p.Hp <= 0)) return ("有人倒下了", "切到守备，右键用回春救人。也可以等门人带药来救。");
         if (v.Foes.Count > 0) return ("山道来袭", "守备栏选落雷，右键轰击敌群。受伤时用回春，灯火不足就修灯。");
+        if (v.Shipyard && v.Voyages == 0) return ("带着酒坊走商", "空格开工，按 G 选客港。船上已备好米，机关人会边酿边装筐。F 只在本地图移泊。");
         if (v.Pledge == v.Day + 1 && v.Beds < v.People.Count) return ("留宿的承诺", $"床位 {v.Beds} / {v.People.Count}。明早前在营造栏选卧榻，右键放在空地。");
         if (v.Produced == 0 && keg >= 0)
         {
@@ -83,7 +94,7 @@ sealed partial class View
         {
             d.Text(Book.Lore[member.Id], 1097, y + 2, 332, 27, 15, White);
             d.Text(member.Memory, 1098, y + 35, 225, 30, 14, Dim);
-            Button(1335, y + 32, 90, 33, "自主", () => send(new(Op.Focus, 0, -1, selected)), false, "取消驻守或指派，恢复自主行动", 14);
+            if (!v.Away) Button(1335, y + 32, 90, 33, "自主", () => send(new(Op.Focus, 0, -1, selected)), false, "取消驻守或指派，恢复自主行动", 14);
         }
         y += 80; d.Rule(1097, y, 1424, y, Line);
         d.Text("谷 中 纪 事", 1096, y + 5, 185, 34, 16, Gold, 0, true);
@@ -112,15 +123,19 @@ sealed partial class View
     {
         var v = world;
         d.Fill(0, Bottom, Edge, Height - Bottom, Black); d.Rule(0, Bottom, Edge, Bottom, Line);
-        for (int k = 0; k < tabs.Length; k++)
+        if (v.Away) { tab = 0; PortBar(); }
+        else
         {
-            int j = k; Button(14 + k * 96, Bottom + 8, 89, 32, tabs[k], () => { tab = j; Clear(); }, tab == k, "", 15);
+            for (int k = 0; k < tabs.Length; k++)
+            {
+                int j = k; Button(14 + k * 96, Bottom + 8, 89, 32, tabs[k], () => { tab = j; Clear(); }, tab == k, "", 15);
+            }
+            Button(498, Bottom + 8, 99, 32, "屋顶  R", ToggleRoof, roofs, "检查与规划每一格屋顶，不遮挡门人和家具", 15);
+            Button(604, Bottom + 8, 90, 32, "走商  G", OpenPassage, v.Shipyard && v.Voyages == 0, "查看航线，把整座船坊开到客港", 15);
+            Button(702, Bottom + 8, 90, 32, "移泊  F", SelectShip, helm >= 0, "选最近的船舵，右键指定新落点", 15);
+            string info = helm >= 0 ? "右键移泊 · Esc 取消" : hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用    ·    空格暂停";
+            d.Text(info, 798, Bottom + 7, 268, 32, 14, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
         }
-        Button(498, Bottom + 8, 99, 32, "屋顶  R", ToggleRoof, roofs, "检查与规划每一格屋顶，不遮挡门人和家具", 15);
-        Button(604, Bottom + 8, 90, 32, "观筑  V", Inspect, false, "打开岸上酒坊的独立体素试景", 15);
-        Button(702, Bottom + 8, 90, 32, "移泊  F", SelectShip, helm >= 0, "选最近的船舵，右键指定新落点", 15);
-        string info = helm >= 0 ? "右键移泊 · Esc 取消" : hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用    ·    空格暂停";
-        d.Text(info, 798, Bottom + 7, 268, 32, 14, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
         int n = tab == 0 ? 7 : groups[tab].Length, w = (Edge - 22) / n;
         for (int k = 0; k < n; k++)
         {

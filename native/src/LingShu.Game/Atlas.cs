@@ -1,12 +1,13 @@
 namespace LingShu.Game;
 
 public enum Biome { Sea, Plain, Forest, Mountain, River }
-public readonly record struct Land(Biome Kind, int Nation, double Height, double Rain);
-public sealed class Atlas
+public readonly record struct Land(Biome Kind, int Nation, double Height, double Rain, char Cover = '.');
+public sealed partial class Atlas
 {
     public const int W = 68, H = 42;
     public readonly int Seed;
-    public readonly Land[] Cells = new Land[W * H];
+    public readonly Land[] Cells;
+    public readonly int Columns = W, Rows = H;
     public static readonly string[] Regions = ["海域", "沃野", "密林", "群山", "河谷"];
     public static readonly string[] States = ["岚泽盟", "玄铁庭", "赤旌国"];
     public static readonly string[] Features = ["请选陆地", "平坦开阔，田地增产", "木材丰茂，草药成片", "岩脊密布，富含灵矿", "河流贯穿，临水田增产"];
@@ -27,6 +28,12 @@ public sealed class Atlas
     public Atlas(int seed)
     {
         Seed = seed;
+        if (IsEarth)
+        {
+            Columns = EarthWidth; Rows = EarthHeight;
+            Cells = ReadEarth(); return;
+        }
+        Cells = new Land[W * H];
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
         {
             double r = Math.Pow((x - 33.5) / 34, 2) + Math.Pow((y - 20.5) / 21, 2);
@@ -62,7 +69,16 @@ public sealed class Atlas
             }
         }
     }
-    public int Pick(Biome b, int nation = -1) => Enumerable.Range(0, W * H).Where(i => Cells[i].Kind != Biome.Sea)
+    public int Port(int origin, int country)
+    {
+        var preferred = country == 0 ? Biome.River : Biome.Mountain;
+        return Enumerable.Range(0, Cells.Length)
+            .Where(i => i != origin && Cells[i].Nation == country && Cells[i].Kind != Biome.Sea)
+            .OrderBy(i => Cells[i].Kind != preferred)
+            .ThenBy(i => IsEarth ? Distance(i, country == 0 ? 115 : 66, country == 0 ? 31 : 35) : Math.Abs(i / W - 21) + Math.Abs(i % W - (country == 0 ? 16 : 35)))
+            .FirstOrDefault(-1);
+    }
+    public int Pick(Biome b, int nation = -1) => IsEarth ? Near(b, 114, 30.5, nation) : Enumerable.Range(0, W * H).Where(i => Cells[i].Kind != Biome.Sea)
       .MinBy(i => (Cells[i].Kind == b ? 0 : 10000) + (nation < 0 || Cells[i].Nation == nation ? 0 : 100) + Math.Abs(i / W - 21) + Math.Abs(i % W - 34));
 }
 
@@ -82,7 +98,7 @@ public sealed partial class Valley
         v.Rebuild();
         return v;
     }
-    void Generate(Land patch)
+    void GenerateTerrain(Land patch)
     {
         int s = MapSeed;
         for (int x = 0; x < W; x++) for (int y = 0; y < H; y++)
@@ -104,6 +120,10 @@ public sealed partial class Valley
             if (y == 15) { if (land == Terrain.Water) Tiles[i].B = Block.Bridge; else land = Terrain.Grass; }
             Tiles[i].T = land;
         }
+    }
+    void Generate(Land patch)
+    {
+        GenerateTerrain(patch);
         for (int x = 15; x <= 19; x++) for (int y = 10; y <= 13; y++)
         {
             ref var c = ref Tiles[Pos(x, y)]; c.T = Terrain.Grass;

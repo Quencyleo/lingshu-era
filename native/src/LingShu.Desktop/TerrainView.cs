@@ -19,6 +19,7 @@ sealed partial class View
     }
     public void Wheel(int d)
     {
+        if (IsLanding) { Magnify(d); return; }
         if (page != "" || world.Event != null) return;
         tile = Math.Clamp(tile + Math.Sign(d) * 4, 26, 94); Pan(0, 0);
     }

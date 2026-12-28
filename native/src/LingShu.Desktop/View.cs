@@ -70,11 +70,12 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     }
     void Close() { page = ""; send(new(Op.Speed, resume)); }
     void Show(string message) { toast = message; until = anim + 3100; }
-    void ChoosePlace()
+    void ChoosePlace(bool ship = false)
     {
         if (chosen < 0 || atlas == null) return;
-        send(new(Op.Fresh, atlas.Seed, chosen, mode));
+        send(new(ship ? Op.Flotilla : Op.Fresh, atlas.Seed, chosen, mode));
         page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1; cx = 21; cy = 15; tile = 46;
+        if (ship) DockView();
     }
     void Load(int slot)
     {
@@ -87,6 +88,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (page == "study") { StudyKey(key); return; }
         if (page != "")
         {
+            if (IsLanding && ChartKey(key)) return;
             if (key == Keys.Escape && page != "landing") Close();
             else if (key == Keys.Enter && page == "landing") ChoosePlace();
             else if (key == Keys.F9) Load(1);
@@ -96,8 +98,9 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (key == Keys.Escape) { if (tool != Block.None || hand >= 0 || helm >= 0) Clear(); else if (roofs) ToggleRoof(); else Open("menu"); return; }
         switch (key)
         {
-            case Keys.F: SelectShip(); break;
-            case Keys.V: Inspect(); break;
+            case Keys.G: OpenPassage(); break;
+            case Keys.F: if (!world.Away) SelectShip(); else OpenPassage(); break;
+            case Keys.V: if (!world.Away) Inspect(); break;
             case Keys.F1: Open("help"); break;
             case Keys.F5: send(new(Op.Save, 1)); break;
             case Keys.F9: Open("read"); break;
@@ -110,8 +113,8 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             case Keys.A: Pan(-1, 0); break;
             case Keys.D: Pan(1, 0); break;
             case Keys.B: tab = 0; Clear(); break;
-            case Keys.M: Open("trade"); break;
-            case Keys.R: ToggleRoof(); break;
+            case Keys.M: if (world.Away) OpenPassage(); else Open("trade"); break;
+            case Keys.R: if (!world.Away) ToggleRoof(); break;
             case Keys.Home: cx = 21; cy = 15; break;
         }
     }
@@ -132,6 +135,11 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     public void Draw(Graphics g, Valley v, int time, string? error = null)
     {
         world = v; anim = time;
+        if (wasAway != v.Away)
+        {
+            wasAway = v.Away; Clear(); roofs = false; tab = 0; baked = -1;
+            cx = 21; cy = v.Away ? 12 : 14; tile = 46;
+        }
         d.Begin(g); g.Clear(Black); hits.Clear(); tip = "";
         if (hand >= 0 && v.Pack[hand] <= 0) hand = -1;
         if (!v.People.Any(p => p.Id == selected) && v.People.Count > 0) selected = v.People[0].Id;
@@ -166,5 +174,5 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             ItemPic(hand, mouse.X + 30, mouse.Y - 3, 36);
         }
     }
-    public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); }
+    public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); globe.Dispose(); }
 }

@@ -4,84 +4,11 @@ sealed partial class View
 {
     Bitmap? planet;
     int planetSeed = -1;
-    void PaintPlanet(Atlas map)
-    {
-        if (planet != null && planetSeed == map.Seed) return;
-        planetSeed = map.Seed;
-        planet ??= new Bitmap(Atlas.W * 13, Atlas.H * 13, PixelFormat.Format32bppPArgb);
-        var old = d.G; using var g = Graphics.FromImage(planet); d.Begin(g);
-        g.Clear(C(0x103144));
-        for (int i = 0; i < map.Cells.Length; i++)
-        {
-            int x = i % Atlas.W * 13, y = i / Atlas.W * 13;
-            var c = map.Cells[i];
-            int k = Atlas.Hash(x, y, map.Seed);
-            int rgb = c.Kind switch
-            {
-                Biome.Sea => c.Height > .14 ? 0x215367 : 0x123747,
-                Biome.Forest => 0x396746,
-                Biome.Plain => c.Rain > .3 ? 0x8aab68 : 0xb7ac68,
-                Biome.River => 0x469fba,
-                _ => 0x837f6b
-            };
-            d.Fill(x, y, 13, 13, C(rgb));
-            d.Fill(x, y, 13, 13, C(k % 2 == 0 ? 0x12251d : 0xffedc3, k % 26));
-            if (c.Kind == Biome.Mountain)
-            {
-                g.FillPolygon(d.Brush(C(0x454e4d)), [new Point(x, y + 12), new Point(x + 7, y), new Point(x + 13, y + 12)]);
-                g.FillPolygon(d.Brush(C(0xebe2cb)), [new Point(x + 4, y + 6), new Point(x + 7, y), new Point(x + 10, y + 6)]);
-            }
-            else if (c.Kind == Biome.Forest)
-            {
-                d.Fill(x + 6, y + 7, 2, 5, C(0x464531)); d.Oval(x + 2, y + 1, 9, 9, C(0x274837)); d.Oval(x + 3, y + 1, 6, 6, C(0x60854a));
-            }
-            else if (c.Kind == Biome.River || c.Kind == Biome.Sea && k % 7 == 0) d.Fill(x + 3, y + 6, 7, 2, C(0xb2edda, 112));
-            if (c.Kind != Biome.Sea)
-            {
-                if (i % Atlas.W > 0 && map.Cells[i - 1].Nation != c.Nation) d.Fill(x, y, 2, 13, Gold);
-                if (i >= Atlas.W && map.Cells[i - Atlas.W].Nation != c.Nation) d.Fill(x, y, 13, 2, Gold);
-            }
-        }
-        for (int k = 0; k < 3; k++)
-        {
-            int p = map.Pick(Biome.Plain, k);
-            int x = p % Atlas.W * 13 + 6, y = p / Atlas.W * 13;
-            d.Sprite("town_banner", x, y, 38); Tag(x, y - 6, Atlas.States[k], Polity[k], 15);
-        }
-        d.Begin(old);
-    }
     void Landing()
     {
-        atlas ??= new Atlas(world.Seed);
-        if (chosen < 0) chosen = atlas.Pick(Biome.River);
-        var a = atlas; var cell = a.Cells[chosen];
-        d.Glow(570, 230, 850, C(0x346056, 120));
-        d.Sprite("i_jade_pendant", 87, 103, 61);
-        d.Text("灵枢纪元", 133, 31, 255, 75, 48, White, 0, true, true);
-        d.Text("七 夜 归 灯", 383, 48, 222, 47, 22, Gold);
-        d.Text("选择落点   /   在山河图上点一格陆地，或从下方挑一种地貌", 67, 103, 851, 44, 18, Dim);
-        d.Fill(60, 156, 900, 562, JadePanel); d.Trim(60, 156, 900, 562, Line); PaintPlanet(a); d.G.DrawImageUnscaled(planet!, 68, 164);
-        bool h = Hot(68, 164, 884, 546, () =>
-        {
-            int i = (mouse.X - 68) / 13 + Atlas.W * ((mouse.Y - 164) / 13);
-            if (a.Cells[i].Kind != Biome.Sea) chosen = i; else Show("请选择陆地，蓝色河谷也可以落脚");
-        });
-        if (h)
-        {
-            int i = (mouse.X - 68) / 13 + Atlas.W * ((mouse.Y - 164) / 13);
-            var t = a.Cells[i]; d.Frame(68 + i % Atlas.W * 13, 164 + i / Atlas.W * 13, 13, 13, White, 2);
-            tip = t.Kind == Biome.Sea ? "海域" : Atlas.States[t.Nation] + "  ·  " + Atlas.Regions[(int)t.Kind] + "  /  " + Atlas.Features[(int)t.Kind];
-        }
-        int x = 74 + chosen % Atlas.W * 13, y = 170 + chosen / Atlas.W * 13;
-        d.G.DrawEllipse(d.Pen(Black, 5), x - 16, y - 16, 32, 32); d.G.DrawEllipse(d.Pen(Gold, 3), x - 16, y - 16, 32, 32);
-        d.Fill(x - 3, y - 3, 7, 7, White);
-        Biome[] types = [Biome.River, Biome.Mountain, Biome.Forest, Biome.Plain];
-        for (int i = 0; i < 4; i++)
-        {
-            var t = types[i]; Button(60 + 156 * i, 743, 144, 47, Atlas.Regions[(int)t], () => chosen = a.Pick(t), cell.Kind == t, Atlas.Features[(int)t]);
-        }
-        Button(698, 743, 262, 47, "换一颗星球", () => { atlas = new Atlas(Random.Shared.Next(100000, 999999)); chosen = -1; planetSeed = -1; });
-        d.Text($"星图 {a.Seed}      坐标 {chosen % Atlas.W}，{chosen / Atlas.W}     /     金线为国境", 62, 802, 896, 46, 16, Dim);
+        if (atlas == null || chosen < 0) SwitchWorld(atlas ?? new Atlas(world.Seed));
+        var a = atlas!; var cell = a.Cells[chosen];
+        StarChart(a);
         d.Fill(986, 62, 395, 785, JadePanel); d.Trim(986, 62, 395, 785, Line);
         d.Text("在这里落脚", 1012, 83, 335, 56, 29, Gold, 0, true, true);
         d.Text(Atlas.States[cell.Nation] + "   /   " + Atlas.Regions[(int)cell.Kind], 1014, 141, 322, 37, 23, White, 0, true);
@@ -89,13 +16,14 @@ sealed partial class View
         d.Para(new[] { "本地酒价高 1 钱，行商愿意收你的第一壶酒。", "本地石料交易更划算，适合修筑工事。", "与赤旌初始关系较好，更容易减少来敌。" }[cell.Nation], 1014, 229, 330, 63, 16, Dim);
         d.Rule(1014, 298, 1354, 298, Line);
         for (int i = 0; i < 3; i++) { d.Draw("face" + i, 1016 + i * 96, 320, 80, 80); d.Frame(1016 + i * 96, 320, 80, 80, Line); }
-        d.Text("三人、一盏灯、一间没盖完的酒坊。", 1012, 408, 352, 38, 16, White);
+        d.Text(a.IsEarth ? "地球地貌包   ·   势力均为架空设定" : "三人、一盏灯、一间没盖完的酒坊。", 1012, 408, 352, 38, 16, White);
         for (int i = 0; i < 3; i++) { int j = i; Button(1014 + 115 * i, 469, 104, 42, new[] { "安居", "守灯", "烽火" }[i], () => mode = j, mode == i); }
         d.Para(new[] { "没有袭击，专心营造、酿酒、交涉。", "奇数夜有来敌。守过七夜，或亲手造一艘归舟远航。", "每晚来袭。试试提前修筑防线、换取停战。" }[mode], 1014, 534, 332, 71, 17, Dim);
-        Button(1014, 621, 339, 61, "落 地 建 宗    ▸", ChoosePlace, true, "回车进入 · 初始暂停", 21);
-        Button(1014, 700, 162, 45, "继续自动档", () => Load(0), false, exists(0) ? "继续上次进度" : "暂无自动档");
-        Button(1190, 700, 162, 45, "读取手动档", () => Load(1), false, exists(1) ? "读取 F5 存档" : "暂无手动档");
-        d.Text("新局自动存档独立于网页版", 1013, 766, 340, 42, 15, Dim, 1);
+        Button(1014, 613, 339, 56, "落 地 建 宗    ▸", () => ChoosePlace(), true, "回车进入 · 自己搭建，初始暂停", 21);
+        Button(1014, 682, 339, 52, "携飞舟开局   ·   酒坊船", () => ChoosePlace(true), false, "沿用所选落点和难度，附一艘可拆改的酒坊船和额外物资", 18);
+        Button(1014, 750, 162, 45, "继续自动档", () => Load(0), false, exists(0) ? "继续上次进度" : "暂无自动档");
+        Button(1190, 750, 162, 45, "读取手动档", () => Load(1), false, exists(1) ? "读取 F5 存档" : "暂无手动档");
+        d.Text("试航档独立保存，不改网页和旧版进度", 1013, 803, 340, 30, 15, Dim, 1);
     }
     void Card(int x, int y, int w, int h, string title)
     {
@@ -128,10 +56,11 @@ sealed partial class View
     void Modal()
     {
         var v = world;
+        if (page == "passage") { Passage(); return; }
         if (page is "menu" or "read")
         {
             Card(461, 166, 518, 568, page == "read" ? "读取进度" : "宗务");
-            Button(496, 274, 448, 50, "返回山谷", Close, true);
+            Button(496, 274, 448, 50, v.Away ? "继续停靠" : "返回山谷", Close, true);
             Button(496, 336, 448, 50, "保存到手动档    F5", () => { send(new(Op.Save, 1)); Close(); });
             Button(496, 398, 219, 50, "读手动档", () => Load(1));
             Button(725, 398, 219, 50, "读自动档", () => Load(0));
@@ -179,7 +108,7 @@ sealed partial class View
                 "机关人：先卖酒换钱。仓存稻米，留可通行的门，它会搬米投桶、取酒入筐。",
                 "每晨每人一份米，床位不足会失去信赖。赠酒能和好；信赖低于 25 会拒令。",
                 "守备：弩台自动射击，点落雷再右键敌群。倒地后 20 秒内用回春救人。",
-                "船：连铺 8 格舟板、1 舵 2 灵机。F 移泊 1 灵石，右键船舵远航结局 4 灵石。",
+                "归舟：8 格连通舟板、1 舵 2 灵机。G 走商、F 移泊；空手右键船舵是远航结局。",
                 "空格暂停   1 / 2 / 4 倍速   M 交涉   B 背包   F5 保存   F9 读档   Esc 宗务",
                 "WASD 或中键平移   滚轮缩放   R 查看屋顶   Home 回家   F11 全屏"];
             for (int i = 0; i < lines.Length; i++) d.Text(lines[i], 291, 223 + i * 51, 858, 49, 17, i % 2 == 0 ? White : Mint);

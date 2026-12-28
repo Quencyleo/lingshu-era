@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 <ItemGroup><ProjectReference Include="../../src/LingShu.Engine/LingShu.Engine.csproj" /><ProjectReference Include="../../src/LingShu.ModKit/LingShu.ModKit.csproj" /></ItemGroup>
+<ItemGroup>
+  <Content Include="../../worlds/earth-v1.map" Link="worlds/earth-v1.map" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+</ItemGroup>
 </Project>

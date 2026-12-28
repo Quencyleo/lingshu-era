@@ -22,7 +22,7 @@ public sealed partial class Valley
                 {
                     c.Work = 0; c.Count = People.Any(p => p.Id == 3) ? 2 : 1;
                     Produced += c.Count; Effect(i, "酒香 +" + c.Count);
-                    if (Produced == c.Count) Message("第一桶酒熟了！空手右键取酒。");
+                    if (Produced == c.Count) Message(Away && Bots.Count > 0 ? "第一桶酒熟了！等机关人送入船筐，再交给市集。" : "第一桶酒熟了！空手右键取酒。");
                 }
             }
             if (c.B == Block.Farm && !Covered[i] && c.Count == 0)

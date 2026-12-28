@@ -1,6 +1,6 @@
 namespace LingShu.Game;
 
-// The hull is derived from the connected tiles at the helm. No prefab, secondary inventory or separate map.
+// The hull is derived from the connected tiles at the helm. The same geometry is used for local moves and trade voyages.
 public sealed partial class Valley
 {
     public bool Shipyard;
@@ -78,10 +78,12 @@ public sealed partial class Valley
         Effect(to, "落舟", 1, helm); Message($"归舟移泊 · {hull.Count} 格，耗 1 灵石。");
     }
 
-    // Isolated design playground. Use the same order path as player construction.
-    public static Valley Demonstration()
+    public static Valley Demonstration() => Flotilla(2728, -1, 0);
+
+    // Use the same order path as player construction at the chosen landing site.
+    public static Valley Flotilla(int seed, int site, int mode)
     {
-        var v = Start(2728, -1, 0);
+        var v = Start(seed, site, mode);
         v.Shipyard = true;
         void Build(Block b, int x, int y)
         {
@@ -90,6 +92,12 @@ public sealed partial class Valley
         for (int x = 21; x <= 31; x++) for (int y = 9; y <= 20; y++)
         {
             if (y != 15) v.Tiles[Pos(x, y)] = default;
+        }
+        // Relocate the two starting fields and beds displaced by the dry dock.
+        for (int x = 17; x <= 18; x++)
+        {
+            v.Tiles[Pos(x, 16)] = new() { B = Block.Farm };
+            v.Tiles[Pos(x, 17)] = new() { B = Block.Bed };
         }
         v.Tiles[Pos(32, 8)] = new() { B = Block.Sword };
         v.Tiles[Pos(32, 21)] = new() { B = Block.Pillar };
@@ -111,7 +119,7 @@ public sealed partial class Valley
         Build(Block.Bed, 24, 12); Build(Block.Bed, 26, 12); Build(Block.Bot, 25, 11);
         v.Apply(new(Op.Touch, 0, Pos(24, 10)));
         v.Fx.Clear(); v.History.Clear();
-        v.Message("岸上、舟上各有酒坊。按 F 选择新泊位。");
+        v.Message("按空格开工，G 看航线。船上酒坊靠岸后也能继续酿酒。");
         return v;
     }
 }

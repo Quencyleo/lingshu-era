@@ -21,11 +21,12 @@ static class Program
         try
         {
             bool study = args is ["--showcase"]; bool yard = args is ["--shipyard"];
+            Session.Root = Path.Combine(Session.Root, "Voyages");
             if (yard) Session.Root = Path.Combine(Session.Root, "Shipyard");
             if (study) Session.Root = Path.Combine(Session.Root, "Courtyard");
-            using var unique = new Mutex(true, yard ? @"Local\LingShu.GuiDeng_Shipyard" : study ? @"Local\LingShu.GuiDeng_Study" : @"Local\LingShu.GuiDeng_01", out bool owned);
+            using var unique = new Mutex(true, yard ? @"Local\LingShu.GuiDeng_Voyages_Shipyard" : study ? @"Local\LingShu.GuiDeng_Voyages_Study" : @"Local\LingShu.GuiDeng_Voyages_01", out bool owned);
             if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
-            using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard);
+            using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard, args is ["--earth"]);
             Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
             AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
             Application.Run(new Window(session, study, yard)); return 0;
@@ -39,6 +40,7 @@ static class Program
         using var scene = new View(c =>
         {
             if (c.Op == Op.Fresh) v = Valley.Start(c.Arg, c.Tile, c.Who);
+            else if (c.Op == Op.Flotilla) v = Valley.Flotilla(c.Arg, c.Tile, c.Who);
             else v.Apply(c);
             report.Add(c.ToString());
         }, _ => false);
@@ -53,7 +55,39 @@ static class Program
         void Click(int x, int y, bool right = false) { scene.Move(x, y); scene.Click(right); Shot(); }
         void Wait(int n) { for (int i = 0; i < n; i++) v.Advance(); scene.Move(-1, -1); Shot(); Shot(); }
         void Verify(bool ok, string text) { if (!ok) throw new Exception(text + " " + string.Join("; ", report)); report.Add("PASS " + text); }
-        Shot("planet"); Click(1140, 650); scene.Move(-1, -1); Shot("valley");
+        var globeAtlas = new Atlas(Atlas.EarthSeed);
+        using (var lens = new Globe())
+        {
+            int tested = 0;
+            foreach (int i in new[] { 0, 239, globeAtlas.Cells.Length - 1, globeAtlas.Pick(Biome.River), globeAtlas.Near(Biome.Mountain, 88, 33) })
+                foreach (int magnification in new[] { 1, 2, 4 })
+                {
+                    lens.Look(globeAtlas.Longitude(i), globeAtlas.Latitude(i), magnification);
+                    if (lens.Pick(globeAtlas, new(Globe.X, Globe.Y)) != i || lens.Project(globeAtlas, i) != new Point(Globe.X, Globe.Y))
+                        throw new Exception("Projection mismatch at " + i);
+                    tested++;
+                }
+            lens.Look(179, 0);
+            int edge = 60 * globeAtlas.Columns, opposite = edge + 120;
+            Verify(lens.Project(globeAtlas, edge) is Point here && lens.Pick(globeAtlas, here) == edge && lens.Project(globeAtlas, opposite) == null &&
+                lens.Pick(globeAtlas, new(0, 0)) == -1, $"{tested} globe center round trips, seam, hidden hemisphere and off-disk hit testing");
+        }
+        Shot("planet");
+        Click(662, 75); scene.Move(-1, -1); Shot("earth");
+        int riverSite = scene.LandingSite;
+        Verify(riverSite == globeAtlas.Pick(Biome.River), "earth pack opens on the Yangtze");
+        scene.BeginTurn(new(510, 427)); scene.Turning(new(715, 487)); scene.EndTurn(new(715, 487)); Shot();
+        Verify(scene.LandingSite == riverSite && Math.Abs(scene.CameraEast - 102) > 60, "drag rotates without moving the selected landing");
+        Click(122, 501); scene.Move(-1, -1); Shot("amazon");
+        Verify(scene.LandingSite == globeAtlas.Near(Biome.River, -60, -3), "Amazon bookmark crosses the globe");
+        Click(120, 298); scene.Move(-1, -1); scene.Wheel(1); scene.Wheel(1); Shot("earth-zoom");
+        Click(510, 427);
+        Verify(scene.LandingSite == riverSite, "2x projected center selects the same tile");
+        Click(907, 73); scene.Move(-1, -1); Shot("earth-flat");
+        Click(69, 165); Verify(scene.LandingSite == riverSite, "ocean on the flat map cannot replace land");
+        Click(68 + (int)((riverSite % globeAtlas.Columns + .5) * 884 / globeAtlas.Columns), 164 + (int)((riverSite / globeAtlas.Columns + .5) * 546 / globeAtlas.Rows));
+        Verify(scene.LandingSite == riverSite, "flat map and globe agree on the selected river cell");
+        Click(800, 73); Click(662, 75); scene.Move(-1, -1); Shot(); Click(1140, 650); scene.Move(-1, -1); Shot("valley");
         Verify(!scene.IsLanding && v.Ground == Biome.River, "river landing");
         Click(90, 850); scene.Move(349, 260); Shot("hand"); Click(356, 239, true);
         Verify(v.Tiles[Pos(17, 11)].Work > 0 && v.Pack[0] == 16, "left bag -> right barrel");
@@ -110,6 +144,21 @@ static class Program
         Click(890, 623, true); Verify(v.Dockings == 1 && work > 0 && v.Tiles[Pos(25, 17)].Work == work, "F moves live brewery and preserves fermentation");
         Wait(130); Shot("moored");
         Verify(v.Tiles[Pos(26, 17)].Count > 0, "robot uses the relocated basket after docking");
+        scene.Key(Keys.Escape); Shot(); Click(620, 548); Click(1150, 708);
+        Verify(v.Shipyard && v.Mode == 1 && v.Dockings == 0 && v.Clock == 0 && v.Hull(Pos(29, 11)).Count == 45, "landing -> workshop start uses selected difficulty");
+        scene.Move(-1, -1); Shot(); ms += 4000; Shot("flotilla");
+        scene.Key(Keys.Space); Wait(44);
+        int homeSite = v.Site, originalWork = v.Tiles[Pos(25, 10)].Work;
+        scene.Key(Keys.G); Shot("routes"); Click(1000, 407);
+        Verify(v.Away && v.Site != homeSite && v.Local == 0 && originalWork > 0 && v.Tiles[v.Find(Block.Keg).Single()].Work == originalWork, "G -> river port with in-progress production");
+        Wait(100); Shot("port");
+        Verify(v.InBaskets == 1, "delivery at the new port");
+        Click(540, 561, true); Verify(v.Unloaded == 1 && v.InBaskets == 0, "right click port market");
+        scene.Move(-1, -1); ms += 4200; scene.Key(Keys.G); Shot("receipt");
+        Click(990, 563);
+        Verify(!v.Away && v.Site == homeSite && v.Clock == 44 && v.Voyages == 1 && v.Pace == 0, "return button restores origin, brew and time");
+        scene.Key(Keys.G); Shot(); Click(1000, 584); Wait(34); Shot("stone-port");
+        Verify(v.Away && v.Local == 1 && v.Origin == homeSite, "second destination is playable");
         File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
     }
 }

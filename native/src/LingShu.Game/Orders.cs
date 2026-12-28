@@ -20,6 +20,8 @@ public sealed partial class Valley
             if (c.Op == Op.Decide && c.Arg >= 0 && c.Arg < Event.Options.Length) Decide(c.Arg);
             return;
         }
+        if (Away) { PortCommand(c); return; }
+        if (c.Op == Op.Sail) { Sail(c.Tile, c.Arg); return; }
         var p = People.FirstOrDefault(x => x.Id == c.Who);
         if (c.Op == Op.Trade) { if (c.Arg >= 6) Sign(c.Arg - 6); else Trade(c.Arg); return; }
         if (c.Op == Op.Cancel) { Focus = -1; return; }
@@ -34,7 +36,7 @@ public sealed partial class Valley
     }
     public bool Buildable(int i, Block b)
     {
-        if (!grid.Has(i)) return false;
+        if (Away || !grid.Has(i)) return false;
         Cell t = Tiles[i];
         if (b.IsRoofOrder()) return Rooms[i] >= 0 && t.T is not (Terrain.Water or Terrain.Tree) && !t.B.Relic();
         if (b == Block.Harvest) return t.T is Terrain.Tree or Terrain.Herb or Terrain.Ore or Terrain.Rock;

@@ -13,14 +13,14 @@ static class WindowCheck
         using var timer = new System.Windows.Forms.Timer() { Interval = 120 };
         var clock = Stopwatch.StartNew();
         var report = new List<string> { Session.Root };
-        int step = 0;
+        int step = 0, selectedSite = -1;
         Exception? failure = null;
         Application.ThreadException += (_, e) => { failure = e.Exception; win.Close(); };
         timer.Tick += (_, _) =>
         {
             try
             {
-                if (clock.ElapsedMilliseconds > 14500) throw new TimeoutException("phase " + step + " " + session.Engine.Fault);
+                if (clock.ElapsedMilliseconds > 32000) throw new TimeoutException("phase " + step + " " + session.Engine.Fault);
                 // Synchronous paint keeps the same hit map even in a non-composited test desktop.
                 using var image = new Bitmap(win.Width, win.Height);
                 win.DrawToBitmap(image, new Rectangle(Point.Empty, win.Size));
@@ -60,6 +60,39 @@ static class WindowCheck
                     case 22: if (!v.Covered[Pos(17, 11)]) return; win.TestKey(Keys.R); break;
                     case 23:
                         report.Add("PASS real window R / skylight / auto-roof / R");
+                        win.TestKey(Keys.Escape); break;
+                    case 24: win.TestClick(618, 548); break;
+                    case 25: win.TestClick(657, 73); break;
+                    case 26:
+                        selectedSite = win.LandingSite;
+                        win.TestTurn(new Point(510, 427), new Point(650, 320));
+                        if (selectedSite != win.LandingSite) throw new Exception("drag changed selection");
+                        win.TestClick(115, 402); break;
+                    case 27:
+                        if (selectedSite == win.LandingSite) throw new Exception("plateau marker not active");
+                        win.TestClick(118, 298); break;
+                    case 28:
+                        win.TestClick(510, 427); break;
+                    case 29:
+                        if (selectedSite != win.LandingSite) throw new Exception("globe center mismatch");
+                        win.TestClick(1150, 708); break;
+                    case 30:
+                        if (!v.Shipyard) return;
+                        if (v.Seed != Atlas.EarthSeed || v.Site != selectedSite || v.Ground != Biome.River) throw new Exception("wrong planet or region");
+                        report.Add("PASS real window Earth pack / drag / plateau / Yangtze / globe click -> site " + v.Site);
+                        win.TestKey(Keys.G); break;
+                    case 31: win.TestClick(1000, 407); break;
+                    case 32: if (!v.Away) return; win.TestKey(Keys.D4); break;
+                    case 33: if (v.InBaskets == 0) return; win.TestClick(540, 561, true); break;
+                    case 34: if (v.Unloaded != 1) return; win.TestKey(Keys.G); break;
+                    case 35: win.TestClick(990, 563); break;
+                    case 36:
+                        if (v.Voyages != 1 || v.Away || v.Pace != 0) return;
+                        if (v.Sales != 1 || v.Unloaded != 1 || v.Clock != 0) throw new Exception("voyage state drift");
+                        var saved = Valley.Read(File.ReadAllText(Session.Slot(0)));
+                        var harbor = Valley.Read(File.ReadAllText(Session.Slot(0) + ".bak"));
+                        if (saved.Away || !harbor.Away || saved.Site != harbor.Origin || harbor.Unloaded != 1) throw new Exception("travel saves");
+                        report.Add("PASS real window landing -> G -> 4x dockside brewing -> market click -> return & two recoverable saves");
                         timer.Stop(); win.Close(); return;
                 }
                 report.Add($"phase={step++} tick={v.Tick} rice={v.Pack[0]} wine={v.Pack[5]} rate={v.Rate[Pos(17, 11)]}");
@@ -69,6 +102,6 @@ static class WindowCheck
         timer.Start(); Application.Run(win);
         File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
         if (failure != null) throw failure;
-        if (step != 23) throw new Exception("Window exited prematurely");
+        if (step != 36) throw new Exception("Window exited prematurely");
     }
 }

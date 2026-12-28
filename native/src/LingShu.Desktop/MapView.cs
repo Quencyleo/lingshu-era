@@ -41,6 +41,7 @@ sealed partial class View
             int foot = y + h - 1;
             if (t.B == Block.Lamp)
             {
+                if (v.Away) { Market(x, y); continue; }
                 d.Glow(x, y - 10, night > 0 ? 155 : 100, C(0xffc35d, 156)); d.Oval(x - h, y + 7, z, 13, C(0x031614, 100));
                 d.Sprite("spirit_lamp", x, foot, z * 4 / 3); d.Sprite("campfire_" + s % 4, x - z + 6, foot, z * 3 / 4);
                 if (night > 0) { d.Sprite("spirit_lamp_lit", x, foot, z * 4 / 3); d.Sprite("campfire_" + s % 4 + "_lit", x - z + 6, foot, z * 3 / 4); }
@@ -68,9 +69,9 @@ sealed partial class View
             ref var c = ref v.Tiles[i]; int x = X(i), y = Y(i);
 
             if (x < 0 || x >= Edge || y < Top || y >= Bottom + 40) continue;
-            if (c.B == Block.Helm) Tag(x, y - h - 25, helm == i ? "移泊中" : "船舵 · F", Gold);
+            if (c.B == Block.Helm) Tag(x, y - h - 25, v.Away ? "返航 · G" : helm == i ? "移泊中" : "走商 · G", Gold);
             if (c.B.Relic() && c.Count == 0) Tag(x, y + h - 8, Book.Plans[c.B].Name, Gold);
-            if (c.B == Block.Lamp && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
+            if (c.B == Block.Lamp && !v.Away && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
             if (c.B == Block.Keg)
             {
                 string label = c.Count > 0 ? "酒熟了" : c.Work > 0 ? $"{(360 - c.Work + v.Rate[i] * 10 - 1) / (v.Rate[i] * 10)} 秒" : "酒桶";
@@ -138,7 +139,7 @@ sealed partial class View
         }
         RoofControls();
         if (hover >= 0 && helm < 0) TileInfo(hover);
-        else if (v.Pace == 0 && helm < 0) Tag(v.Shipyard ? 198 : Edge / 2, Bottom - 43, v.Shipyard ? "已暂停   空格开工   ·   F 移泊" : "已暂停   空格开始   ·   可先安排建造和投料", Gold, 15);
+        else if (v.Pace == 0 && helm < 0) Tag(v.Shipyard ? 198 : Edge / 2, Bottom - 43, v.Away ? "已暂停   空格继续   ·   G 返航" : v.Shipyard ? "已暂停   空格开工   ·   G 走商" : "已暂停   空格开始   ·   可先安排建造和投料", Gold, 15);
     }
     (int, int) Tween(int i, int prev, int n, int t)
     {
@@ -150,7 +151,7 @@ sealed partial class View
     {
         var v = world; var t = v.Tiles[i];
         string room = v.Indoor(i) ? $"室内 ×{v.Rate[i] * .5:0.0}" : v.Covered[i] ? "棚下 ×1" : v.Rooms[i] < 0 ? "承重" : v.Tiles[i].Roof == Ceiling.Covered ? "缺支撑" : "露天";
-        string obj = t.B != Block.None ? Book.Plans[t.B].Name : t.F == Base.Deck ? "舟板" : t.F == Base.Floor ? "地板" : Book.Land[(int)t.T];
+        string obj = v.Away && i == Home ? Ports[v.Local] : t.B != Block.None ? Book.Plans[t.B].Name : t.F == Base.Deck ? "舟板" : t.F == Base.Floor ? "地板" : Book.Land[(int)t.T];
         string action = t.B switch
         {
             Block.Keg => t.Count > 0 ? "空手右键收酒" : t.Work > 0 ? "发酵中  " + t.Work * 100 / 360 + "%" : "左键举米  →  右键入桶",
@@ -159,7 +160,8 @@ sealed partial class View
             Block.Farm => v.Covered[i] ? "缺少日照 · 按 R 留空" : (v.Wet(i) ? "临水增产  " : "") + (t.Count > 0 ? "右键收稻" : "生长 " + t.Work * 100 / 480 + "%"),
             Block.Altar => "右键派人修行 · 自动凝灵",
             Block.Bed => "右键派人休息",
-            Block.Helm => "F 整船移泊 · 右键远航结局",
+            Block.Lamp when v.Away => "市集 · 空手右键交酒，G 返航",
+            Block.Helm => v.Away ? "G 返航" : "G 走商 · F 移泊 · 右键远航结局",
             _ when t.B.Relic() => t.Count > 0 ? "遗迹已探尽" : "右键派人离谷 26 秒",
             _ when t.B.Boundary() => "墙与门可封闭房间",
             _ when t.T == Terrain.Water => "建栈桥连通两岸",

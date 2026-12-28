@@ -9,7 +9,7 @@ public enum Base { Earth, Floor, Deck }
 public enum Ceiling { Auto, Covered, Open }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
 public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -38,7 +38,7 @@ public static class Book
         [Block.Altar] = new("聚灵阵", "室内加速，凝成灵石或供人修行", 3, 4, 1),
         [Block.Table] = new("饭桌", "晨食共享，每天全员信赖 +5", 3),
         [Block.Deck] = new("舟板", "连铺 8 格，装上舵和两座引擎", 1, 1),
-        [Block.Helm] = new("船舵", "F 移泊 · 空手右键选择远航结局", 4, 1, 1),
+        [Block.Helm] = new("船舵", "G 走商 · F 移泊 · 空手右键选择远航结局", 4, 1, 1),
         [Block.Motor] = new("灵机", "放在舟板上，为归舟提供动力", 2, 3, 2),
         [Block.Sword] = new("断剑冢", "右键派人离谷 26 秒，带回剑诀"),
         [Block.Ruin] = new("古丹阁", "右键派人离谷 26 秒，寻找丹方"),
@@ -113,7 +113,7 @@ public sealed partial class Valley
     [JsonIgnore] public int MapSeed => unchecked(Seed + Site * 2111);
     [JsonIgnore] public int Speed => Event != null || Victory != 0 ? 0 : Pace;
     [JsonIgnore] public int Front => (Day + MapSeed % 2 + 2) % 2 == 0 ? Pos(0, 15) : Pos(W - 1, 15);
-    [JsonIgnore] public bool Raid => Mode > 0 && (Mode == 2 || Day % 2 == 1) && Day != Tribute;
+    [JsonIgnore] public bool Raid => !Away && Mode > 0 && (Mode == 2 || Day % 2 == 1) && Day != Tribute;
     [JsonIgnore] public int Beds => Tiles.Count(t => t.B == Block.Bed);
     public void Hint(string s) { Note = s; Notice++; }
     public void Message(string s)
@@ -167,10 +167,12 @@ public sealed partial class Valley
     public static Valley Read(string json)
     {
         var v = JsonSerializer.Deserialize<Valley>(json, options) ?? throw new InvalidDataException();
-        if (v.Schema != 1 || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
+        if (v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
           v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
-          v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.W * Atlas.H ||
+          v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) ||
           v.Tiles.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");
+        if (v.Seed == Atlas.EarthSeed && !Atlas.HasEarth) throw new InvalidDataException("请恢复地球地图包后再读档");
+        v.ValidatePassage();
         int rev = v.Revision; v.Rebuild(); v.Revision = rev; return v;
     }
 }
