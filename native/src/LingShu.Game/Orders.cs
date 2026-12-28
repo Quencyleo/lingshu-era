@@ -4,11 +4,13 @@ public sealed partial class Valley
 {
     public bool Afford(Block b)
     {
+        if (b == Block.Bot && Cores > 0) return true;
         Plan p = Book.Plans[b];
         return Pack[1] >= p.Wood && Pack[2] >= p.Stone && Pack[3] >= p.Jade && Pack[6] >= p.Coin && (b != Block.Heal || Pack[4] >= 1);
     }
     void Pay(Block b)
     {
+        if (b == Block.Bot && Cores > 0) { Cores--; return; }
         Plan p = Book.Plans[b]; Pack[1] -= p.Wood; Pack[2] -= p.Stone; Pack[3] -= p.Jade; Pack[6] -= p.Coin;
     }
     public void Apply(Cmd c)
@@ -22,6 +24,7 @@ public sealed partial class Valley
         }
         if (Away) { PortCommand(c); return; }
         if (c.Op is Op.Cook or Op.Eat or Op.Toast) { Supper(c); return; }
+        if (c.Op == Op.Dose) { Dose(c.Who); return; }
         if (c.Op == Op.ReserveWine)
         {
             if (EmergencyWine)
@@ -60,9 +63,9 @@ public sealed partial class Valley
         if (b == Block.Bridge) return t.T == Terrain.Water && t.B == Block.None;
         if (t.T != Terrain.Grass || t.B == Block.Lamp || t.B.Relic()) return false;
         if (b == Block.Bot) return Pass(i) && Bots.Count < 16;
-        if (b == Block.Floor || b == Block.Deck) return t.F == Base.Earth && !t.B.Boundary() && (b == Block.Floor || t.B == Block.None);
-        if (b == Block.Door && t.B == Block.Wall) return true;
-        if (b == Block.Wall && (People.Any(x => x.At == i) || Bots.Any(x => x.At == i) || Foes.Any(x => x.At == i) || Trader?.At == i || i == Gate(0) || i == Gate(2))) return false;
+        if (b.Paving() || b == Block.Deck) return t.F == Base.Earth && !t.B.Boundary() && (b.Paving() || t.B == Block.None);
+        if (b.IsDoor() && t.B.IsWall()) return true;
+        if (b.IsWall() && (People.Any(x => x.At == i) || Bots.Any(x => x.At == i) || Foes.Any(x => x.At == i) || Trader?.At == i || i == Gate(0) || i == Gate(2))) return false;
         if (b is Block.Motor or Block.Helm) return t.F == Base.Deck && t.B == Block.None;
         if (t.F == Base.Deck) return t.B == Block.None && b is Block.Wall or Block.Door or Block.Bed or Block.Table or Block.Keg or Block.Basket or Block.Store or Block.Tower or Block.Altar;
         return t.B == Block.None && b != Block.None && !b.Relic() && b != Block.Lamp && t.F != Base.Deck;
@@ -74,10 +77,10 @@ public sealed partial class Valley
         if (!Afford(b)) { Hint("材料不够 · " + Book.Plans[b].Name); return; }
         if (b.IsRoofOrder())
         {
-            var wish = b switch { Block.Roof => Ceiling.Covered, Block.Skylight => Ceiling.Open, _ => Ceiling.Auto };
+            var wish = b switch { Block.Roof => Ceiling.Covered, Block.Panel => Ceiling.Panel, Block.Skylight => Ceiling.Open, _ => Ceiling.Auto };
             if (c.Roof == wish) return;
             c.Roof = wish; Rebuild();
-            Hint(wish == Ceiling.Covered && !Supported[i] ? "已标记，四格内需要墙、门或山岩支撑" : Covered[i] ? "此格有顶" : "此格露天"); return;
+            Hint((wish is Ceiling.Covered or Ceiling.Panel) && !Supported[i] ? "已标记，四格内需要墙、门或山岩支撑" : Covered[i] ? "此格有顶" : "此格露天"); return;
         }
         if (b == Block.Harvest) { c.Mark = true; Hint("已标记开采 · 门人将自行前往"); return; }
         if (b == Block.Heal)
@@ -105,9 +108,10 @@ public sealed partial class Valley
             {
                 Hint("桥上有人"); return;
             }
-            if (c.B == Block.None) { Pack[1]++; c.F = Base.Earth; }
+            if (c.B == Block.None) { Pack[c.F is Base.Paver or Base.Plate ? 2 : 1]++; c.F = Base.Earth; }
             else
             {
+                if (c.B.Station()) EmptyStation(ref c);
                 if (c.B == Block.Store) Pack[0] += c.Count;
                 if (c.B == Block.Keg && c.Aging)
                 {
@@ -120,7 +124,7 @@ public sealed partial class Valley
                     if (c.B == Block.Keg && c.Work > 0) Pack[0] += 2;
                 }
                 if (c.B == Block.Farm) Pack[0] += c.Count;
-                var plan = Book.Plans[c.B]; Pack[1] += (plan.Wood + 1) / 2; Pack[2] += plan.Stone / 2;
+                var plan = Book.Plans[c.B]; Pack[1] += (plan.Wood + 1) / 2; Pack[2] += (plan.Stone + (c.B == Block.SteelWall ? 1 : 0)) / 2;
                 c.B = Block.None; c.Count = c.Work = c.Damage = 0;
             }
         }
@@ -131,6 +135,11 @@ public sealed partial class Valley
             {
                 case Block.Bot: Bots.Add(new() { At = i }); Message("机关人已启动，给原料仓放些米。"); return;
                 case Block.Floor: c.F = Base.Floor; break;
+                case Block.Paver:
+                case Block.Plate:
+                    c.F = b == Block.Paver ? Base.Paver : Base.Plate;
+                    if (c.Roof == Ceiling.Auto) c.Roof = Ceiling.Open;
+                    break;
                 case Block.Deck: c.F = Base.Deck; break;
                 default: c.B = b; break;
             }
@@ -143,6 +152,7 @@ public sealed partial class Valley
     void Touch(int i, int item, Person? p)
     {
         ref Cell c = ref Tiles[i];
+        if (c.B.Station()) { UseStation(i, item); return; }
         if (item >= 0)
         {
             if (item > 6 || Pack[item] < 1) { Hint("背包中已无此物"); return; }

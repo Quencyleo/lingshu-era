@@ -23,7 +23,8 @@ namespace LingShu.Field
                 piece.name=name;piece.transform.position=pos;return piece;
             }
             var part=Model(block.ToString(),s=>Fitting(s,block));
-            if(block is Block.Store or Block.Keg or Block.Basket)props.Add((tile,part.transform));
+            if(block is Block.Store or Block.Keg or Block.Basket || block.Station())props.Add((tile,part.transform));
+            if(block.Station())StationMotor(tile,pos);
             if(block==Block.Keg || block==Block.Farm || block==Block.Basket || block==Block.Store)
             {
                 var crop=Model("Stock",s=>s.Box(0,0,0,.12f,.18f,.15f,0xffd57a));
@@ -88,6 +89,8 @@ namespace LingShu.Field
             int[] pair={-1,1};
             switch(block)
             {
+                case Block.Crucible:case Block.Cabinet:case Block.Assembler:case Block.ToolRack:
+                    StudioFurniture(s,block);break;
                 case Block.Lamp:
                     Band(0,.83f,.157f,iron);Band(.16f,.619f,.11f,0x648385);
                     B(0,.26f,0,.19f,.47f,.19f,dark);Band(.58f,.31f,.1f,gold);
@@ -183,6 +186,7 @@ namespace LingShu.Field
         }
         void RefreshWorks()
         {
+            RunStations();
             if(flame!=null)flame.localScale=new Vector3(1,.89f+.17f*Mathf.Sin(Time.time*8)+.063f*Mathf.Sin(Time.time*17),1);
             foreach(var t in turbines)t.rotor.localRotation=Quaternion.Euler(0,0,game.Tick*7.3f+elapsed*73);
             int power=game.Away?0:Math.Min(shields.Count,turbines.Count*2);

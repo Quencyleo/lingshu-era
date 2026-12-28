@@ -119,12 +119,17 @@ namespace LingShu.Field
             bool ew=Boundary(x-1,y)||Boundary(x+1,y),ns=Boundary(x,y-1)||Boundary(x,y+1);
             bool vert=ns&&!ew;
             obstructions.Add(new Bounds(Pos3(i,.92f),new Vector3(vert?.6f:1.12f,1.95f,ns?1.12f:.6f)));
+            int mask=WallSide(x,y);
+            bool alloy=game.Tiles[i].B is Block.SteelDoor or Block.SteelWall;
             void Part(float u,float z,float bottom,float w,float d,float height,int color,bool glow=false)
             {
-                var s=Layer(glow?"lamp":"solid");
+                var s=Partition(mask,glow?1:0);
                 if(vert)s.Box(x+z,-y+u,bottom,d,w,height,color);
                 else s.Box(x+u,-y+z,bottom,w,d,height,color);
             }
+            Sill(Layer("solid"),x,y,alloy);
+            WallSection(Partition(mask,2),x,-y,vert,ew&&ns,alloy,door);
+            if(alloy){SteelWallParts(mask,x,-y,vert,ew&&ns,door);return;}
             Part(0,0,0,1,.23f,1.5f,door?0x923d26:0x80412d);
             Part(0,0,0,1,.34f,.15f,0x51434b);
             Part(0,0,.12f,1,.37f,.059f,0xaa8161);
@@ -135,8 +140,8 @@ namespace LingShu.Field
             Part(0,0,1.39f,1,.32f,.062f,0xe3a870);
             if(ew&&ns)
             {
-                Layer("solid").Box(x,-y,0,.32f,1,1.52f,0x64352c);
-                Layer("solid").Box(x,-y,1.51f,.39f,1,.16f,0x254359);
+                Partition(mask,0).Box(x,-y,0,.32f,1,1.52f,0x64352c);
+                Partition(mask,0).Box(x,-y,1.51f,.39f,1,.16f,0x254359);
             }
             foreach(int j in new[]{-1,1})
             {
@@ -175,16 +180,20 @@ namespace LingShu.Field
         }
         void Roof()
         {
-            var covered=new bool[W*H];
+            var covered=new bool[W*H];var metal=new bool[W*H];
             for(int i=0;i<W*H;i++)
             {
-                covered[i]=game.Covered[i];
+                covered[i]=game.Covered[i];metal[i]=covered[i]&&game.Tiles[i].Roof==Ceiling.Panel;
                 if(!game.Tiles[i].B.Boundary())continue;
                 for(int u=Math.Max(0,i%W-1);u<=Math.Min(W-1,i%W+1);u++)
                 for(int v=Math.Max(0,i/W-1);v<=Math.Min(H-1,i/W+1);v++)
-                    covered[i]|=game.Covered[Pos(u,v)];
+                {
+                    int neighbor=Pos(u,v);
+                    covered[i]|=game.Covered[neighbor];
+                    metal[i]|=game.Covered[neighbor]&&game.Tiles[neighbor].Roof==Ceiling.Panel;
+                }
             }
-            bool Roofed(int x,int y) => x>=0&&x<W&&y>=0&&y<H&&covered[Pos(x,y)];
+            bool Roofed(int x,int y) => x>=0&&x<W&&y>=0&&y<H&&covered[Pos(x,y)]&&!metal[Pos(x,y)];
             var mesh=new Surface();
             Vector3 Peak(int x,int y)
             {
@@ -203,6 +212,7 @@ namespace LingShu.Field
             {
                 if(!covered[i])continue;
                 int x=i%W,y=i/W;
+                if(metal[i]){WorkshopRoof(mesh,metal,x,y);continue;}
                 var a=Peak(x,y);var b=Peak(x+1,y);var c=Peak(x+1,y+1);var d=Peak(x,y+1);
                 if(!Roofed(x-1,y)){a.x-=.18f;d.x-=.18f;}
                 if(!Roofed(x+1,y)){b.x+=.18f;c.x+=.18f;}
@@ -217,6 +227,23 @@ namespace LingShu.Field
                     mesh.Face(P(t,0)+rise,P(t+.041f,0),P(t+.041f,1),P(t,1)+rise,Ink(0x326578));
                 }
                 // Cap the ridge along the local roof, without assuming a rectangular room.
+                // A two-cell-wide crown has a flat strip. Cap the centre rather than
+                // leaving a line of bare flat tiles where the two pitches meet.
+                if(a.y>2.45f&&a.y==b.y&&a.y==c.y&&a.y==d.y&&Peak(x,y-1).y<a.y&&Peak(x,y+2).y<d.y)
+                {
+                    var p=(a+c)*.5f;
+                    mesh.Box(p.x,p.z,p.y+.019f,1.03f,.243f,.12f,0x164459);
+                    mesh.Box(p.x,p.z,p.y+.132f,1.015f,.133f,.074f,0x468480);
+                    foreach(int sign in new[]{-1,1})
+                    {
+                        float edge=p.x+.45f*sign;
+                        mesh.Box(edge,p.z,p.y+.112f,.092f,.235f,.084f,0xbc7b33);
+                        if(Peak(x+(sign<0?-1:2),y).y>=p.y)continue;
+                        mesh.Box(edge+.131f*sign,p.z,p.y+.151f,.301f,.195f,.105f,0x235764);
+                        mesh.Box(edge+.238f*sign,p.z,p.y+.247f,.121f,.166f,.133f,0xd99c48);
+                        mesh.Box(edge+.291f*sign,p.z,p.y+.369f,.08f,.115f,.124f,0xffd47e);
+                    }
+                }
                 if(d.y>2.5f&&c.y>2.5f&&d.y>a.y&&Peak(x,y+2).y<d.y)
                 {
                     var mid=(d+c)*.5f;

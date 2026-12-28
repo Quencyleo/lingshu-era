@@ -9,6 +9,22 @@ namespace LingShu.Field
 {
     public sealed partial class ValleyGame
     {
+        // Preserve the colour buffer without the swap chain's undefined alpha channel.
+        static Texture2D FrameBuffer()
+        {
+            var tex=new Texture2D(Screen.width,Screen.height,TextureFormat.RGB24,false);
+            tex.ReadPixels(new Rect(0,0,Screen.width,Screen.height),0,0,false);
+            tex.Apply(false,false);
+            return tex;
+        }
+        IEnumerator SaveFrame(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex=FrameBuffer();
+            try {File.WriteAllBytes(path,tex.EncodeToPNG());Debug.Log("Screenshot "+path);}
+            catch(Exception ex){Show("截图失败");Debug.LogException(ex);}
+            finally {Destroy(tex);}
+        }
         // Explicit opt-in player integration test. No reads or writes of player saves.
         IEnumerator RunChecks()
         {
@@ -27,7 +43,7 @@ namespace LingShu.Field
             {
                 yield return null;
                 yield return new WaitForEndOfFrame();
-                var tex=ScreenCapture.CaptureScreenshotAsTexture();
+                var tex=FrameBuffer();
                 if(tex==null){Check(false,"empty framebuffer "+name);yield break;}
                 int lo=765,hi=0;
                 for(int y=15;y<tex.height;y+=23)for(int x=12;x<tex.width;x+=23)
@@ -151,6 +167,7 @@ namespace LingShu.Field
             Act(new Cmd(Op.Unload));Check(game.Unloaded==1,"automatic ship workshop produces a real delivery at the market");
             yield return Capture("port");Act(new Cmd(Op.GoHome));
             Check(!game.Away && game.HasDock() && game.Network.Linked(1),"ship and route persist after returning");
+            yield return StudioChecks(Check,Capture);
             File.AppendAllText(log,failed?"FAILED\n":"DONE\n");
             Application.Quit(failed?1:0);
         }

@@ -9,11 +9,12 @@ using System.Text.Json.Serialization;
 namespace LingShu.Game;
 
 public enum Terrain { Grass, Water, Rock, Ore, Tree, Herb }
-public enum Base { Earth, Floor, Deck }
-public enum Ceiling { Auto, Covered, Open }
+public enum Base { Earth, Floor, Deck, Paver, Plate }
+public enum Ceiling { Auto, Covered, Open, Panel }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
-public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof, Wind, Dome }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision, ReserveWine, Cook, Eat, Toast }
+public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof, Wind, Dome,
+    SteelWall, SteelDoor, Paver, Plate, Panel, Crucible, Cabinet, Assembler, ToolRack }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision, ReserveWine, Cook, Eat, Toast, Dose }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -56,12 +57,25 @@ public static class Book
         [Block.Skylight] = new("留空", "留出采光天井，格下作物能生长"),
         [Block.AutoRoof] = new("自动", "按房间封闭情况自动铺顶或揭顶"),
         [Block.Wind] = new("风力机", "每台为两座护盾塔供能", 3, 1),
-        [Block.Dome] = new("护盾塔", "供电后守五格，三塔并网覆盖全境", 3, 2, 1)
+        [Block.Dome] = new("护盾塔", "供电后守五格，三塔并网覆盖全境", 3, 2, 1),
+        [Block.SteelWall] = new("钢墙", "拼接墙板，右键拖动连续铺设", Stone: 1),
+        [Block.SteelDoor] = new("气密门", "保留通行，可覆盖墙体", Stone: 2),
+        [Block.Paver] = new("青石砖", "铺满内室，再逐格加盖屋顶", Stone: 1),
+        [Block.Plate] = new("钢地板", "防滑地板，未手动加盖的格子留空", Stone: 1),
+        [Block.Panel] = new("金属顶", "轻钢顶板，四格内需有支撑；R 查看"),
+        [Block.Crucible] = new("丹炉", "两株草药炼一枚回元丹，配百子柜提速", 2, 2, 1),
+        [Block.Cabinet] = new("百子柜", "同室丹炉可获得炼丹房加成", 2),
+        [Block.Assembler] = new("装配台", "两石一木制一具机匣，配工具架提速", 2, 2, 1),
+        [Block.ToolRack] = new("工具架", "同室装配台可获得车间加成", 1, 1)
     };
-    public static int CostTick(this Block b) => b switch { Block.Keg => 360, Block.Farm => 480, Block.Altar => 640, _ => 0 };
+    public static int CostTick(this Block b) => b switch { Block.Keg => 360, Block.Farm => 480, Block.Altar => 640, Block.Crucible => 480, Block.Assembler => 600, _ => 0 };
     public static bool Relic(this Block b) => b is Block.Sword or Block.Pillar or Block.Ruin;
-    public static bool IsRoofOrder(this Block b) => b is Block.Roof or Block.Skylight or Block.AutoRoof;
-    public static bool Boundary(this Block b) => b is Block.Wall or Block.Door;
+    public static bool IsRoofOrder(this Block b) => b is Block.Roof or Block.Skylight or Block.AutoRoof or Block.Panel;
+    public static bool IsWall(this Block b) => b is Block.Wall or Block.SteelWall;
+    public static bool IsDoor(this Block b) => b is Block.Door or Block.SteelDoor;
+    public static bool Boundary(this Block b) => b.IsWall() || b.IsDoor();
+    public static bool Station(this Block b) => b is Block.Crucible or Block.Assembler;
+    public static bool Paving(this Block b) => b is Block.Floor or Block.Paver or Block.Plate;
 }
 public struct Cell
 {
@@ -131,7 +145,7 @@ public sealed partial class Valley
     }
     public void Effect(int t, string s, int type = 0, int from = -1) => Fx.Add(new(t, from, s, 12, type));
     public int Qty(Item i) => Pack[(int)i];
-    public bool Pass(int i) => grid.Has(i) && Tiles[i].B != Block.Wall &&
+    public bool Pass(int i) => grid.Has(i) && !Tiles[i].B.IsWall() &&
         (Tiles[i].T is Terrain.Grass or Terrain.Herb || Tiles[i].B == Block.Bridge);
     public void Rebuild()
     {
@@ -157,9 +171,10 @@ public sealed partial class Valley
         {
             var t = Tiles[i];
             Covered[i] = Supported[i] && t.T is not (Terrain.Tree or Terrain.Water) && !t.B.Relic() &&
-                (t.Roof == Ceiling.Covered || t.Roof == Ceiling.Auto && Rooms[i] > 0);
+                (t.Roof is Ceiling.Covered or Ceiling.Panel || t.Roof == Ceiling.Auto && Rooms[i] > 0);
             Rate[i] = !Indoor(i) ? 2 : bare[Rooms[i]] ? 3 : 4;
         }
+        AssessStudios();
         Revision++;
     }
     public Valley Freeze()
@@ -184,12 +199,12 @@ public sealed partial class Valley
 #else
         var v = JsonSerializer.Deserialize<Valley>(json, options) ?? throw new InvalidDataException();
 #endif
-        if (v.Vintage < 0 || v.Banquets < 0 || v.Charge < 0 || v.Charge > MaxCharge ||
+        if (v.Pills < 0 || v.Cores < 0 || v.Vintage < 0 || v.Banquets < 0 || v.Charge < 0 || v.Charge > MaxCharge ||
           v.Tiles.Any(t => t.Aging && (t.B != Block.Keg || t.Work < 0 || t.Count < 0 || t.Count > 1 || (t.Work > 0) == (t.Count > 0))) ||
           v.Network is null || !v.Network.Valid() || v.ArcPieces is < 0 or > ArcLimit || v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
           v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
           v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) ||
-          v.Tiles.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");
+          v.Tiles.Any(c => !Enum.IsDefined(c.B) || !Enum.IsDefined(c.F) || c.B.IsRoofOrder() || c.B.Paving() || !ValidBatch(c) || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");
         if (v.Seed == Atlas.EarthSeed && !Atlas.HasEarth) throw new InvalidDataException("请恢复地球地图包后再读档");
         v.ValidatePassage();
         int rev = v.Revision; v.Rebuild(); v.Revision = rev; return v;

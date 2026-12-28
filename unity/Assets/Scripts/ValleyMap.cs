@@ -69,14 +69,31 @@ namespace LingShu.Field
             Rock(x+.27f,z-.225f,.31f,height*.51f,11+seed%7);
             Rock(x-.29f,z-.315f,.195f,height*.24f,19+seed%5);
         }
-        void BuildMap()
+        // Construction should not regenerate the river banks, distant hills and every
+        // individual tree on each mouse movement. A harvest, a bridge or a new map still
+        // invalidates the terrain. Keep obstruction data alongside the corresponding mesh.
+        Transform landscape;
+        int terrainSeed;
+        readonly int[] terrainKeys=new int[W*H];
+        readonly System.Collections.Generic.List<Mesh> terrainMeshes=new System.Collections.Generic.List<Mesh>();
+        readonly System.Collections.Generic.List<Bounds> terrainBlocks=new System.Collections.Generic.List<Bounds>();
+        void EnsureTerrain()
         {
-            if(scenery!=null)Destroy(scenery.gameObject);
-            foreach(var m in transientMeshes)Destroy(m);
-            transientMeshes.Clear();surfaces.Clear();obstructions.Clear();props.Clear();forest.Clear();animated.Clear();shields.Clear();turbines.Clear();flame=null;
-            drawn=game.Revision;
-            scenery=new GameObject("Terrain and buildings").transform;
-            scenery.SetParent(sceneRoot,false);
+            bool changed=drawn<0 || landscape==null || terrainSeed!=game.MapSeed;
+            for(int i=0;i<terrainKeys.Length;i++)
+            {
+                var c=game.Tiles[i];
+                int key=(int)c.T*3+(c.B==Block.Farm?1:c.B==Block.Bridge?2:0);
+                if(terrainKeys[i]!=key)changed=true;
+                terrainKeys[i]=key;
+            }
+            if(!changed)return;
+            terrainSeed=game.MapSeed;
+            if(landscape!=null)Destroy(landscape.gameObject);
+            foreach(var m in terrainMeshes)Destroy(m);
+            terrainMeshes.Clear();terrainBlocks.Clear();forest.Clear();
+            landscape=scenery=new GameObject("Landscape").transform;
+            landscape.SetParent(sceneRoot,false);
             Surface s=Layer("solid");
             Foothills();
             for(int i=0;i<W*H;i++)
@@ -104,12 +121,6 @@ namespace LingShu.Field
                         if(k%3!=0)Sprig(Pos3(i)+new Vector3(side*.46f,0,.18f),k,.48f);
                     }
                 }
-                if(c.F!=Base.Earth)
-                {
-                    s.Box(x,z,0,1,1,.039f,0x542d23);
-                    if(c.F==Base.Deck)s.Box(x,z,.035f,1,1,.03f,0xa87434);
-                    for(int j=0;j<5;j++)s.Box(x,z-.4f+.2f*j,.044f,.99f,.185f,.026f,c.F==Base.Deck?((k+j)%2==0?0x6e4742:0x865046):((k+j)%2==0?0xb9794f:0xa76c48));
-                }
                 if(c.T==Land.Tree)
                     Tree(i,(k%8) switch {0 or 1=>2,2=>3,3 or 4=>1,_=>0},Pos3(i),1.97f+k%12*.058f,k);
                 if(c.T==Land.Herb)Sprig(Pos3(i),k,1f);
@@ -117,12 +128,46 @@ namespace LingShu.Field
                 {
                     float h=.42f+(k%9)*.084f;
                     Outcrop(s,x,z,h,k,c.T==Land.Ore);
-                    obstructions.Add(new Bounds(Pos3(i,h*.5f),new Vector3(1,h,1)));
+                    terrainBlocks.Add(new Bounds(Pos3(i,h*.5f),new Vector3(1,h,1)));
                     if(c.T==Land.Ore)Crystal(Pos3(i,h-.13f),k);
+                }
+            }
+            foreach(var pair in surfaces)
+            {
+                Mesh m=pair.Value.Bake(); terrainMeshes.Add(m);
+                Draw(scenery,pair.Key,m);
+            }
+            surfaces.Clear();
+        }
+        void BuildMap()
+        {
+            if(scenery!=null)Destroy(scenery.gameObject);
+            foreach(var m in transientMeshes)Destroy(m);
+            transientMeshes.Clear();surfaces.Clear();obstructions.Clear();props.Clear();animated.Clear();shields.Clear();turbines.Clear();flame=null;
+            wallParts.Clear();wallLayers.Clear();motors.Clear();roofGuides.Clear();
+            EnsureTerrain();
+            obstructions.AddRange(terrainBlocks);
+            drawn=game.Revision;
+            scenery=new GameObject("Buildings").transform;
+            scenery.SetParent(sceneRoot,false);
+            Surface s=Layer("solid");
+            for(int i=0;i<W*H;i++)
+            {
+                int x=i%W,y=i/W,z=-y;
+                var c=game.Tiles[i];int k=Atlas.Hash(x,y,game.MapSeed);
+                if(c.F==Base.Paver||c.F==Base.Plate) StudioFloor(s,x,z,c.F==Base.Plate,k);
+                else if(c.F!=Base.Earth)
+                {
+                    s.Box(x,z,0,1,1,.039f,0x542d23);
+                    if(c.F==Base.Deck)s.Box(x,z,.035f,1,1,.03f,0xa87434);
+                    for(int j=0;j<5;j++)s.Box(x,z-.4f+.2f*j,.044f,.99f,.185f,.026f,c.F==Base.Deck?((k+j)%2==0?0x6e4742:0x865046):((k+j)%2==0?0xb9794f:0xa76c48));
                 }
                 switch(c.B)
                 {
-                    case Block.Wall:case Block.Door:Wall(i,c.B==Block.Door);break;
+                    case Block.SteelWall:case Block.SteelDoor:
+                    case Block.Wall:case Block.Door:Wall(i,c.B.IsDoor());break;
+                    case Block.Crucible:case Block.Cabinet:case Block.Assembler:case Block.ToolRack:
+                        Furnish(i);break;
                     case Block.Store:case Block.Keg:case Block.Basket:case Block.Farm:case Block.Wind:
                     case Block.Helm:case Block.Motor:case Block.Dome:case Block.Table:case Block.Lamp:
                     case Block.Tower:case Block.Spike:case Block.Altar:
@@ -141,7 +186,7 @@ namespace LingShu.Field
                 Mesh m=pair.Value.Bake(); transientMeshes.Add(m);
                 Draw(scenery,pair.Key,m);
             }
-            Roof();
+            BakePartitions(); Roof();
         }
         static Vector3 Tween(int at,int prev,int step,int duration) => prev>=0&&step>0&&Dist(at,prev)==1
             ? Vector3.Lerp(Pos3(at),Pos3(prev),Mathf.Clamp01(step/(float)duration)):Pos3(at);
@@ -151,13 +196,15 @@ namespace LingShu.Field
             // these exact same objects, including during construction and combat.
             bool visible=RoofShown;
             if(ceiling.gameObject.activeSelf!=visible)ceiling.gameObject.SetActive(visible);
+            RevealPartitions(visible);
             UpdateUnits();
             RevealView();
             RefreshWorks();
             outline.enabled=target>=0&&!photo&&!Blocked;
+            AimBuild();
             if(outline.enabled)
             {
-                var a=Pos3(target,.118f);
+                var a=Pos3(target,tool.IsRoofOrder()&&visible?2.06f:game.Tiles[target].B.Boundary()?.43f:.118f);
                 var ink=tool==Block.None||game.Buildable(target,tool)&&game.Afford(tool)?new Color(1,.85f,.43f):new Color(1,.24f,.2f);
                 outline.startColor=outline.endColor=ink;
                 outline.SetPosition(0,a+new Vector3(-.49f,0,-.49f));outline.SetPosition(1,a+new Vector3(-.49f,0,.49f));

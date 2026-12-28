@@ -28,13 +28,14 @@ namespace LingShu.Field
         string note="";
         readonly int gap=Pos(17,13);
         readonly int firstCask=Pos(17,11);
-        string SaveFile => Path.Combine(Application.persistentDataPath,"gui-deng-voxel-v1.json");
+        string SaveFile => Path.Combine(Application.persistentDataPath,roomStart?"gui-deng-studios-"+(plots?"plots":"tour")+".json":"gui-deng-voxel-v2.json");
         float Scale => Mathf.Min(Screen.width/1440f,Screen.height/900f);
         float LogicalWidth => Screen.width/Scale;
         float LogicalHeight => Screen.height/Scale;
         bool Blocked => game.Event!=null || game.Victory!=0 || guide || council>=0;
         bool InHud => !photo && (Input.mousePosition.y<126*Scale || Input.mousePosition.y>Screen.height-95*Scale
-            || (Input.mousePosition.x>Screen.width-325*Scale && Input.mousePosition.y>Screen.height-380*Scale));
+            || (Input.mousePosition.x>Screen.width-325*Scale && Input.mousePosition.y>Screen.height-380*Scale)
+            || (studioMenu && Input.mousePosition.x<322*Scale && Input.mousePosition.y>Screen.height-332*Scale));
         void Start()
         {
             QualitySettings.vSyncCount=1;
@@ -56,7 +57,11 @@ namespace LingShu.Field
             heavens=new Material(Resources.Load<Shader>("Heaven"));
             heavens.SetTexture("_Range",Resources.Load<Texture2D>("Range"));RenderSettings.skybox=heavens;
             InitArt(); InitText();
-            Enter(Valley.Start(Atlas.EarthSeed,-1));
+            var args=Environment.GetCommandLineArgs();
+            plots=args.Contains("-ls-plots");
+            roomStart=!args.Contains("-ls-check") && (plots||args.Contains("-ls-rooms"));
+            Enter(roomStart?Valley.StudioSite(!plots):Valley.Start(Atlas.EarthSeed,-1));
+            if(roomStart) {RoomsMenu(true);StudioView();}
             PositionCamera();
             if (Environment.GetCommandLineArgs().Contains("-ls-check")) StartCoroutine(RunChecks());
         }
@@ -64,6 +69,7 @@ namespace LingShu.Field
         {
             if(landMap!=null)Destroy(landMap);
             atlas=null;landMap=null;confirmLanding=false;
+            studioMenu=false;showBook=false;
             game=next; council=-1;helmIndex=0; elapsed=0; drawn=-1; selected=0; lastNotice=-1; lastTick=game.Tick; traceTime=0; target=-1; ClearHand();
             game.Apply(new Cmd(Op.Speed,0));
             if(sceneRoot!=null)Destroy(sceneRoot.gameObject);
@@ -86,12 +92,16 @@ namespace LingShu.Field
                     return;
                 }
                 Act(tool!=Block.None?new Cmd(Op.Place,(int)tool,target,selected):new Cmd(Op.Touch,hand,target,selected));
-                stroke=tool is Block.Wall or Block.Floor or Block.Bridge or Block.Harvest?target:-1;
+                stroke=tool.IsWall() || tool.Paving() || tool.IsRoofOrder() || tool is Block.Bridge or Block.Harvest?target:-1;
                 return;
             }
-            if(stroke<0 || stroke==target)return;
+            ContinueStroke(target);
+        }
+        void ContinueStroke(int end)
+        {
+            if(stroke<0 || stroke==end)return;
             // Fill skipped cells during fast drags. A wall must stay edge-connected.
-            int x=stroke%W,y=stroke/W,ex=target%W,ey=target/W;
+            int x=stroke%W,y=stroke/W,ex=end%W,ey=end/W;
             int dx=Math.Abs(ex-x),dy=Math.Abs(ey-y),sx=Math.Sign(ex-x),sy=Math.Sign(ey-y);
             int ix=0,iy=0;
             while((x!=ex || y!=ey) && stroke>=0)
@@ -107,11 +117,15 @@ namespace LingShu.Field
         void Act(Cmd cmd)
         {
             int consumed=cmd.Op==Op.Touch && cmd.Arg>=0 ? game.Pack[cmd.Arg] : 0;
+            int oldEffects=game.Fx.Count;
             game.Apply(cmd);
+            if(game.Speed==0 && cmd.Op==Op.Place && game.Fx.Count>oldEffects)
+                game.Fx.RemoveRange(oldEffects,game.Fx.Count-oldEffects);
+            if(tool==Block.Bot&&cmd.Op==Op.Place&&cmd.Arg==(int)Block.Bot&&studioMenu&&game.Cores==0)ClearHand();
             Debug.Log($"[valley] tick={game.Tick} command={cmd.Op} arg={cmd.Arg} cell={cmd.Tile} selected={cmd.Who} revision={game.Revision} rice={game.Pack[0]} wine={game.Pack[5]} reserved={game.EmergencyWine} coins={game.Pack[6]}");
             if(hand>=0 && game.Pack[hand]<=0)hand=-1;
             if(cmd.Op==Op.Touch && cmd.Tile>=0 && cmd.Arg>=0 && consumed>game.Pack[cmd.Arg])ClearHand();
-            if(cmd.Op==Op.Place && cmd.Tile==gap && cmd.Arg==(int)Block.Wall && game.Indoor(firstCask))ClearHand();
+            if(!studioMenu && cmd.Op==Op.Place && cmd.Tile==gap && cmd.Arg==(int)Block.Wall && game.Indoor(firstCask))ClearHand();
             if(game.Notice!=lastNotice){Show(game.Note);lastNotice=game.Notice;}
         }
         void Show(string message){note=message;messageUntil=Time.unscaledTime+3.4f;}
@@ -131,9 +145,10 @@ namespace LingShu.Field
             try
             {
                 var path=earlier?Path.Combine(Application.persistentDataPath,"gui-deng-field-v1.json"):SaveFile;
+                if(!File.Exists(path)&&!earlier&&!roomStart)path=Path.Combine(Application.persistentDataPath,"gui-deng-voxel-v1.json");
                 if(!File.Exists(path)){Show("还没有相应的存档");return;}
                 var v=Valley.Read(File.ReadAllText(path));
-                Enter(v);guide=photo=false;Show("已回到第 "+game.Day+" 日");
+                Enter(v);guide=photo=false;if(roomStart&&!game.Away)RoomsMenu(true);Show("已回到第 "+game.Day+" 日");
             }catch(Exception ex){Show("读取失败，保留当前进度");Debug.LogException(ex);}
         }
         void PositionCamera()
@@ -187,6 +202,8 @@ namespace LingShu.Field
                         }
                 foreach(var item in props)
                     if(!RoofShown || !game.Covered[item.tile])Test(item.tile,item.transform);
+                foreach(var m in motors)
+                    if(game.Tiles[m.cell].B==Block.Assembler && (!RoofShown || !game.Covered[m.cell]))Test(m.cell,m.head);
                 if(hit>=0)return hit;
             }
             if(tool==Block.Harvest)
@@ -210,6 +227,7 @@ namespace LingShu.Field
         }
         void HomeView()
         {
+            if(roomStart&&!game.Away){StudioView();return;}
             pitching=false;roofOverride=null;pivot=new Vector3(19.8f,.33f,-13.85f);pitch=53;yaw=-16;distance=15.2f;
             PositionCamera();
         }
@@ -278,7 +296,7 @@ namespace LingShu.Field
             if(Input.GetKeyDown(KeyCode.F8))
             {
                 string name=Path.Combine(Application.persistentDataPath,"Valley-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".png");
-                ScreenCapture.CaptureScreenshot(name); Debug.Log("Screenshot requested "+name);
+                StartCoroutine(SaveFrame(name));
             }
             if(Input.GetKeyDown(KeyCode.F1)){council=-1;guide=!guide;}
             CouncilKeys();
@@ -287,6 +305,7 @@ namespace LingShu.Field
             if(Input.GetKeyDown(KeyCode.F9))Load();
             if(Input.GetKeyDown(KeyCode.F5))Save();
             if(Blocked){photo=false;dragging=false;stroke=-1;return;}
+            if(Input.GetKeyDown(KeyCode.L)&&!game.Away&&!photo)RoomsMenu(!studioMenu);
             MoveCamera();
             if(Input.GetKeyDown(KeyCode.Space))Act(new Cmd(Op.Speed,game.Pace==0?1:0));
             if(Input.GetKeyDown(KeyCode.R))ToggleRoof();
@@ -295,7 +314,8 @@ namespace LingShu.Field
             if(Input.GetKeyDown(KeyCode.Alpha2))Act(new Cmd(Op.Speed,2));
             if(Input.GetKeyDown(KeyCode.Alpha4))Act(new Cmd(Op.Speed,4));
             target=photo||InHud?-1:Pick(Input.mousePosition);
-            PointOrder();
+            if(checkAim>=0)target=Pick(eye.WorldToScreenPoint(Pos3(checkAim)));
+            else PointOrder();
             elapsed+=Mathf.Min(.25f,Time.unscaledDeltaTime)*game.Speed;
             while(elapsed>=.1f&&game.Speed>0){game.Advance();elapsed-=.1f;}
             if(game.Notice!=lastNotice){Show(game.Note);lastNotice=game.Notice;}

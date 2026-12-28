@@ -15,6 +15,16 @@ public sealed partial class Valley
         for (int i = 0; i < Tiles.Length; i++)
         {
             ref var c = ref Tiles[i];
+            if (c.B.Station() && c.Work > 0)
+            {
+                c.Work += Rate[i];
+                if (c.Work > c.B.CostTick())
+                {
+                    c.Work = 0; c.Count = 1;
+                    Effect(i, c.B == Block.Crucible ? "丹成" : "组装完成");
+                }
+                continue;
+            }
             if (c.B == Block.Keg && c.Work > 0)
             {
                 c.Work += Rate[i];

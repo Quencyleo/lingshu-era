@@ -111,3 +111,53 @@ dock.Apply(new(Op.Sail,0,Pos(29,11)));
 Check(dock.Away,"depart with the actual workshop");
 dock=Read(dock.Serialize());dock.Apply(new(Op.GoHome));
 Check(!dock.Away&&dock.HasDock()&&dock.Network.Linked(1),"port save returns with ship and lunar route intact");
+
+{
+    int pot=Pos(17,6), arm=Pos(25,6), wall=Pos(19,8), door=Pos(24,8), roof=Pos(18,7);
+    var plot=StudioSite(false);
+    Check(plot.Tiles[pot].B==Block.None && !plot.Indoor(arm),"empty construction start contains no fixed workshop");
+    var a=StudioSite(true);
+    void Place(Block b,int i)=>a.Apply(new(Op.Place,(int)b,i));
+    void Grab(int i,int hand = -1)=>a.Apply(new(Op.Touch,hand,i));
+    void Tick(int n){for(int i=0;i<n;i++)a.Advance();}
+    Check(a.Rooms[pot]!=a.Rooms[arm]&&a.RoomAt(pot)?.Size==12&&a.Rate[pot]==4&&a.Rate[arm]==5,"two disjoint rooms at 2x and 2.5x");
+    Check(a.Pass(door)&&!a.Pass(Pos(23,8))&&a.Covered[arm]&&a.Covered[pot],"wall collision, walkable door, both roofs");
+    var kept=a.Freeze();
+    Tick(20); Place(Block.Remove,wall); Tick(10);
+    Check(a.Rate[pot]==2&&a.Tiles[pot].Work==101&&a.Tiles[arm].Work==151&&kept.Rate[pot]==4,"broken wall: 20 accelerated + 10 base ticks, other room unaffected");
+    Place(Block.Wall,wall);Place(Block.Skylight,roof);
+    Check(a.Rate[pot]==2&&a.RoomAt(pot)?.Holes==1&&a.Covered[pot],"remote skylight disables specialty across the room");
+    Place(Block.Roof,roof);Place(Block.Remove,roof);
+    Check(a.RoomAt(pot)?.Bare==1&&a.Rate[pot]==2,"missing floor disables room");
+    Place(Block.Paver,roof);Place(Block.Remove,door);Place(Block.SteelWall,door);
+    Check(a.Rate[pot]==4&&a.Rate[arm]==2&&a.RoomAt(arm)?.Doors==0,"sealed but no door is not a workshop");
+    Place(Block.SteelDoor,door);
+    Place(Block.Assembler,Pos(18,6));
+    Check(a.RoomAt(pot)?.Mixed==true&&a.Rate[pot]==2&&a.Rate[Pos(18,6)]==2,"mixed stations require partition");
+    Place(Block.Remove,Pos(18,6));
+    foreach(int x in new[]{16,17,19}) Place(Block.Remove,Pos(x,5));
+    Place(Block.ToolRack,Pos(16,5));
+    Check(a.Rate[pot]==2&&a.Rate[arm]==5,"wrong support cannot replace medicine cabinet");
+    Place(Block.Cabinet,Pos(17,5));
+    int preserved=a.Tiles[pot].Work;
+    a=Read(a.Serialize());
+    Check(a.Tiles[pot].Work==preserved&&a.Rate[pot]==4&&a.Rate[arm]==5,"resume saved work; rebuild derived rooms");
+    Tick(89);
+    Check(a.Tiles[arm].Count==0&&a.Tiles[pot].Count==0,"no early outputs");
+    Tick(1);Check(a.Tiles[arm].Count==1&&a.Tiles[pot].Count==0,"120 ticks to finish one workshop core");
+    Tick(5);Check(a.Tiles[pot].Count==1,"125 ticks to finish interrupted alchemy");
+    Grab(arm);Grab(pot); Check(a.Cores==1&&a.Pills==1,"collect distinct products");
+    int paid=a.Qty(Item.Coin);Place(Block.Bot,Pos(24,7));
+    Check(a.Bots.Count==1&&a.Cores==0&&a.Qty(Item.Coin)==paid,"deploy bot from one core without charging again");
+    a.Apply(new(Op.Dose,0,-1,0));Check(a.Pills==1,"healthy target never wastes a pill");
+    a.People[0].Hp=0;a.People[0].Down=22;a.Apply(new(Op.Dose,0,-1,0));
+    Check(a.Pills==0&&a.People[0].Hp==80&&a.People[0].Down==0&&a.People[0].SafeUntil==a.Tick+40,"pill revives and protects");
+    int herbs=a.Pack[4];Grab(pot,4);Grab(pot,4);Place(Block.Remove,pot);
+    Check(a.Pack[4]==herbs&&a.Pills==0,"no double payment, demolition returns input exactly once");
+    a=StudioSite(true);Place(Block.Remove,wall);Place(Block.Remove,door);Tick(120);
+    Check(a.Tiles[pot].Work==241&&a.Tiles[arm].Work==241,"both base rates at 12s without enclosures");
+    // Keep story pauses out of the duration comparison; check full elapsed simulation steps.
+    a.Day=2;Tick(120);Check(a.Tiles[pot].Count==1&&a.Tiles[arm].Work==481,"open alchemy 24s");
+    Tick(60);Check(a.Tiles[arm].Count==1,"open assembly 30s");
+    Place(Block.Remove,arm);Check(a.Cores==1,"completed output survives dismantling");
+}

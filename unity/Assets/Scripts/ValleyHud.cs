@@ -43,6 +43,7 @@ namespace LingShu.Field
         }
         string Objective()
         {
+            if(studioMenu&&!game.Away)return StudioObjective();
             if(game.Away)return $"停靠{Ports[game.Local]}，还有 {game.InPortSeconds} 秒。把酒装入船筐，按 G 交货或返航。";
             if(moorFrom>=0)return "右键新船舵位置移泊，Esc 取消。";
             if(game.Shipyard)return "归舟已就位。空格开工，G 走商，J 派船去月球，Tab 看宗务。";
@@ -88,11 +89,12 @@ namespace LingShu.Field
             for(int n=0;n<3;n++)if(Tap(new Rect(cx-45+n*61,30,55,36),(1<<n)+"×",game.Pace==(1<<n)))Act(new Cmd(Op.Speed,1<<n));
             float r=w-310;
             Panel(new Rect(r,20,286,144));
-            Type(new Rect(r+17,28,205,36),game.Away?Ports[game.Local]:game.Shipyard?"归舟与母港":game.Produced==0?"第一壶米酒":"酒坊与守夜",20,Gold);
+            Type(new Rect(r+17,28,205,36),game.Away?Ports[game.Local]:studioMenu?"营造工坊":game.Shipyard?"归舟与母港":game.Produced==0?"第一壶米酒":"酒坊与守夜",20,Gold);
             if(Tap(new Rect(r+218,31,53,29),"F1",false,14))guide=true;
             Type(new Rect(r+16,66,252,62),Objective(),16,Paper);
             Type(new Rect(r+16,127,253,27),$"门人  {game.People.Count}        日冕阵  {game.ArcPieces} / {ArcLimit}",14,Jade);
             FastButtons();
+            if(studioMenu&&!game.Away)StudioInfo();
             if(!game.Away&&(game.Pack[5]>0||game.EmergencyWine))
             {
                 Panel(new Rect(r,172,286,99));
@@ -106,22 +108,29 @@ namespace LingShu.Field
                 {
                     int i=prop.tile;
                     var c=game.Tiles[i];
-                    if(c.B==Block.Keg && (c.Count>0||c.Work>0||hand==0||game.Produced==0))
+                    if(c.B.Station())StationTag(i);
+                    if(!studioMenu && c.B==Block.Keg && (c.Count>0||c.Work>0||hand==0||game.Produced==0))
                         Mark(i,c.Aging?(c.Count>0?"仙酿已成":$"窖藏 {c.Work*100/AgingCost}%"):c.Count>0?"酒熟了":c.Work>0?$"酿造  {c.Work*100/360}%":"酒桶",Gold,1.08f);
                     if(c.B==Block.Store && (game.Bots.Count>0 || hand==0))Mark(i,"仓 "+c.Count,Jade,.95f);
                     if(c.B==Block.Basket && (game.Bots.Count>0 || c.Count>0))Mark(i,"酒 "+c.Count,Gold,.95f);
                 }
-                if(game.Tiles[gap].B==Block.None && game.Produced==0)Mark(gap,"缺墙",Gold,.26f);
+                if(!studioMenu && game.Tiles[gap].B==Block.None && game.Produced==0)Mark(gap,"缺墙",Gold,.26f);
                 foreach(var p in game.People)if(p.Trip==0 && (p.Hp<100||p.At==target||hand==5))Mark(p.At,p.Name+"  "+p.Hp, p.Hp<40?Ink(0xff8865):Jade);
-                foreach(var f in game.Fx)Mark(f.At,f.Label,Gold,1.19f+(12-f.Life)*.065f);
+                foreach(var f in game.Fx)
+                {
+                    if(f.At>=0&&game.Tiles[f.At].B.Station())continue; // station tag already shows the batch
+                    Mark(f.At,f.Label,Gold,1.19f+(12-f.Life)*.065f);
+                }
                 foreach(var e in game.Foes)Mark(e.At,"来敌 "+e.Hp,Ink(0xff916b));
             }
+            if(studioMenu && tool.IsRoofOrder())RoofMarks();
             float y=h-114;
             Panel(new Rect(24,y,w-48,94));
-            if(Tap(new Rect(34,y+10,88,34),"行囊",!showBook)){showBook=false;ClearHand();}
-            if(Tap(new Rect(34,y+50,88,34),"营造",showBook)){showBook=true;ClearHand();}
+            if(Tap(new Rect(34,y+10,88,34),"行囊",!showBook&&!studioMenu)){RoomsMenu(false);showBook=false;}
+            if(Tap(new Rect(34,y+50,88,34),"营造",showBook&&!studioMenu)){RoomsMenu(false);showBook=true;}
             float meter=(w-376)/7f;
-            if(!showBook)for(int i=0;i<7;i++)
+            if(studioMenu)StudioTools(y,meter);
+            else if(!showBook)for(int i=0;i<7;i++)
             {
                 Rect box=new Rect(134+i*meter,y+11,meter-6,72);
                 if(Tap(box,"",hand==i))
@@ -139,17 +148,26 @@ namespace LingShu.Field
                 if(Tap(box,plan.Name,tool==b,16)){hand=-1;tool=tool==b?Block.None:b;}
                 if(box.Contains(Event.current.mousePosition))
                 {
-                    string cost=$"{plan.Wood} 木  {plan.Stone} 石  {plan.Jade} 灵石  {plan.Coin} 钱";
+                    string cost=b==Block.Bot&&game.Cores>0?"消耗 1 机匣":$"{plan.Wood} 木  {plan.Stone} 石  {plan.Jade} 灵石  {plan.Coin} 钱";
                     Fill(new Rect(cx-355,y-43,710,36),Shadow);Type(new Rect(cx-355,y-43,710,36),plan.Hint+"    /    "+cost,15,game.Afford(b)?Gold:Ink(0xff9074),true);
                 }
             }
             if(Tap(new Rect(w-230,y+10,91,34),pitch>22?"抬头 T":"俯视 T"))ToggleAngle();
             if(Tap(new Rect(w-133,y+10,96,34),"屋顶 R",RoofShown))ToggleRoof();
-            if(Tap(new Rect(w-230,y+50,193,34),"隐去界面  H"))photo=true;
+            if(Tap(new Rect(w-230,y+50,91,34),"房间 L",studioMenu,16,!game.Away))RoomsMenu(!studioMenu);
+            if(Tap(new Rect(w-133,y+50,96,34),"隐藏 H"))photo=true;
             if(target>=0)
             {
                 var cell=game.Tiles[target];string name=cell.B!=Block.None?Book.Plans[cell.B].Name:Book.Land[(int)cell.T];
                 string text=tool!=Block.None?"右键建造 · "+Book.Plans[tool].Name:hand>=0?"手持 "+Book.Items[hand]+"   /   右键使用":name+"   /   "+(game.Indoor(target)?"室内 ×"+(game.Rate[target]*.5f):"露天");
+                if(studioMenu && hand<0)
+                {
+                    if(cell.B==Block.None)name=cell.F==Base.Plate?"钢地板":cell.F==Base.Paver?"青石砖":cell.F==Base.Floor?"木地板":name;
+                    if(tool!=Block.None)text=Book.Plans[tool].Name+"   /   "+(!game.Buildable(target,tool)?"此处不可操作":!game.Afford(tool)?"材料不足":
+                        tool==Block.Remove?"右键拆除 "+name:tool.IsRoofOrder()&&!game.Supported[target]&&tool!=Block.Skylight?"缺支撑，四格内建墙":"右键落位");
+                    else text=name+"   /   "+(cell.B.Station()?"效率 "+Factor(target):
+                        cell.B.Boundary()?"围护":game.Covered[target]?(game.Indoor(target)?"室内有顶":"棚下"):"未盖顶");
+                }
                 Fill(new Rect(24,y-41,336,34),Shadow);Type(new Rect(34,y-41,320,34),text,15,Paper);
             }
             if(hand>=0)GUI.DrawTexture(new Rect(Event.current.mousePosition+new Vector2(11,-40),new Vector2(44,44)),Picture(icons[hand]));
@@ -180,7 +198,7 @@ namespace LingShu.Field
                 {
                     Type(new Rect(cx-274,h/2-156,548,48),"归灯谷   /   操作",25,Gold);
                     Type(new Rect(cx-274,h/2-103,548,190),
-                        "左键拿取或选人，右键投料、收获、建造。Esc 空手。\n左键拖动地面，中键拖动旋转、俯仰，滚轮缩放。\n空格启停，1 / 2 / 4 倍速。B 送日冕阵材。\nT 抬头，H 隐藏界面，Home 回家，F8 截图。\nTab 宗务，F 近看，C 工造，G 走商，J 星路，M 选址。\nF5 保存，F9 读档，F6 只读导入上一版的本机存档。",17,Paper);
+                        "L 逐格建房，右键施工、投料或收取。Esc 空手。\n左键拖动地面，中键拖动旋转、俯仰，滚轮缩放。\n空格启停，1 / 2 / 4 倍速。B 送日冕阵材。\nT 抬头，H 隐藏界面，Home 回家，F8 截图。\nTab 宗务，F 近看，C 工造，G 走商，J 星路，M 选址。\nF5 保存，F9 读档；试建与常规开局分槽保存。",17,Paper);
                     if(Tap(new Rect(cx-180,h/2+97,360,50),"回到山谷",true))guide=false;
                 }
             }

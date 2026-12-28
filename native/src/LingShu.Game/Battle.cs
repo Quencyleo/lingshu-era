@@ -70,14 +70,14 @@ public sealed partial class Valley
                 Lamp = Math.Max(0, Lamp - attack); Effect(Home, "−" + attack, 2, e.At); e.Cool = 10; continue;
             }
             int next = grid.Next(e.At, Home, Pass);
-            if (next < 0) next = grid.Next(e.At, Home, i => Pass(i) || Tiles[i].B == Block.Wall || Tiles[i].T == Terrain.Tree);
+            if (next < 0) next = grid.Next(e.At, Home, i => Pass(i) || Tiles[i].B.IsWall() || Tiles[i].T == Terrain.Tree);
             if (next < 0)
             { // A broken bridge blocks the ground route; the force must ford the river.
                 next = grid.Next(e.At, Home, _ => true); e.Step = 14;
             }
             if (next < 0) continue;
             ref Cell cell = ref Tiles[next];
-            if (cell.B is Block.Wall or Block.Tower or Block.Door or Block.Wind or Block.Dome)
+            if (cell.B.Boundary() || cell.B is Block.Tower or Block.Wind or Block.Dome)
             {
                 cell.Damage += attack; Effect(next, "破", 2, e.At); e.Cool = 9;
                 if (cell.Damage >= 38) { cell.B = Block.None; cell.Damage = 0; Rebuild(); }
