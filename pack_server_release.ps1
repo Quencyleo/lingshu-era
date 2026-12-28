@@ -129,6 +129,8 @@ $ExpectedCoreJsModules = @(
     "fortressSprites.js",
     "frontierSites.js",
     "game.js",
+    "gateStory.js",
+    "gateStoryBook.js",
     "gpuRenderer.js",
     "grainRelief.js",
     "hdBuildingsIndustry.js",

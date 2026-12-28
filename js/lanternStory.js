@@ -8,6 +8,8 @@ import { canTill, canPlant, needsIrrigation } from './farming.js';
 import { frontierBearing, frontierLocations } from './frontierSites.js';
 import { brewCost, cultivationUse, INFUSIONS } from './cultivationPath.js';
 import { accessibleUnits, isPlayerNearStorage } from './coreOverhaul.js';
+import { startGateStory, listenForGateStory, gateVolume, LAST_LEAF } from './gateStory.js';
+import { gateGoal, renderGateBook, turnGatePage } from './gateStoryBook.js';
 
 const crops = Object.values(INFUSIONS).flatMap(d => d.inputs);
 const seedIds = Object.keys(ITEMS).filter(id => ITEMS[id].cat === 'seed' && CROPS[ITEMS[id].crop]);
@@ -26,7 +28,7 @@ const unpack = raw => {
   const ready = (route === 'road' || (route === 'hearth' && !!dish)) && raw?.ready === true;
   const sent = ready && raw.sent === true;
   return {
-    route, ready, sent, tracking: raw?.tracking === true,
+    route, ready, sent, tracking: raw?.tracking === true, first:sent && raw.first===true,
     rhythm: ready && !sent && [1, 2].includes(raw.rhythm) ? raw.rhythm : 0,
     plot: validCoord(raw?.plot?.tx) && validCoord(raw?.plot?.ty) ? { tx:raw.plot.tx, ty:raw.plot.ty } : null,
     dish,
@@ -35,6 +37,7 @@ const unpack = raw => {
 
 export function startLanternStory(g) {
   g.lanternStory = unpack({ tracking:g.tutorialDone && !g.ngPlus?.cycle });
+  startGateStory(g);
 }
 
 registerModuleState('lantern_story', {
@@ -45,7 +48,8 @@ registerModuleState('lantern_story', {
 
 // 事件总线跨新局复用。房主代为执行的队友操作不能成为自己的经历。
 export function listenForLanternStory(g) {
-  return g.events.on(STANDARD_GAME_EVENTS.AUTHORITY_COMMAND, e => {
+  const stopGate=listenForGateStory(g);
+  const stopField=g.events.on(STANDARD_GAME_EVENTS.AUTHORITY_COMMAND, e => {
     const st = g.lanternStory;
     if (!st || st.sent || !e.ok || !['solo','host','actor','guest_ack'].includes(e.mode)) return;
     const p = e.payload;
@@ -56,6 +60,7 @@ export function listenForLanternStory(g) {
       g.lanternStory = { ...st, dish:p.crop, ready:st.route === 'hearth' };
     }
   });
+  return ()=>{stopGate();stopField();};
 }
 
 export function lanternPhase(g) {
@@ -82,7 +87,7 @@ registerNetCommand('lantern:respond', {
     if (p.action === 'track' && typeof p.enabled === 'boolean') {
       if (p.enabled) g.trailJournal = { ...g.trailJournal, page:'main' };
       g._trailBearing = null;
-      return set({ tracking:p.enabled });
+      return set({ tracking:p.enabled, first:s.sent && p.enabled && p.first===true });
     }
     if (p.phase !== phase) return { ok:false, reason:'stale_page' };
     if (routes.includes(p.action) && (phase === 1 || phase === 2)) {
@@ -276,15 +281,16 @@ function respond(ui, action, extra={}) {
   if (!result.ok) g.toast?.(result.reason === 'too_far' ? '走近路标，再试一次。' : '请回到地表后再读信。','warn');
   return result;
 }
-function takeStep(ui) {
+const hasSequel=g=>g.lanternStory?.sent && g.gateStory?.step>0;
+function takeStep(ui,first=false) {
   const g = ui.game;
-  const { button,point } = lanternGoal(g);
+  const { button,point } = !first && hasSequel(g)?gateGoal(g):lanternGoal(g);
   if (button.type === 'book') {
-    ui.openModal('lantern');
+    ui.openModal('lantern',first?'first':null);
     return;
   }
-  if (!g.lanternStory.tracking || g.trailJournal?.page !== 'main') {
-    if (!respond(ui,'track',{enabled:true}).ok) return;
+  if (!g.lanternStory.tracking || g.trailJournal?.page !== 'main' || g.lanternStory.first!==first) {
+    if (!respond(ui,'track',{enabled:true,first}).ok) return;
   }
   if (ui.currentModal === 'lantern') ui.closeModal();
   if (point) g._trailBearing=point;
@@ -321,11 +327,15 @@ export function renderLanternRibbon(ui,title,box,skip) {
   }
   const visible=g.activeLayer==='surface';
   const phase=lanternPhase(g);
+  const sequel=hasSequel(g);
+  const first=sequel && st.first && phase===4;
+  const bookName=sequel?(g.gateStory.step===LAST_LEAF?'旧信':gateVolume(g.gateStory.step).name):
+    phase===5?'驿站后记':phase===4?'山门之外':'留灯人';
   const tracking=visible && st.tracking && (!g.trailJournal?.page || g.trailJournal.page==='main');
-  const name=tracking?(g.tutorialDone?'随行札记':'看启蒙'):phase===5?'驿站后记':phase===4?'旧信':'留灯人';
+  const name=tracking?(g.tutorialDone?'随行札记':'看启蒙'):bookName;
   if (link.textContent!==name) link.textContent=name;
   link.classList.toggle('hidden',!visible);
-  link.title=tracking?'暂时收起故事，查看原有目标':'翻开《留灯人》';
+  link.title=tracking?'暂时收起故事，查看原有目标':'翻开渡云关来信';
   if (!tracking) {
     if (box._lanternSig) {
       box._lanternSig='';
@@ -336,15 +346,15 @@ export function renderLanternRibbon(ui,title,box,skip) {
     return false;
   }
   skip.classList.add('hidden');
-  const row=lanternGoal(g);
-  const quote=['“替后来的人，留一盏灯。”','“我们走错了两回。”',
+  const row=sequel && !first?gateGoal(g):lanternGoal(g);
+  const quote=row.quote||['“替后来的人，留一盏灯。”','“我们走错了两回。”',
     st.route==='road'?'“桥下还留着字。”':'“给掌勺的也盛一碗。”',
     '“两短一长，家中有人。”','“山下也听得见。”','“干吗还要第二盏？”'][phase];
   g._trailBearing=row.point;
-  const signature=[phase,row.title,row.hint,row.button.label,quote].join('|');
+  const signature=[phase,first,row.heading,row.title,row.hint,row.button.label,quote].join('|');
   if (box._lanternSig===signature) return true;
   box._lanternSig=signature;
-  title.textContent='留灯人 · '+phaseNames[phase]+(phase<5?' '+(phase+1)+'/5':'');
+  title.textContent=row.heading||'留灯人 · '+phaseNames[phase]+(phase<5?' '+(phase+1)+'/5':'');
   const esc=x=>ui._esc(x);
   const reading=row.button.type==='book';
   box.innerHTML='<div class="lantern-ribbon"><div class="lantern-quote">'+quote+'</div>'+
@@ -354,14 +364,18 @@ export function renderLanternRibbon(ui,title,box,skip) {
   box.onclick=e=>{
     const b=e.target.closest('button');
     if (!b || !box.contains(b)) return;
-    if (b.hasAttribute('data-current')) takeStep(ui);
-    else ui.openModal('lantern');
+    if (b.hasAttribute('data-current')) takeStep(ui,first);
+    else ui.openModal('lantern',first?'first':null);
   };
   return true;
 }
 
-export function renderLanternBook(ui,root,portrait) {
+export function renderLanternBook(ui,root,portrait,title) {
   const g=ui.game;
+  if (hasSequel(g) && ui.currentTab!=='first' && !Number.isInteger(ui.currentTab)) {
+    if (title) title.textContent='渡云关来信';
+    return renderGateBook(ui,root,portrait,enabled=>respond(ui,'track',{enabled}),()=>takeStep(ui));
+  }
   const s=g.lanternStory;
   const phase=lanternPhase(g);
   const i=Number.isInteger(ui.currentTab) && ui.currentTab>=0 && ui.currentTab<=phase ? ui.currentTab : phase;
@@ -380,9 +394,10 @@ export function renderLanternBook(ui,root,portrait) {
       ['轻叩两次，再让余音响起来。','短　·　待续','短　·　短　·　待续'][s.rhythm])+'</div>'+
       button('short','短叩')+button('long','长鸣');
   } else {
+    if (phase>=4) controls+=button('continue',hasSequel(g)?'返回后续卷册':'续读 · 山门之外');
     if (phase===2 && s.route==='road' && closeTo(g,frontierBearing(g,'ferry')))
       controls=button('read','俯身读刻字');
-    else if (row.button.type!=='book') controls=button('step',row.button.label);
+    else if (row.button.type!=='book') controls+=button('step',row.button.label);
     if (phase===2) controls+=s.route==='road'?button('hearth','改为备饭'):button('road','改走驿路');
     if (phase>=4) controls+=button('finish','收信归卷');
   }
@@ -407,8 +422,12 @@ export function renderLanternBook(ui,root,portrait) {
     if (b.hasAttribute('data-leaf')) { ui.currentTab=Number(b.dataset.leaf);redraw();return; }
     const a=b.dataset.letterAction;
     ui.currentTab=null;
-    if (a==='latest') { redraw();return; }
-    if (a==='step') { takeStep(ui);return; }
+    if (a==='latest') { ui.currentTab=phase;redraw();return; }
+    if (a==='continue') {
+      if (!hasSequel(g) && !turnGatePage(g,'begin').ok) { g.toast?.('请回到地表再接信。','warn');return; }
+      redraw();return;
+    }
+    if (a==='step') { takeStep(ui,hasSequel(g));return; }
     if (a==='track' || a==='finish') {
       if (respond(ui,'track',{ enabled:a==='track' && !tracked }).ok) ui.closeModal();
       ui._renderQuestBox();
