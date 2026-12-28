@@ -119,10 +119,16 @@ function isMultiTileSubPart(b, tx, ty) {
 export function getMultiBlockRoomAt(world, tx, ty) {
   if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
   const key = `${tx},${ty}`;
+  // The exact tile index includes concave room cut-outs. Do not grant a
+  // bonus just because the tile lies in the room's bounding rectangle.
+  if (world._multiBlockDirty && world._buildingCoords instanceof Set) {
+    World.getRoomAtTile(world, tx, ty);
+  }
   const index = world._roomByTile;
   if (index) {
     const hit = typeof index.get === 'function' ? index.get(key) : index[key];
     if (hit && typeof hit === 'object') return hit;
+    if (index instanceof Map && hit == null) return null;
     if (typeof hit === 'number' && Array.isArray(world.multiBlockRooms)) {
       return world.multiBlockRooms[hit] || null;
     }

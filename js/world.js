@@ -887,12 +887,20 @@ export function recomputeMultiBlockStructures(world) {
         }
 
         let roomType = null;
+        let specialty = '';
         let name = '';
         let bonusLabel = '';
         if (hasWorkshop) {
           roomType = 'workshop';
-          name = '天工工坊';
-          bonusLabel = '生产冶炼加速 +30%';
+          // Keep the old workshop type, door/flood test and all original stations.
+          // Specialties are derived only from finished furniture, never saved.
+          const alchemy = furnitureSet.has('alchemy_stove') || furnitureSet.has('alchemy_hall');
+          const industrial = ['assembler', 'furnace', 'resonance_furnace', 'workbench', 'forge', 'smith_forge']
+            .some(id => furnitureSet.has(id));
+          specialty = alchemy === industrial ? '' : alchemy ? 'alchemy' : 'industry';
+          name = specialty === 'alchemy' ? '炼丹房' : specialty === 'industry' ? '工业车间' : '天工工坊';
+          bonusLabel = specialty === 'alchemy' ? '丹药工单加速 +30%' :
+            specialty === 'industry' ? '熔炼与装配加速 +30%' : '生产冶炼加速 +30%';
         } else if (hasRealBed) {
           roomType = 'bedroom';
           name = '弟子厢房';
@@ -909,6 +917,7 @@ export function recomputeMultiBlockStructures(world) {
         const roomObj = {
           id: `${roomType}_${flood.minX}_${flood.minY}_${flood.region.length}`,
           type: roomType,
+          specialty,
           name,
           bonusLabel,
           minX: flood.minX,

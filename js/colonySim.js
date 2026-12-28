@@ -2,7 +2,7 @@
 // 房间识别与室温/冷库保鲜 · 精细心情想法与精神崩溃 · 俘虏劝降与感染免疫赛跑 · 远古威胁密室 · 框选指令
 import { TILE_SIZE, ITEMS, BUILDINGS } from './config.js';
 import * as World from './world.js';
-import { createDisciple, createEnemy } from './entities.js';
+import { createDisciple, createEnemy, mineResourceTile } from './entities.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { lifeThought, lifeWorkRate } from './sectLives.js';
 export { runDiscipleVisit } from './sectLives.js';
@@ -1754,6 +1754,16 @@ export function updateColonySim(game, dt) {
         World.markTileDirty?.(world, tile);
         delete cs.orders[key];
         processed++;
+      } else if (ord === 'harvest' && tile.resource?.forage && CoreRegistry.hasSimulationAuthority(game)) {
+        // The order brush also marks wild plants. Use the original worker
+        // gather path so its drops, season, regrowth and ledger stay intact.
+        const res = tile.resource;
+        if (['wild_mushroom','wild_herb','berry_bush'].includes(res.type) &&
+            Number.isFinite(res.hp) && res.hp > 0 && !tile.townId &&
+            mineResourceTile(game, tile, res.hp + 10, false, null, nearWorker)) {
+          delete cs.orders[key];
+          processed++;
+        }
       } else if (ord === 'harvest' && tile.crop && tile.crop.growth >= (tile.crop.maxGrowth || 100)) {
         tile.crop.growth = 0;
         game.inv.rice = (game.inv.rice || 0) + 2;

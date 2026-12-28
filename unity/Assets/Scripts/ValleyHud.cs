@@ -73,6 +73,7 @@ namespace LingShu.Field
         }
         void OnGUI()
         {
+            if(wanxiang){WanxiangHud();return;}
             if(game==null || (photo&&!Blocked))return;
             if(label==null)label=new GUIStyle(GUI.skin.label){font=font,wordWrap=true,richText=false,padding=new RectOffset(1,1,0,0)};
             GUI.matrix=Matrix4x4.Scale(new Vector3(Scale,Scale,1));

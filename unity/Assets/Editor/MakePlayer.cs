@@ -11,7 +11,7 @@ namespace LingShu.PlayerTools
     public static class MakePlayer
     {
         public const string ScenePath="Assets/Scenes/Valley.unity";
-        [MenuItem("LingShu/Open live valley")]
+        [MenuItem("LingShu/Open live world")]
         public static void Open()
         {
             if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
@@ -21,7 +21,7 @@ namespace LingShu.PlayerTools
         public static void Build()
         {
             PlayerSettings.companyName="LingShu";
-            PlayerSettings.productName="LingShu Valley";
+            PlayerSettings.productName="灵枢纪元 · 万象宗门";
             PlayerSettings.defaultScreenWidth=1440;PlayerSettings.defaultScreenHeight=900;
             PlayerSettings.fullScreenMode=FullScreenMode.Windowed;
             PlayerSettings.resizableWindow=true;

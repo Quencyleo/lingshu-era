@@ -6230,7 +6230,7 @@ export function updateDisciples(game, dt) {
         // (c) 蓝图施工与修缮建筑 (build，遵循原子预定锁防多名门人扎堆)
         if (prios.build > 0) {
           const bpTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) =>
-            t.building?.blueprint === true
+            t.building?.blueprint === true && !isDutyDeferred(game,world,d,t)
             && !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('build', t.x, t.y))
           );
           if (bpTile) {
@@ -6455,8 +6455,7 @@ export function updateDisciples(game, dt) {
                 game.audio?.play?.('mine');
               }
               if (b.buildProgress >= 100) {
-                completeBlueprintTile(game, zTile);
-                gainDiscipleXp(game, d, 14);
+                if (completeBlueprintTile(game, zTile)) gainDiscipleXp(game, d, 14);
                 d._aiTask = null;
                 d.activeZoneTask = null;
               }
@@ -6598,8 +6597,7 @@ export function updateDisciples(game, dt) {
             game.audio?.play?.('mine');
           }
           if (b.buildProgress >= 100) {
-            completeBlueprintTile(game, bpTile);
-            gainDiscipleXp(game, d, 14);
+            if (completeBlueprintTile(game, bpTile)) gainDiscipleXp(game, d, 14);
             d._aiTask = null;
           }
         }
@@ -10881,10 +10879,28 @@ function completeBlueprintTile(game, tile) {
   if (!b || !b.blueprint) return false;
   const tx = tile.x * TILE_SIZE + 16;
   const ty = tile.y * TILE_SIZE + 16;
+  const world = game.getCurrentWorld();
+  // A walkable plan can become a solid wall under its own builder. Move
+  // occupants only to a free cardinal neighbour, never through a wall.
+  const def = BUILDINGS[b.id];
+  if (def?.solid && !(def.sizeW > 1 || def.sizeH > 1) && hasSimulationAuthority(game)) {
+    const moves = [];
+    for (const unit of [game.player, ...(game.disciples || [])]) {
+      if (!unit || unit.dead || unit.away || unit.onExpedition || unit.swordFlight ||
+          (unit.layer && unit.layer !== game.activeLayer) ||
+          Math.floor(unit.x / TILE_SIZE) !== tile.x || Math.floor(unit.y / TILE_SIZE) !== tile.y) continue;
+      const next = findAdjacentWalkableApproach(world, tile.x, tile.y, unit.x, unit.y);
+      if (!next) return false;
+      moves.push([unit,next]);
+    }
+    for (const [unit,next] of moves) {
+      unit.x = next.x; unit.y = next.y;
+      dutyPaths.delete(unit);
+    }
+  }
   delete b.blueprint;
   delete b.buildProgress;
   b.hp = b.maxHp;
-  const world = game.getCurrentWorld();
   // 更新索引时暂缓自动扫描，竣工后统一刷新一次。
   world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
   try {
@@ -10926,7 +10942,6 @@ function completeBlueprintTile(game, tile) {
   }
   game.spawnParticles(tx, ty, '#38f9d7', 12);
   game.spawnFloat(tx, ty - 12, '竣工！', '#e9c46a');
-  const def = BUILDINGS[b.id];
   if (b.id === 'sect_palace') {
     game.audio?.play?.('gong');
     game.toast('【太初宗门大殿】正式竣工！靠近大殿宝座按 F 登座，即可开启统筹规划模式！', 'good');
@@ -11818,7 +11833,7 @@ function isDutyDeferred(game,world,d,tile) {
 }
 function deferWildTask(game,world,d) {
   const task = d._aiTask;
-  if (!task || !['mine','chop','farm'].includes(task.kind)) return;
+  if (!task || !['mine','chop','farm','build'].includes(task.kind)) return;
   const entry = deferredDuties.get(d);
   const cells = entry?.world === world ? entry.cells : new Map();
   const now = game.elapsed || 0;

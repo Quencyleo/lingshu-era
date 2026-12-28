@@ -916,8 +916,12 @@ export function getWorkBillStatus(game, bill) {
   if (!bill.shared && recipeSupply(game,true).plan(recipe,1).reason === 'warehouse_full') {
     return { state:'warehouse_full', text:'仓容不足，请先腾出成品空间', color:'#fbbf24' };
   }
-  const progress = (_tickStateByGame.get(game)?.billAccum || 0) / 5;
-  return { state: 'running', text: '排产就绪（约 5 秒内自动成单）', color: '#38f9d7', progress };
+  const clock = _tickStateByGame.get(game);
+  const pill = recipe.cat === 'pill';
+  const elapsed = (pill ? clock?.pillAccum : undefined) ?? clock?.billAccum ?? 0;
+  const progress = Math.min(1, elapsed / 5);
+  const accelerated = pill && pillRoomBonus(game) > 0;
+  return { state: 'running', text: accelerated ? '炼丹房 +30%（每轮约 3.85 秒）' : '排产就绪（约 5 秒内自动成单）', color: '#38f9d7', progress };
 }
 
 export function blendFreshnessOnGain(game, itemId, addedQty = 1) {
@@ -1054,7 +1058,18 @@ function billStock(game,id,foodFloor=0) {
   return Math.max(0,storedUnits(game,id)-hold);
 }
 
-function tickWorkBills(game) {
+const pillOrders = new Set(RECIPES.filter(r => r.cat === 'pill').map(r => r.id));
+
+function pillRoomBonus(game) {
+  const w = game?.worlds?.surface;
+  if (!w) return 0;
+  if (w._multiBlockDirty && w._buildingCoords instanceof Set) WorldMod.getRoomAtTile(w, 0, 0);
+  return w.multiBlockRooms?.find(r => r.specialty === 'alchemy')?.prodBonus || 0;
+}
+
+// Both clocks settle through the same authoritative recipe/treasury path. No
+// stove-generated items, no extra worker slot and no speedup for meals.
+function tickWorkBills(game, lane = 'all', reserved = 0) {
   if (!isHostAuthority(game)) return 0;
   const st = ensureSandboxFusionState(game);
   if (!st.bills.length && !isStewarding(game)) return 0;
@@ -1062,10 +1077,11 @@ function tickWorkBills(game) {
   if (!workshop.ready) return 0;
 
   let executed = 0;
-  const maxPerTick = Math.min(2, workshop.crafters);
+  const maxPerTick = Math.max(0, Math.min(2, workshop.crafters) - reserved);
   for (const bill of st.bills) {
     if (executed >= maxPerTick) break;
     if (!bill || !bill.enabled) continue;
+    if (lane !== 'all' && (lane === 'pill') !== pillOrders.has(bill.recipeId)) continue;
     const recipe = RECIPES.find(r => r.id === bill.recipeId);
     if (!recipe) continue;
     if (recipe.reqTech && !game.hasTech?.(recipe.reqTech) && !game._devGodMode) continue;
@@ -1100,7 +1116,7 @@ function tickWorkBills(game) {
       );
     }
   }
-  if (executed < maxPerTick) {
+  if (lane !== 'pill' && executed < maxPerTick) {
     const recipeId = mealOrder(game, st);
     if (recipeId) {
       const res = makeRecipe(game, recipeId, 1, true);
@@ -1922,10 +1938,24 @@ export function updateSandboxFusion(game, dt) {
     ts.pruneAccum = 0;
     pruneTaskReservations(game);
   }
+  const queued = st.bills.some(b => b?.enabled && pillOrders.has(b.recipeId));
+  const bonus = queued ? pillRoomBonus(game) : 0;
+  // On enclosure adopt progress already earned. If breached, finish this
+  // clock at normal speed instead of resetting it or counting progress twice.
+  if (queued && (bonus || ts.pillAccum != null)) {
+    ts.pillAccum = (ts.pillAccum ?? ts.billAccum) + dt * (1 + bonus);
+    if (ts.pillAccum >= 5 - 1e-8) {
+      ts.pillAccum = Math.max(0, ts.pillAccum - 5) % 5;
+      ts.reserved = (ts.reserved || 0) + tickWorkBills(game, 'pill');
+    }
+  } else {
+    ts.pillAccum = null;
+  }
   ts.billAccum += dt;
-  if (ts.billAccum >= 5.0) {
-    ts.billAccum = 0;
-    tickWorkBills(game);
+  if (ts.billAccum >= 5 - 1e-8) {
+    ts.billAccum = Math.max(0, ts.billAccum - 5) % 5;
+    tickWorkBills(game, ts.pillAccum == null ? 'all' : 'other', ts.reserved || 0);
+    ts.reserved = 0;
   }
   // 玩家处于动态环境灵脉共鸣时缓慢滋养道心/灵气
   const res = getActiveTileResonance(game);

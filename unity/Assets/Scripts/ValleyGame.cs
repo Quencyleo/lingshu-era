@@ -58,6 +58,11 @@ namespace LingShu.Field
             heavens.SetTexture("_Range",Resources.Load<Texture2D>("Range"));RenderSettings.skybox=heavens;
             InitArt(); InitText();
             var args=Environment.GetCommandLineArgs();
+            if(args.Contains("-ls-wanxiang")||args.Contains("-ls-wanxiang-check")||
+               (!args.Contains("-ls-check")&&!args.Contains("-ls-valley")&&!args.Contains("-ls-rooms")&&!args.Contains("-ls-plots"))){
+                BeginWanxiang(args);
+                return;
+            }
             plots=args.Contains("-ls-plots");
             roomStart=!args.Contains("-ls-check") && (plots||args.Contains("-ls-rooms"));
             Enter(roomStart?Valley.StudioSite(!plots):Valley.Start(Atlas.EarthSeed,-1));
@@ -286,6 +291,7 @@ namespace LingShu.Field
         }
         void Update()
         {
+            if(wanxiang){UpdateWanxiang();return;}
             if(game==null)return;
             if(Time.realtimeSinceStartup>=traceTime)
             {
