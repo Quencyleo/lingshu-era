@@ -17,8 +17,15 @@ public sealed partial class Atlas
         var file = new FileInfo(Path.Combine(AppContext.BaseDirectory, "worlds", "earth-v1.map"));
         try
         {
+#if NETSTANDARD2_1
+            using var stream = typeof(Atlas).Assembly.GetManifestResourceStream("worlds/earth-v1.map");
+            if (stream == null || stream.Length > 65536) return null;
+            using var source = new StreamReader(stream);
+            var lines = source.ReadToEnd().Replace("\r", "").TrimEnd('\n').Split('\n');
+#else
             if (!file.Exists || file.Length > 65536) return null;
             var lines = File.ReadAllLines(file.FullName);
+#endif
             if (lines.Length != EarthHeight + 1 || lines[0] != "LS-EARTH-1 240 120") return null;
             var rows = lines[1..];
             if (rows.Any(row => row.Length != EarthWidth || row.Any(c => !"~.^rfdi".Contains(c))) ||

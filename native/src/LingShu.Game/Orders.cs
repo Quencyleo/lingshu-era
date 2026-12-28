@@ -21,6 +21,18 @@ public sealed partial class Valley
             return;
         }
         if (Away) { PortCommand(c); return; }
+        if (c.Op == Op.ReserveWine)
+        {
+            if (EmergencyWine)
+            {
+                EmergencyWine = false; Pack[(int)Item.Wine]++;
+                Hint("取回护命酒。"); return;
+            }
+            if (Pack[(int)Item.Wine] < 1) { Hint("先收一壶米酒。"); return; }
+            Pack[(int)Item.Wine]--; EmergencyWine = true;
+            Message("留下一壶护命酒。下一位遭遇致命一击的门人会被救下。");
+            return;
+        }
         if (c.Op == Op.Sail) { Sail(c.Tile, c.Arg); return; }
         if (c.Op is Op.Outpost or Op.Escort or Op.Provision) { SolarOrder(c); return; }
         if (c.Op == Op.RaiseArc) { RaiseArc(); return; }

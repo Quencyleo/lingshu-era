@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LingShu.World</AssemblyName>
+    <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/LingShu.Game/*.cs;../src/LingShu.Engine/Grid.cs;../src/LingShu.ModKit/*.cs" />
+    <EmbeddedResource Include="../assets/*.png" LogicalName="art/%(Filename).png" />
+    <EmbeddedResource Include="../worlds/earth-v1.map" LogicalName="worlds/earth-v1.map" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <Target Name="InstallWorld" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="../../unity/Assets/Plugins" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

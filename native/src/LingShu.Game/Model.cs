@@ -1,7 +1,11 @@
 using LingShu.Engine;
 using LingShu.ModKit;
+#if NETSTANDARD2_1
+using Newtonsoft.Json;
+#else
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#endif
 namespace LingShu.Game;
 
 public enum Terrain { Grass, Water, Rock, Ore, Tree, Herb }
@@ -9,7 +13,7 @@ public enum Base { Earth, Floor, Deck }
 public enum Ceiling { Auto, Covered, Open }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
 public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision, ReserveWine }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -93,7 +97,7 @@ public sealed partial class Valley
     public static int Radius2(int i, int j) => (i % W - j % W) * (i % W - j % W) + (i / W - j / W) * (i / W - j / W);
     public int Schema = 1, Seed, Site, Mode, Local, Tick, Day = 1, Pace, Clock, Lamp = 100, Revision, Focus = -1;
     public int Rescued, Pledge, Tribute, Extra, Victory, Slain, Produced, Sales, Honor, Refused;
-    public bool Endless, Sailing;
+    public bool Endless, Sailing, EmergencyWine;
     public int ArcPieces;
     public Biome Ground;
     public Cell[] Tiles = new Cell[W * H];
@@ -164,11 +168,19 @@ public sealed partial class Valley
         v.People = People.Select(a => a with { }).ToList(); v.Bots = Bots.Select(a => a with { }).ToList();
         v.Foes = Foes.Select(a => a with { }).ToList(); v.Fx = [.. Fx]; v.History = [.. History]; return v;
     }
+#if NETSTANDARD2_1
+    public string Serialize() => JsonConvert.SerializeObject(this);
+#else
     static readonly JsonSerializerOptions options = new() { IncludeFields = true };
     public string Serialize() => JsonSerializer.Serialize(this, options);
+#endif
     public static Valley Read(string json)
     {
+#if NETSTANDARD2_1
+        var v = JsonConvert.DeserializeObject<Valley>(json) ?? throw new InvalidDataException();
+#else
         var v = JsonSerializer.Deserialize<Valley>(json, options) ?? throw new InvalidDataException();
+#endif
         if (v.Network is null || !v.Network.Valid() || v.ArcPieces is < 0 or > ArcLimit || v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
           v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
           v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) ||

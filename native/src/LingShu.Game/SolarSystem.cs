@@ -1,4 +1,9 @@
+#if NETSTANDARD2_1
+using Newtonsoft.Json;
+using JsonInclude = Newtonsoft.Json.JsonPropertyAttribute;
+#else
 using System.Text.Json.Serialization;
+#endif
 
 namespace LingShu.Game;
 

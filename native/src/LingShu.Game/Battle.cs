@@ -48,7 +48,13 @@ public sealed partial class Valley
             if (target != null)
             {
                 target.Hp = Math.Max(0, target.Hp - attack); Effect(target.At, "−" + attack, 2, e.At);
-                if (target.Hp == 0) { Idle(target); Message(target.Name + "倒下！20 秒内救治。"); }
+                if (target.Hp == 0 && EmergencyWine)
+                {
+                    EmergencyWine = false; target.Hp = 35;
+                    Effect(target.At, "护命酒 +35", 1);
+                    Message("护命酒救下了" + target.Name + "！还剩 35 点生命。");
+                }
+                else if (target.Hp == 0) { Idle(target); Message(target.Name + "倒下！20 秒内救治。"); }
                 e.Cool = 10; continue;
             }
             if (Dist(Home, e.At) <= 1)
