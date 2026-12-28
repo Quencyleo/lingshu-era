@@ -1,8 +1,8 @@
 {
   "name": "lingshu-era",
   "productName": "LingShuEra",
-  "version": "6.2.1",
-  "releaseLine": "6.2.1",
+  "version": "6.2.2",
+  "releaseLine": "6.2.2",
   "schemaVersion": 5,
   "cssFiles": [
     "style.css",
@@ -88,6 +88,8 @@
     "fortressSprites.js",
     "frontierSites.js",
     "game.js",
+    "gateStory.js",
+    "gateStoryBook.js",
     "gpuRenderer.js",
     "grainRelief.js",
     "hdBuildingsIndustry.js",

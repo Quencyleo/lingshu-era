@@ -4245,6 +4245,20 @@ body #bottomHud .field-receipts {
 .lantern-notes { flex-basis:100%; color:#f0d29d; }
 .lantern-book .lantern-foot { font-size:12px; color:#99aea6; margin-top:10px; }
 #modalBody .lantern-foot button { background:transparent; color:#c4d8cf; border:0; padding:4px 0; }
+.gate-book .gate-volumes { gap:5px; padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid #beaf8159; }
+.gate-book footer .lantern-next { flex:1 0 100%; }
+.gate-book .lantern-buttons { width:100%; }
+.gate-book .gate-tally { flex:1 0 100%; font-size:13px; color:#cfc6a0; }
+.gate-book .gate-notice:empty { display:none; }
+.gate-book .gate-notice { color:#ffbd8a; font-size:14px; }
+.gate-book .lantern-lines { min-width:0; overflow-wrap:anywhere; }
+.gate-book .lantern-buttons button { min-height:36px; }
+@media (max-height:680px) {
+  #modalBody .gate-book { padding-top:10px; padding-bottom:8px; }
+  .gate-book section { margin:8px 0; }
+  .gate-book p, .gate-book blockquote { margin:5px 0; }
+  .gate-book footer { padding-top:8px; }
+}
 @media (max-width:600px), (max-height:580px) {
   .lantern-book section { grid-template-columns:80px 1fr; gap:10px; margin:10px 0; }
   .lantern-book figure img { width:64px; height:64px; }

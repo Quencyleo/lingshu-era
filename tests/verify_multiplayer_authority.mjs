@@ -31,6 +31,7 @@ import * as NetAuthority from '../js/netAuthority.js';
 import * as RealmMod from '../js/realm.js';
 import '../js/worldDepthAndAi.js';
 import * as Research from '../js/researchSystem.js';
+import { startGateStory, lodging, HIRE_COST } from '../js/gateStory.js';
 import * as Starport from '../js/starportIndustry.js';
 import { OPENING_SCENARIOS } from '../js/intro.js';
 import * as Saves from '../js/saveMigrator.js';
@@ -1394,6 +1395,24 @@ async function main() {
       NetAuthority.flushDirtySyncChannels(hostGame, { force: true });
       await guestClient.waitFor(m => m.kind === 'coop_state_sync' && m.payload?.channels?.research?.progress?.agriculture > 0);
       assert.ok(guestGame.research.progress.agriculture > 0);
+
+      // 招募只在房主名册落一次。客机通过房间收到住处变化，剧情和钱袋仍归各人。
+      startGateStory(hostGame);
+      startGateStory(guestGame);
+      hostGame.lanternStory={sent:true};
+      hostGame.inv.credits=HIRE_COST;
+      const guestCredits=guestGame.inv.credits;
+      for (const [step,action] of ['begin','join','grow'].entries()) {
+        const result=CoreRegistry.dispatchNetCommand(hostGame,step===2?'gate:enlist':'gate:turn',{step,action});
+        assert.equal(result.ok,true,result.reason);
+      }
+      NetAuthority.flushDirtySyncChannels(hostGame,{force:true});
+      await guestClient.waitFor(m=>m.kind==='coop_state_sync' && m.payload?.channels?.gate_lodging?.here);
+      assert.equal(lodging(guestGame).here,true);
+      assert.equal(hostGame.inv.credits,0);
+      assert.equal(guestGame.inv.credits,guestCredits);
+      assert.equal(guestGame.gateStory.step,0);
+      assert.equal(guestGame.disciples.length,0);
     });
 
     // =======================================================================
@@ -1466,6 +1485,8 @@ async function main() {
       assert.equal(lateGame.worldDepth.tiers.sword_tomb, 1);
       assert.equal(lateGame.research.activeTechId, 'agriculture');
       assert.equal(lateGame.research.progress.agriculture, guestGame.research.progress.agriculture);
+      assert.equal(lodging(lateGame).here,true);
+      assert.equal(lateGame.disciples.length,0);
     });
 
     // =======================================================================
@@ -1505,6 +1526,11 @@ async function main() {
       assert.equal(guestGame._coopSaveIsolated, true, '_coopSaveIsolated MUST stay true after promotion');
       assert.equal(NetAuthority.isAuthoritativeHost(guestGame), true, 'Promoted Guest must unlock isAuthoritativeHost === true');
       assert.equal(guestGame.inv.wood, 20, 'Stale escrow targeted at disconnected Host must auto-refund');
+      assert.equal(guestGame.gateStory.step,0);
+      assert.equal(guestGame.gateKeeperId,hostGame.gateKeeperId);
+      const inherited=guestGame.disciples.filter(d=>d.lifeId===hostGame.gateKeeperId);
+      assert.equal(inherited.length,1);
+      assert.equal(inherited[0].colonyWorkPriorities.grow,1);
       assert.equal(guestGame.worldDepth.tiers.sword_tomb, 1);
       assert.ok(guestGame.research.progress.agriculture > 0);
 

@@ -3949,7 +3949,7 @@ export class UIManager {
       this._renderQuickLoadConfirmBody(bodyEl);
     } else if (name === 'lantern') {
       titleEl.textContent = '留灯人';
-      renderLanternBook(this,bodyEl,getPortraitDataUrl);
+      renderLanternBook(this,bodyEl,getPortraitDataUrl,titleEl);
     } else if (name === 'codex') {
       titleEl.textContent = '万象录';
       const tabs = [
