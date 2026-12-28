@@ -181,7 +181,7 @@ sealed partial class View
                 "守备：弩台自动射击，点落雷再右键敌群。倒地后 20 秒内用回春救人。",
                 "归舟：连铺 8 格舟板，造 1 舵 2 灵机，存 4 灵石，空手右键船舵远航。",
                 "空格暂停   1 / 2 / 4 倍速   M 交涉   B 背包   F5 保存   F9 读档   Esc 宗务",
-                "WASD 或按住中键平移   滚轮缩放   Home 回家   F11 全屏   F1 指引"];
+                "WASD 或中键平移   滚轮缩放   R 切换剖面   Home 回家   F11 全屏"];
             for (int i = 0; i < lines.Length; i++) d.Text(lines[i], 291, 223 + i * 51, 858, 49, 17, i % 2 == 0 ? White : Mint);
         }
     }

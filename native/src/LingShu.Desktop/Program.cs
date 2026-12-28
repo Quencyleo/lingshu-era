@@ -20,12 +20,14 @@ static class Program
         }
         try
         {
-            using var unique = new Mutex(true, @"Local\LingShu.GuiDeng_01", out bool owned);
+            bool study = args is ["--showcase"];
+            if (study) Session.Root = Path.Combine(Session.Root, "Courtyard");
+            using var unique = new Mutex(true, study ? @"Local\LingShu.GuiDeng_Study" : @"Local\LingShu.GuiDeng_01", out bool owned);
             if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
-            using var session = new Session(args is ["--mod", var dll] ? dll : null);
+            using var session = new Session(args is ["--mod", var dll] ? dll : null, study);
             Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
             AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
-            Application.Run(new Window(session)); return 0;
+            Application.Run(new Window(session, study)); return 0;
         }
         catch (Exception e) { MessageBox.Show(e.Message, "灵枢纪元"); return 1; }
     }
@@ -71,6 +73,31 @@ static class Program
         var timer = Stopwatch.StartNew();
         for (int i = 0; i < 50; i++) scene.Draw(g, v, ms + i * 35);
         report.Add($"50 native GDI frames {timer.Elapsed.TotalMilliseconds:F1}ms (offscreen 1440x900)");
+        v = Valley.Start(2728, -1);
+        for (int k = 0; k < 9; k++) scene.Wheel(1);
+        scene.Pan(-4, -4);
+        void CloseUp(string id)
+        {
+            ms += 4000; v.Fx.Clear(); Shot(id + "-full");
+            using var room = frame.Clone(new Rectangle(192, 76, 696, 680), PixelFormat.Format32bppPArgb);
+            room.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
+        }
+        scene.Move(-1, -1); Shot(); Shot(); CloseUp("unbuilt");
+        Verify(scene.RoofCount == 0, "gap leaves no roof");
+        v.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); Shot(); Shot(); CloseUp("exterior");
+        Verify(scene.VisibleRoofs == 1, "completed frame has roof");
+        scene.Move(548, 423); CloseUp("inside");
+        Verify(scene.VisibleRoofs == 0, "pointer lifts roof");
+        scene.Move(-1, -1); scene.Key(Keys.R); Shot();
+        Verify(scene.VisibleRoofs == 0 && scene.Cutaway, "R locks section");
+        scene.Key(Keys.R); Shot();
+        Verify(scene.VisibleRoofs == 1, "R restores auto");
+        string before = v.Serialize();
+        scene.Key(Keys.V); Shot("voxel"); Verify(scene.InModel, "voxel study opened"); scene.Key(Keys.Q); scene.Key(Keys.Q); scene.Key(Keys.Q); scene.Key(Keys.Q); Shot("voxel-alt");
+        scene.Key(Keys.R); scene.Key(Keys.Up); Shot("voxel-cut"); scene.Key(Keys.V);
+        Verify(!scene.InModel && before == v.Serialize(), "3D rotation and cutaway leave simulation unchanged");
+        v.Apply(new(Op.Place, (int)Block.Remove, Pos(17, 13))); Shot();
+        Verify(scene.VisibleRoofs == 0 && v.Rate[Pos(17, 11)] == 2, "demolition restores exposed room");
         File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
     }
 }

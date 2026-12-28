@@ -20,9 +20,9 @@ sealed partial class View
     public void Wheel(int d)
     {
         if (page != "" || world.Event != null) return;
-        tile = Math.Clamp(tile + Math.Sign(d) * 4, 26, 66); Pan(0, 0);
+        tile = Math.Clamp(tile + Math.Sign(d) * 4, 26, 94); Pan(0, 0);
     }
-    Bitmap? terrain;
+    Bitmap? terrain, baseGround;
     int baked = -1, bakedSeed;
     static readonly int[] grass = [0, 1, 2, 5, 6, 11, 12, 18, 21, 22, 26, 30];
     void Bake()
@@ -60,7 +60,7 @@ sealed partial class View
             }
             if (c.F != Base.Earth)
             {
-                d.Draw(c.F == Base.Deck ? "bridge" : "stone_floor", x, y, 48, 48);
+                if (c.F == Base.Floor) new Timber(d).Boards(x, y, v.MapSeed); else d.Draw("bridge", x, y, 48, 48);
                 if (c.F == Base.Deck) d.Frame(x, y, 48, 48, C(0x422d2b), 2);
             }
             if (v.Rooms[i] > 0)
@@ -90,35 +90,15 @@ sealed partial class View
                 string tree = (k % 8) switch { 0 or 1 => "blossom_tree", 2 => "bamboo", 3 or 4 => "pine", _ => "oak" };
                 int w = 64 + k % 32; d.Oval(x - 10, y + 26, 68, 22, C(0x12241e, 120)); d.Sprite(tree, x + 24, y + 51, w);
             }
-            if (c.B.Boundary()) Wall(x, y, c.B == Block.Door,
-                i % W == 0 || !v.Tiles[i - 1].B.Boundary(), i % W == W - 1 || !v.Tiles[i + 1].B.Boundary());
             if (c.B.Relic())
             {
                 string key = c.B switch { Block.Pillar => "court_frost_monolith_ruin", Block.Sword => "court_sword_tomb_ruin", _ => "court_jade_pavilion_ruin" };
                 d.Oval(x - 24, y + 22, 96, 26, C(0x10282a, 150)); d.Sprite(key, x + 24, y + 45, c.B == Block.Ruin ? 124 : 94);
             }
         }
+        baseGround?.Dispose(); baseGround = (Bitmap)terrain.Clone();
+        FrameHouses();
         d.Begin(old);
-    }
-    void Wall(int x, int y, bool door, bool left = true, bool right = true)
-    {
-        d.Fill(x, y, 48, 48, C(0x332027)); d.Fill(x + 2, y + 2, 44, 42, C(0x966044));
-        for (int u = 3; u < 46; u += 11)
-        {
-            d.Fill(x + u, y + 4, 3, 37, C(0x643a2d)); d.Fill(x + u + 4, y + 4, 2, 36, C(0xd39459));
-        }
-        d.Fill(x, y + 30, 48, 6, C(0x452d29)); d.Fill(x, y + 30, 48, 2, C(0xcd8a51));
-        d.Fill(x, y + 39, 48, 7, C(0x57413b));
-        d.Fill(x, y + 40, 48, 2, C(0xb08259));
-        if (left) d.Fill(x, y + 7, 6, 40, C(0x4d342a)); if (right) d.Fill(x + 42, y + 7, 6, 40, C(0x4d342a));
-        if (door)
-        {
-            d.Fill(x + 7, y + 9, 34, 39, C(0x301d22)); d.Fill(x + 10, y + 11, 28, 33, C(0xb34a2c));
-            d.Fill(x + 23, y + 12, 2, 33, C(0x462424)); d.Fill(x + 18, y + 27, 4, 4, Gold); d.Fill(x + 26, y + 27, 4, 4, Gold);
-        }
-        d.Fill(x, y - 7, 48, 18, C(0x20303b)); d.Fill(x, y - 6, 48, 11, C(0x455461));
-        for (int u = 0; u < 48; u += 8) { d.Fill(x + u, y - 6, 4, 13, C(0x62757a)); d.Fill(x + u, y - 5, 2, 11, C(0xa2af9c)); }
-        d.Fill(x, y - 8, 48, 3, C(0xb5b797)); d.Fill(x, y + 11, 48, 2, C(0xd3a05e));
     }
     void Bot(int x, int y, int w, int flap)
     {

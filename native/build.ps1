@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Offline,[switch]$WindowCheck)
+param([switch]$Offline,[switch]$WindowCheck,[switch]$Courtyard)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -18,12 +18,14 @@ try {
     }
     Step 'build' 'dotnet' @('build','LingShu.slnx','-c','Release','-v','minimal')
     Step 'trial' 'dotnet' @('checks\Trial\bin\Release\net10.0\Trial.dll','sample\Spring\bin\Release\net10.0\Spring.dll')
+    $target = if ($Courtyard) {'out\courtyard'} else {'out\win-x64'}
     $flags=@('publish','src\LingShu.Desktop\LingShu.Desktop.csproj','-c','Release','-r','win-x64','--self-contained','true',
       '-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',
-      '-p:DebugType=None','-o','out\win-x64','-v','minimal')
+      '-p:DebugType=None','-o',$target,'-v','minimal')
     if (!$Offline) {$flags+='-p:RestoreSources=https://api.nuget.org/v3/index.json'}
     Step 'publish' 'dotnet' $flags
-    $exe=Join-Path $PSScriptRoot 'out\win-x64\LingShu.exe'
+    $exe=Join-Path (Join-Path $PSScriptRoot $target) 'LingShu.exe'
+    if ($Courtyard) {Copy-Item -LiteralPath 'tools\showcase.cmd' -Destination $target}
     Step 'offscreen' $exe @('--smoke','qa')
     if ($WindowCheck) {Step 'window' $exe @('--window-check','qa')}
     Get-FileHash -Algorithm SHA256 -LiteralPath $exe | Format-List | Tee-Object -FilePath qa\release.sha256

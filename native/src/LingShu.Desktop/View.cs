@@ -81,6 +81,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     }
     public void Key(Keys key)
     {
+        if (page == "study") { StudyKey(key); return; }
         if (page != "")
         {
             if (key == Keys.Escape && page != "landing") Close();
@@ -92,6 +93,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (key == Keys.Escape) { if (tool != Block.None || hand >= 0) Clear(); else Open("menu"); return; }
         switch (key)
         {
+            case Keys.V: Inspect(); break;
             case Keys.F1: Open("help"); break;
             case Keys.F5: send(new(Op.Save, 1)); break;
             case Keys.F9: Open("read"); break;
@@ -105,6 +107,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             case Keys.D: Pan(1, 0); break;
             case Keys.B: tab = 0; Clear(); break;
             case Keys.M: Open("trade"); break;
+            case Keys.R: cutaway = !cutaway; Show(cutaway ? "剖面常开 · R 恢复自动" : "自动屋顶 · 移入房间即可揭瓦"); break;
             case Keys.Home: cx = 21; cy = 15; break;
         }
     }
@@ -129,6 +132,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (hand >= 0 && v.Pack[hand] <= 0) hand = -1;
         if (!v.People.Any(p => p.Id == selected) && v.People.Count > 0) selected = v.People[0].Id;
         if (seen != v.Notice) { if (seen != -1) Show(v.Note); seen = v.Notice; }
+        if (page == "study") { Study(); return; }
         if (page == "landing") { Landing(); }
         else
         {
@@ -158,5 +162,5 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             ItemPic(hand, mouse.X + 30, mouse.Y - 3, 36);
         }
     }
-    public void Dispose() { d.Dispose(); terrain?.Dispose(); planet?.Dispose(); }
+    public void Dispose() { InvalidateStudy(); ClearRoofs(); baseGround?.Dispose(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); }
 }

@@ -20,11 +20,16 @@ sealed class Session : IDisposable
     {
         try { lock (gate) File.AppendAllText(logPath, $"{DateTime.Now:O} {s}{Environment.NewLine}"); } catch (IOException) { }
     }
-    public Session(string? dll)
+    public Session(string? dll, bool study = false)
     {
         Directory.CreateDirectory(Path.Combine(Root, "logs"));
         logPath = Path.Combine(Root, "logs", DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
-        w = Valley.Start(Random.Shared.Next(100000, 999999), -1);
+        w = Valley.Start(study ? 2728 : Random.Shared.Next(100000, 999999), -1);
+        if (study)
+        {
+            w.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); w.Fx.Clear();
+            w.Message("观筑试景：酒坊已合拢。按 V 换视角。"); begun = true;
+        }
         if (dll != null)
         {
             var a = Assembly.LoadFrom(Path.GetFullPath(dll));
@@ -34,7 +39,7 @@ sealed class Session : IDisposable
             }
         }
         Engine = new(Execute, () => w.Freeze(), Tick, () => w.Speed, Log);
-        Log("START 0.1.0 runtime " + Environment.Version);
+        Log("START 0.1.1 runtime " + Environment.Version);
     }
     void Save(int n)
     {
@@ -99,10 +104,11 @@ sealed class Window : Form
     Rectangle area;
     bool full;
     Rectangle normal;
-    public Window(Session s)
+    public Window(Session s, bool study = false)
     {
         session = s; view = new(s.Engine.Send, Session.Exists) { Exit = Close };
-        Text = "灵枢纪元  ·  七夜归灯    0.1"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        if (study) view.Showcase();
+        Text = study ? "灵枢纪元  ·  观筑    0.1.1    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.1"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(958, 634);
         var bounds = Screen.PrimaryScreen!.WorkingArea;
         float scale = Math.Min(1.12f, Math.Min((bounds.Width - 40) / 1440f, (bounds.Height - 80) / 900f));
@@ -127,6 +133,7 @@ sealed class Window : Form
             area.Left + x * area.Width / 1440, area.Top + y * area.Height / 900, 0);
         OnMouseDown(e); OnMouseUp(e);
     }
+    internal bool InModel => view.InModel;
     internal void TestKey(Keys key) => OnKeyDown(new KeyEventArgs(key));
     protected override void OnMouseMove(MouseEventArgs e)
     {

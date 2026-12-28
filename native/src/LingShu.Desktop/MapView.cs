@@ -17,6 +17,7 @@ sealed partial class View
         d.G.DrawImage(terrain!, X(0) - h, Y(0) - h, W * z, H * z);
         int night = Math.Clamp(Math.Min(v.Clock - 343, DayTicks - v.Clock) * 2, 0, 124);
         if (v.Clock >= DayTicks && v.Foes.Count > 0) night = 115;
+        RoofLayer(hover, night);
         if (night > 0) d.Fill(0, Top, Edge, Bottom - Top, C(0x131b48, night));
         else { d.Glow(200, 170, 480, C(0xffdb84, 48)); d.Glow(840, 690, 420, C(0x64cfb9, 30)); }
         int s = anim / 150;
@@ -24,6 +25,7 @@ sealed partial class View
         for (int i = 0; i < W * H; i++)
         {
             var t = v.Tiles[i]; int x = X(i), y = Y(i);
+            if (underneath[i]) continue;
             if (x < -z || x > Edge + z || y < Top - z || y > Bottom + z * 2) continue;
             if (t.T == Terrain.Water && t.B == Block.None)
             {
@@ -61,18 +63,19 @@ sealed partial class View
         for (int i = 0; i < W * H; i++)
         {
             ref var c = ref v.Tiles[i]; int x = X(i), y = Y(i);
+            if (underneath[i]) continue;
             if (x < 0 || x >= Edge || y < Top || y >= Bottom + 40) continue;
             if (c.B.Relic() && c.Count == 0) Tag(x, y + h - 8, Book.Plans[c.B].Name, Gold);
             if (c.B == Block.Lamp && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
             if (c.B == Block.Keg)
             {
                 string label = c.Count > 0 ? "酒熟了" : c.Work > 0 ? $"{(360 - c.Work + v.Rate[i] * 10 - 1) / (v.Rate[i] * 10)} 秒" : "酒桶";
-                Tag(x, y - h - 24, label, hand == 0 || c.Count > 0 ? Gold : White);
+                if (hand == 0 || hover == i || c.Work > 0 || c.Count > 0) Tag(x, y - h - 23, label, hand == 0 || c.Count > 0 ? Gold : White);
                 if (hand == 0 || v.Produced == 0 && c.Work == 0) d.Frame(x - h, y - h, z, z, Gold, 2);
             }
-            if (c.B is Block.Store or Block.Basket && z >= 42) Tag(x, y - h - 23, c.B == Block.Store ? "仓" : "筐", Mint, 12);
+            if (c.B is Block.Store or Block.Basket && z >= 42 && (hand == 0 || hover == i)) Tag(x, y - h - 23, c.B == Block.Store ? "仓" : "筐", Mint, 12);
         }
-        if (v.Trader is Merchant m)
+        if (v.Trader is Merchant m && !underneath[m.At])
         {
             var (x, y) = Tween(m.At, m.Prev, m.Step, 5);
             d.Oval(x - h, y + 6, z, 13, C(0x182521, 151));
@@ -81,6 +84,7 @@ sealed partial class View
         }
         foreach (var bot in v.Bots)
         {
+            if (underneath[bot.At]) continue;
             var (x, y) = Tween(bot.At, bot.Prev, bot.Step, 4);
             d.Oval(x - 16, y + 10, 32, 9, C(0x11221d, 135)); Bot(x, y - 9, z, s % 2 * 2);
             if (bot.Cargo != 0) d.Sprite(bot.Cargo < 0 ? "i_rice" : "i_spirit_wine", x + 14, y + 15, 21);
@@ -94,6 +98,7 @@ sealed partial class View
         }
         foreach (var p in v.People.Where(a => a.Trip == 0).OrderBy(a => a.At / W))
         {
+            if (underneath[p.At] && p.Hp > 0) continue;
             var (x, y) = Tween(p.At, p.Prev, p.Step, 4);
             d.Oval(x - z / 3, y + 8, z * 2 / 3, 10, C(0x0b1318, 145));
             if (p.Id == selected) d.G.DrawEllipse(d.Pen(Gold, 2), x - h + 1, y + 6, z - 2, 14);
@@ -104,6 +109,7 @@ sealed partial class View
         }
         foreach (var f in v.Fx)
         {
+            if (underneath[f.At]) continue;
             int x = X(f.At), y = Y(f.At);
             Color color = f.Kind == 1 ? Mint : f.Kind == 2 ? Red : Gold;
             if (f.From >= 0 && f.Life > 8)

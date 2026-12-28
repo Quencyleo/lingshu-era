@@ -113,8 +113,9 @@ sealed partial class View
         {
             int j = k; Button(14 + k * 96, Bottom + 8, 89, 32, tabs[k], () => { tab = j; Clear(); }, tab == k, "", 15);
         }
-        string info = hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左键选择    ·    右键互动    ·    空格暂停";
-        d.Text(info, 495, Bottom + 7, 557, 32, 15, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
+        Button(498, Bottom + 8, 125, 32, "观筑 · 3D", Inspect, false, "V   转动酒坊的三维模型，R 切开屋顶", 15);
+        string info = hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用   ·   空格暂停   ·   R 屋顶";
+        d.Text(info, 629, Bottom + 7, 423, 32, 15, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
         int n = tab == 0 ? 7 : groups[tab].Length, w = (Edge - 22) / n;
         for (int k = 0; k < n; k++)
         {
