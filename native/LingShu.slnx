@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/checks/">
+    <Project Path="checks/Trial/Trial.csproj" />
+  </Folder>
+  <Folder Name="/sample/">
+    <Project Path="sample/Spring/Spring.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/LingShu.Desktop/LingShu.Desktop.csproj" />
+    <Project Path="src/LingShu.Engine/LingShu.Engine.csproj" />
+    <Project Path="src/LingShu.Game/LingShu.Game.csproj" />
+    <Project Path="src/LingShu.ModKit/LingShu.ModKit.csproj" />
+  </Folder>
+</Solution>

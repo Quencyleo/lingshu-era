@@ -1,0 +1,76 @@
+using System.Diagnostics;
+namespace LingShu.Desktop;
+
+static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        if (args is ["--window-check", var folderName])
+        {
+            try { WindowCheck.Run(folderName); return 0; }
+            catch (Exception e) { File.WriteAllText(Path.Combine(folderName, "window-error.txt"), e.ToString()); return 1; }
+        }
+        if (args is ["--smoke", var folder])
+        {
+            Directory.CreateDirectory(folder);
+            try { Preview(folder); return 0; }
+            catch (Exception e) { File.WriteAllText(Path.Combine(folder, "smoke-error.txt"), e.ToString()); return 1; }
+        }
+        try
+        {
+            using var unique = new Mutex(true, @"Local\LingShu.GuiDeng_01", out bool owned);
+            if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
+            using var session = new Session(args is ["--mod", var dll] ? dll : null);
+            Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
+            Application.Run(new Window(session)); return 0;
+        }
+        catch (Exception e) { MessageBox.Show(e.Message, "灵枢纪元"); return 1; }
+    }
+    static void Preview(string dir)
+    {
+        var v = Valley.Start(2728, -1);
+        List<string> report = [];
+        using var scene = new View(c =>
+        {
+            if (c.Op == Op.Fresh) v = Valley.Start(c.Arg, c.Tile, c.Who);
+            else v.Apply(c);
+            report.Add(c.ToString());
+        }, _ => false);
+        using var frame = new Bitmap(1440, 900, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(frame);
+        int ms = 0;
+        void Shot(string? id = null)
+        {
+            scene.Draw(g, v, ms += 1500);
+            if (id != null) frame.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
+        }
+        void Click(int x, int y, bool right = false) { scene.Move(x, y); scene.Click(right); Shot(); }
+        void Wait(int n) { for (int i = 0; i < n; i++) v.Advance(); scene.Move(-1, -1); Shot(); Shot(); }
+        void Verify(bool ok, string text) { if (!ok) throw new Exception(text + " " + string.Join("; ", report)); report.Add("PASS " + text); }
+        Shot("planet"); Click(1140, 650); scene.Move(-1, -1); Shot("valley");
+        Verify(!scene.IsLanding && v.Ground == Biome.River, "river landing");
+        Click(90, 850); scene.Move(349, 260); Shot("hand"); Click(356, 239, true);
+        Verify(v.Tiles[Pos(17, 11)].Work > 0 && v.Pack[0] == 16, "left bag -> right barrel");
+        Click(158, 798); Click(72, 840); Click(356, 331, true);
+        Verify(v.Rate[Pos(17, 11)] == 4, "click wall -> room");
+        scene.Key(Keys.Space); Wait(90); scene.Key(Keys.Escape); Click(356, 239, true);
+        Verify(v.Pack[5] == 1, "empty hand take wine");
+        Click(1138, 30); Shot("diplomacy"); Click(929, 307); Click(1102, 165);
+        Verify(v.Pack[6] >= 8, "trade money");
+        Click(241, 796); Click(610, 853); Click(356, 377, true); Click(60, 794); Click(82, 860); Click(310, 239, true);
+        Verify(v.Bots.Count == 1 && v.Tiles[Pos(16, 11)].Count == 6, "robot and stock");
+        Wait(63); scene.Key(Keys.Escape); Shot("workshop");
+        Wait(57); Shot("choice"); Click(650, 478); Wait(140); Shot("cargo");
+        Verify(v.Tiles[Pos(18, 11)].Count > 0, "robot delivery");
+        Click(1145, 39); Click(384, 379); Click(1095, 168); Wait(86); Shot("merchant");
+        Verify(v.Trader != null && v.Contract == 0, "contract sends a real caravan");
+        Wait(58); Shot("night"); scene.Key(Keys.F1); Shot("help"); scene.Key(Keys.Escape); Shot();
+        var timer = Stopwatch.StartNew();
+        for (int i = 0; i < 50; i++) scene.Draw(g, v, ms + i * 35);
+        report.Add($"50 native GDI frames {timer.Elapsed.TotalMilliseconds:F1}ms (offscreen 1440x900)");
+        File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
+    }
+}

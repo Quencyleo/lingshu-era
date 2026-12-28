@@ -1,0 +1,59 @@
+using System.Diagnostics;
+namespace LingShu.Desktop;
+
+// End-to-end QA: a real message pump and window, isolated saves and logs, no input injection into other apps.
+static class WindowCheck
+{
+    public static void Run(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        Session.Root = Path.Combine(Path.GetFullPath(folder), "session-" + DateTime.UtcNow.Ticks);
+        using var session = new Session(null);
+        using var win = new Window(session) { Opacity = 0, ShowInTaskbar = false };
+        using var timer = new System.Windows.Forms.Timer() { Interval = 120 };
+        var clock = Stopwatch.StartNew();
+        var report = new List<string> { Session.Root };
+        int step = 0;
+        Exception? failure = null;
+        Application.ThreadException += (_, e) => { failure = e.Exception; win.Close(); };
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (clock.ElapsedMilliseconds > 14500) throw new TimeoutException("phase " + step + " " + session.Engine.Fault);
+                // Synchronous paint keeps the same hit map even in a non-composited test desktop.
+                using var image = new Bitmap(win.Width, win.Height);
+                win.DrawToBitmap(image, new Rectangle(Point.Empty, win.Size));
+                Valley v = session.Engine.View;
+                switch (step)
+                {
+                    case 0: win.TestClick(1130, 650); break;
+                    case 1: if (!Session.Exists(0)) return; win.TestClick(86, 857); break;
+                    case 2: win.TestClick(356, 239, true); break;
+                    case 3: if (v.Tiles[Pos(17, 11)].Work == 0) return; win.TestClick(158, 798); break;
+                    case 4: win.TestClick(72, 840); break;
+                    case 5: win.TestClick(356, 331, true); break;
+                    case 6: if (v.Rate[Pos(17, 11)] != 4) return; win.TestKey(Keys.D4); break;
+                    case 7: if (v.Tiles[Pos(17, 11)].Count < 1) return; win.TestKey(Keys.Space); break;
+                    case 8: if (v.Pace != 0) return; win.TestKey(Keys.Escape); break;
+                    case 9: win.TestClick(356, 239, true); break;
+                    case 10: if (v.Pack[5] != 1) return; win.TestKey(Keys.F5); break;
+                    case 11:
+                        if (!File.Exists(Session.Slot(1))) return;
+                        session.Engine.Send(new(Op.Trade, 0)); break;
+                    case 12: if (v.Sales != 1) return; session.Engine.Send(new(Op.Load, 1)); break;
+                    case 13:
+                        if (v.Pack[5] != 1 || v.Sales != 0 || v.Speed != 0) return;
+                        report.Add($"PASS real window {win.ClientSize} input -> 4x clock -> brew -> F5 -> sell -> reload; elapsed {clock.ElapsedMilliseconds}ms");
+                        timer.Stop(); win.Close(); return;
+                }
+                report.Add($"phase={step++} tick={v.Tick} rice={v.Pack[0]} wine={v.Pack[5]} rate={v.Rate[Pos(17, 11)]}");
+            }
+            catch (Exception e) { failure = e; timer.Stop(); win.Close(); }
+        };
+        timer.Start(); Application.Run(win);
+        File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
+        if (failure != null) throw failure;
+        if (step != 13) throw new Exception("Window exited prematurely");
+    }
+}
