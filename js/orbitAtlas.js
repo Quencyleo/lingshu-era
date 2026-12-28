@@ -1,7 +1,7 @@
 // 母星轨道图由实际地表工程投影。只读取已载入的地图、施工与在途货物，不产生战力或发放奖励。
 import { BUILDINGS, ITEMS, TECHS, TILE_SIZE } from './config.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
-import { MEGASTRUCTURE_DEFS, megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
+import { shieldReadout, MEGASTRUCTURE_DEFS, megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
 import { getTile } from './world.js';
 import { createSurface, blitSurfaceToCanvas } from './pixelKernel.js';
 
@@ -284,6 +284,30 @@ const plans={
 };
 const pierArt=['orbitalPier_anchor','orbitalPier_anchor','orbitalPier_ring','orbitalPier_fort'];
 
+// 与母星地平线同心。每塔点亮一段，三塔有电才闭合；投影不参与命中计算。
+function shieldSky(grid) {
+  if(!grid?.[0]) return '';
+  const [count,charge,cap,global]=grid;
+  const color=global?'#69f6ee':charge?'#86cfff':'#df9a71';
+  const arc=(x,r)=>627-Math.sqrt(r*r-(x-310)**2);
+  const zones=global?[[0,620]]:count===1?[[14,205]]:count===2?[[14,205],[415,606]]:[[14,184],[217,403],[436,606]];
+  let ink='';
+  for(const [a,b] of zones) {
+    const line=r=>'M'+a+' '+arc(a,r)+'A'+r+' '+r+' 0 0 1 '+b+' '+arc(b,r);
+    const shape=line(554)+'L'+b+' '+arc(b,500)+'A500 500 0 0 0 '+a+' '+arc(a,500)+'Z';
+    ink+='<path d="'+shape+'" fill="url(#ls-sky-hex)" opacity=".6"/>'+
+      '<path d="'+line(554)+'" stroke="'+color+'" stroke-width="12" opacity=".14"/>'+
+      '<path d="'+line(554)+'" stroke="'+color+'" stroke-width="4" opacity=".54"/>'+
+      '<path d="'+line(554)+'" stroke="white" stroke-width="1.4"/>'+
+      '<path d="'+line(546)+'" stroke="'+color+'" stroke-dasharray="20 8" class="ls-orbit-flow" opacity=".87"/>';
+  }
+  const title=global?'行星护盾 · 全球':!charge?'盾能耗尽':count<3?'局部护盾 · '+count+'/3 塔':'局部护盾 · 防御缺电';
+  return '<g pointer-events="none" fill="none" data-shield="'+(global?'global':'local')+'">'+
+    '<defs><pattern id="ls-sky-hex" width="36" height="20.8" patternUnits="userSpaceOnUse">'+
+    '<path d="M0 0h6l6 10.4-6 10.4H0M12 10.4h12L30 0h6M24 10.4l6 10.4h6" fill="'+color+'" fill-opacity=".16" stroke="'+color+'" stroke-width="1"/>'+
+    '</pattern></defs>'+ink+badge(490,75,title,color,16)+badge(130,75,'盾能 '+charge+' / '+cap,color,16)+'</g>';
+}
+
 export function renderOrbit(g,planet,selection,summary) {
   const groups=groupedProjects(planet.megas,selection);
   const bg=worldInk(g,planet.ctr);
@@ -340,7 +364,7 @@ export function renderOrbit(g,planet,selection,summary) {
   return '<svg class="ls-astro-radar-svg ls-orbit-world" viewBox="0 0 620 420" aria-label="母星轨道与地表工程">'+
     (bg?'<image href="'+esc(bg)+'" width="620" height="420"/>':'')+
     '<path d="M-5 111Q320 -28 625 111" fill="none" stroke="#7ba2c3" opacity=".44" stroke-width="1.7"/>'+
-    links.join('')+images.join('')+header+shipArt+
+    shieldSky(shieldReadout(g))+links.join('')+images.join('')+header+shipArt+
     badge(summary.totalShips?149:100,45,summary.totalShips?'护航 '+summary.totalShips+' 艘':'可搭乘接驳船','#bbe8ef',18)+
     badge(517,45,'货舱 '+summary.cargoCapacity+' 件','#d6ebf0',18)+
     '</svg>';
@@ -351,7 +375,7 @@ const business={
   surface_shipyard:'通电后可造六型星舰，古舰拖带上限 +18，回收舱多装 2 片合金板。',
   orbital_elevator_base:'天梯在线时建港及扩建费用减约 25%，矿带深钻提速 14%。',
   rocket_starport:'把母舰组件装入发射井，点火后送进近轨船坞。',
-  planetary_dome:'星穹塔积蓄盾能，拦截高轨袭击。护山阵开启时充能更快。',
+  planetary_dome:'每塔80kW，保护42格。三塔竣工、防御满供时护盾覆盖全球；能量耗尽或断供会失去全球保护。',
   terraforming_nexus:'竣工解锁移山敕令，可改造山体、填海造陆或引水开河。',
   orbital_railcannon:'蓄满后可反击高轨来舰。击落后到地表拆取坠骸。',
 };

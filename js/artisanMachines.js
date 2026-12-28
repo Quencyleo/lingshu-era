@@ -11,7 +11,7 @@ import { hasSimulationAuthority as host } from './coreRegistry.js';
 import { canPocketAccept, reconcilePocketAndStorage, storedUnits, storageRoom } from './coreOverhaul.js';
 import {
   ARTISAN_BUILDING_IDS, completed, isArtisanBuilding, resolveArtisanRecipe, machineAt,
-  dispatchOrders, connection, pollen, blossoms, lineOf, routeJob, closeJob, canClaim,
+  dispatchOrders, connection, pollen, blossoms, lineOf, routeJob, closeJob, canClaim, retiredBatch,
 } from './orchardWorks.js';
 export { ARTISAN_BUILDING_IDS, isArtisanBuilding, resolveArtisanRecipe };
 const surface = game => game?.worlds?.surface ?? game?.world;
@@ -202,6 +202,8 @@ function validResult(id, job) {
     return !job.inputId && outputs.includes(job.outputId) && job.outputCount === (rule.qty ?? 1) &&
       job.duration === rule.cycleSec;
   }
+  const old=retiredBatch(id,job.inputId);
+  if (old && job.outputId===old.out && job.outputCount===1 && job.duration===old.duration) return true;
   const recipe = resolveArtisanRecipe(id, job.inputId, id==='seed_extractor' && job.duration!==rule.cycleSec);
   return recipe && recipe.outputId === job.outputId && recipe.outputCount === job.outputCount &&
     recipe.duration === job.duration;
@@ -218,6 +220,7 @@ export function collectArtisanMachine(game, tx, ty, opts = {}) {
   const { outputId: itemId, outputCount: count, quality } = job;
   if (!canClaim(game,tile,opts.actorId,opts.remote)) return fail('reserved');
   const row=lineOf(game,tile);
+  if (row?.plan?.bin && !opts.delivered) return fail('reserved');
   const transfer=opts.toStore || row?.toStore || (row?.owner && row.owner!=='local' && row.owner!==(opts.actorId||game.multiplayer?.playerId||'local'));
   if (transfer) {
     if (opts.remote || !connection(game,tile,opts.nodes)) return fail('no_warehouse');
@@ -395,9 +398,51 @@ function liveBuffs(game) {
 
 const bonus = mult => Math.round(((mult ?? 1) - 1) * 1000) / 1000;
 
-export function consumePastoralDish(game, itemId) {
+// 仙膳由本人结算。客机在权威回执时才按本人的剩余气血判定，不取房主或影子钱包的数值。
+export function dishBlock(game, id) {
+  const p = game.player;
+  if (!p || p.downed || p.hp <= 0) return 'incapacitated';
+  if (id !== 'artisan_aged_wine') return null;
+  const wine = liveBuffs(game).find(b=>b.id === id);
+  return wine ? (wine.spent ? 'wine_cooling' : 'wine_active') : null;
+}
+
+export function emergencyMeal(game, id, before) {
+  const p = game.player, fraction = PASTORAL_DISH_BUFFS[id]?.rescueHeal;
+  if (!fraction || !(before > 0 && before <= p.maxHp * .30) || p.downed) return false;
+  const now = simSeconds(game);
+  if (p.mealRescueUntil > now) return false;
+  p.mealRescueUntil = now + 45;
+  p.hp = Math.min(p.maxHp, Math.max(p.hp, before + Math.ceil(p.maxHp * fraction)));
+  p.invuln = Math.max(p.invuln || 0, 2);
+  game.spawnFloat?.(p.x, p.y - 42, '急救 +'+Math.round(p.hp-before)+' · 护身2秒', '#9bffb0');
+  return true;
+}
+
+// 只在护山阵、减伤和个人盾全部结算之后尝试。无自动饮酒，不拦饥饿或主动撤离。
+export function avertLethalStrike(game, damage) {
+  const p = game.player;
+  if (!p || p.downed || !(p.hp > 0 && damage >= p.hp && p.maxHp > 0)) return false;
+  const wine = liveBuffs(game).find(b=>b.id === 'artisan_aged_wine');
+  if (!wine || wine.spent) return false;
+  wine.spent = true;
+  wine.name = '酒力未退';
+  wine.expiresAt = simSeconds(game) + 120;
+  p.hp = Math.ceil(p.maxHp / 4);
+  p.invuln = Math.max(p.invuln || 0, 2);
+  game.spawnParticles?.(p.x, p.y, '#f9d178', 16);
+  game.spawnFloat?.(p.x, p.y - 26, '窖藏续命 · 护身2秒', '#ffe19c');
+  game.addLog?.('百岁窖藏仙酿挡下致命一击，保住 '+p.hp+' 气血。酒力120秒后消退。','gold');
+  game.ui?.updateHud?.();
+  return true;
+}
+
+export function consumePastoralDish(game, itemId, escrow = false) {
   if (!host(game)) return fail('host_only');
   if (!game.player || !validId(PASTORAL_DISH_BUFFS, itemId)) return fail('invalid_dish');
+  const blocked = !escrow && dishBlock(game,itemId);
+  if (blocked) return fail(blocked);
+  const before = game.player.hp;
   const spent = consumeLedgerStock(ledgerView(game), itemId, 1);
   if (!spent.ok) return spent;
   const p = game.player, item = ITEMS[itemId], def = PASTORAL_DISH_BUFFS[itemId];
@@ -421,7 +466,7 @@ export function consumePastoralDish(game, itemId) {
   p.pastoralBuffs = liveBuffs(game).filter(b => b.id !== itemId);
   p.pastoralBuffs.push(buff);
   game.syncBackpack?.();
-  return { ok: true, itemId, buff };
+  return { ok: true, itemId, buff, rescued: !escrow && emergencyMeal(game,itemId,before) };
 }
 
 export function getActivePastoralBuffModifiers(game) {

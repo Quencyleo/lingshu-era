@@ -1,6 +1,7 @@
 // Non-modal map controls. Keep the map and simulation owned by the game loop.
 import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
 import * as Ranching from './ranching.js';
+import { held as raisedItem, hoverHint as workshopHint } from './workshopHands.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as ColonySim from './colonySim.js';
 import { pendingSectLives } from './sectLives.js';
@@ -8,8 +9,8 @@ import * as ResearchSystem from './researchSystem.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
-  collectArtisanMachine, getArtisanMachineStatus, getSprinklerCoveredCoords,
-  isArtisanBuilding, loadArtisanMachine, resolveArtisanRecipe,
+  getArtisanMachineStatus, getSprinklerCoveredCoords,
+  isArtisanBuilding, resolveArtisanRecipe,
 } from './artisanMachines.js';
 import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
@@ -401,6 +402,7 @@ export class ColonyHudController {
       g.ui?.updateHud?.();
     };
     if (key === 'Escape') {
+      if (g._workshopHand && !this.state.architectOpen) return;
       if (this.state.architectOpen) handler = () => this.closeArchitect(true);
       else if (this.state.selectedEntity && !g.buildSelection && !g.activeZoneTool) {
         const inspVisible = !!(this.inspector && !this.inspector.classList.contains('hidden') && this.inspector.style.display !== 'none');
@@ -777,12 +779,7 @@ export class ColonyHudController {
         ui.feed = action('供料模式', () => this.editMachine(sel,'feed'));
       }
       if (isArtisanBuilding(b.id)) {
-        if (!ARTISAN_MACHINE_RULES[b.id]?.passive) {
-          ui.artisanLoad = action('投入原料', () => this.loadPastoralMachine(sel), 'primary');
-          ui.artisanLoad.dataset.artisanAction = 'load';
-        }
-        ui.artisanCollect = action('收取成品', () => this.collectPastoralMachine(sel), 'primary');
-        ui.artisanCollect.dataset.artisanAction = 'collect';
+        action('查看工位', () => g.interactArtisanMachine?.(sel.ref,sel.tx,sel.ty,true), 'primary');
       }
       if (ResearchSystem.isResearchBenchId(b.id)) {
         ui.researchSelfBtn = action('亲自潜心研习', () => {
@@ -1022,23 +1019,6 @@ export class ColonyHudController {
     this.update();
   }
 
-  pickArtisanInput(buildingId) {
-    const g = this.game;
-    if (!g || !isArtisanBuilding(buildingId) || ARTISAN_MACHINE_RULES[buildingId]?.passive) return null;
-    const inv = g.inv || {};
-    const valid = id => typeof id === 'string' && number(inv[id]) >= 1 && !!resolveArtisanRecipe(buildingId, id);
-    const bp = Array.isArray(g.backpackSlots) ? g.backpackSlots : [];
-    const held = bp[g.activeHotbar ?? 0];
-    if (held?.type === 'item' && valid(held.id)) return held.id;
-    for (const slot of bp) {
-      if (slot?.type === 'item' && valid(slot.id)) return slot.id;
-    }
-    for (const [id, qty] of Object.entries(inv)) {
-      if (number(qty) >= 1 && valid(id)) return id;
-    }
-    return null;
-  }
-
   hasFlowerNearBeeHouse(world, tx, ty, rules) {
     const r = rules?.flowerRadius || 5;
     const flowers = rules?.flowerCropIds || [];
@@ -1050,79 +1030,6 @@ export class ColonyHudController {
       }
     }
     return false;
-  }
-
-  loadPastoralMachine(sel) {
-    const g = this.game, b = sel?.ref;
-    if (!b || !isArtisanBuilding(b.id) || layer(g) !== 'surface') return false;
-    const st = getArtisanMachineStatus(g, sel.tx, sel.ty);
-    if (!st) {
-      g.toast?.('该工坊设施尚未竣工。', 'warn');
-      return false;
-    }
-    if (st.state !== 'idle') {
-      g.toast?.('当前状态【' + st.label + '】，暂不可投入原料。', 'warn');
-      return false;
-    }
-    const inputId = this.pickArtisanInput(b.id);
-    if (!inputId) {
-      g.toast?.('背包暂无适用原料（支持：' + (st.acceptedHint || '对应农牧物产') + '）', 'warn');
-      return false;
-    }
-    const handleLoadRes = (res) => {
-      if (res?.ok) {
-        g.audio?.play?.('build');
-        g.toast?.('已投入【' + itemName(inputId) + '】，约 ' + Math.max(1, Math.ceil(res.duration)) + ' 秒后产出【' + itemName(res.outputId) + '】×' + res.outputCount, 'good');
-        g.ui?.renderHotbar?.();
-        g.ui?.updateHud?.();
-      } else {
-        const msg = res?.reason === 'host_only' ? '联机客机暂不可操作田园工坊。'
-          : res?.reason === 'machine_busy' ? '工坊正在加工中，请稍候。'
-          : res?.reason === 'insufficient_stock' ? '原料库存不足。'
-          : '当前无法投入该原料。';
-        g.toast?.(msg, 'warn');
-      }
-      delete this.lastSig.inspector;
-      this.update();
-      return !!res?.ok;
-    };
-    if (isCoopGuest(g)) {
-      const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:load', { tx: sel.tx, ty: sel.ty, inputItemId: inputId }, { onAck: handleLoadRes });
-      if (!rpcRes?.ok) return handleLoadRes(rpcRes);
-      return true;
-    }
-    return handleLoadRes(loadArtisanMachine(g, sel.tx, sel.ty, inputId));
-  }
-
-  collectPastoralMachine(sel) {
-    const g = this.game, b = sel?.ref;
-    if (!b || !isArtisanBuilding(b.id) || layer(g) !== 'surface') return false;
-    const handleCollectRes = (res) => {
-      if (res?.ok) {
-        const stats = g.stats ?? (g.stats = {});
-        const disc = stats.pastoralDiscovered ?? (stats.pastoralDiscovered = {});
-        disc[res.itemId] = true;
-        const qTag = QUALITY_CN[res.quality] ? '（' + QUALITY_CN[res.quality] + '）' : '';
-        g.audio?.play?.('harvest');
-        g.toast?.('收取成品【' + itemName(res.itemId) + '】' + qTag + '×' + res.count + '！', 'good');
-        g.ui?.renderHotbar?.();
-        g.ui?.updateHud?.();
-      } else {
-        const msg = res?.reason === 'host_only' ? '联机客机暂不可收取工坊成品。'
-          : res?.reason === 'not_ready' ? '成品尚未加工完成。'
-          : '当前暂无可收取的成品。';
-        g.toast?.(msg, 'warn');
-      }
-      delete this.lastSig.inspector;
-      this.update();
-      return !!res?.ok;
-    };
-    if (isCoopGuest(g)) {
-      const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:collect', { tx: sel.tx, ty: sel.ty }, { onAck: handleCollectRes });
-      if (!rpcRes?.ok) return handleCollectRes(rpcRes);
-      return true;
-    }
-    return handleCollectRes(collectArtisanMachine(g, sel.tx, sel.ty));
   }
 
   row(name, value, progress) {
@@ -1273,7 +1180,7 @@ export class ColonyHudController {
       if (isArtisanBuilding(d.id) && !d.hostile) {
         const st = getArtisanMachineStatus(g, tx, ty);
         const rules = ARTISAN_MACHINE_RULES[d.id] || {};
-        const candidateId = (!d.blueprint && st?.state === 'idle' && !rules.passive) ? this.pickArtisanInput(d.id) : null;
+        const candidateId = (!d.blueprint && st?.state === 'idle' && !rules.passive) ? raisedItem(g) : null;
         const candRecipe = candidateId ? resolveArtisanRecipe(d.id, candidateId) : null;
         const beeFlower = d.id === 'bee_house' && !d.blueprint ? this.hasFlowerNearBeeHouse(world, tx, ty, rules) : false;
         const sigParts = [
@@ -1304,7 +1211,7 @@ export class ColonyHudController {
               ? percent(st.progress) + '% · 余 ' + Math.max(1, Math.ceil(st.remainingSec)) + '秒'
               : st.state === 'dormant'
                 ? (d.id === 'bee_house' ? '冬季休眠（春夏秋采蜜）' : '等待灵雨/雷暴蓄电')
-                : (candidateId ? '待投料 · 可投 ' + itemName(candidateId) : '待投料 · 背包暂无适用料');
+                : (candRecipe ? '右键投 ' + itemName(candidateId) : 'E 举起原料 · 右键投料');
           this.row('加工进度', progText, st.progress);
           let previewId = null;
           let previewText = '投入适用原料后显示成品';
@@ -1322,20 +1229,6 @@ export class ColonyHudController {
           this.previewRow('成品预览', previewId, previewText);
           this.row(rules.passive ? '运行条件' : '适用原料', st.acceptedHint || def.desc || '投入农牧物产');
           if (def.powerGen) this.row('电网输出', '稳定发电 +' + def.powerGen + ' kW');
-        }
-        if (ui.artisanLoad) {
-          const canLoad = !d.blueprint && st?.state === 'idle';
-          ui.artisanLoad.disabled = !canLoad;
-          ui.artisanLoad.classList.toggle('primary', canLoad && !!candidateId);
-          ui.artisanLoad.title = candidateId
-            ? clean('一键投入【' + itemName(candidateId) + '】')
-            : clean('适用原料：' + (st?.acceptedHint || ''));
-        }
-        if (ui.artisanCollect) {
-          const canCollect = !d.blueprint && st?.state === 'ready';
-          ui.artisanCollect.disabled = !canCollect;
-          ui.artisanCollect.classList.toggle('active', canCollect);
-          ui.artisanCollect.classList.toggle('primary', canCollect);
         }
       } else if (isPastoralFieldDevice(d.id) && !d.hostile) {
         if (Object.hasOwn(SPRINKLER_RADII, d.id)) {
@@ -1784,9 +1677,9 @@ export class ColonyHudController {
       ? g.getUiBuildTier()
       : 3;
     return Object.values(BUILDINGS).filter(b => {
-      if (b.hostileOnly || (b.minUnlock && !unlocked(g, b.minUnlock)) || (isIndustrial(b) && !industry)) return false;
+      if (b.hostileOnly || b.legacyOnly || (b.minUnlock && !unlocked(g, b.minUnlock)) || (isIndustrial(b) && !industry)) return false;
       if (cat === 'basic') {
-        if (!['survival', 'colony', 'wonder'].includes(b.cat)) return false;
+        if (!['basic', 'survival', 'colony', 'wonder'].includes(b.cat)) return false;
         if (tier < 3 && b.cat === 'wonder') return false;
         if (tier === 0) {
           if (STARTER_BASIC_BLDGS.has(b.id)) return true;
@@ -2114,7 +2007,10 @@ export class ColonyHudController {
     const b = anchor?.building || tile.building;
     const parts = [GROUND_LABELS[tile.ground] || '灵域地表', `(${tx},${ty})`];
     if (b) {
+      const hint=workshopHint(g,anchor||tile);
+      if (hint) parts.splice(0,1);
       parts.push(BUILDINGS[b.id]?.name || b.id);
+      if (hint) parts.push(hint);
     } else if (tile.crop) {
       const cDef = CROPS[tile.crop.id];
       const pct = percent(tile.crop.growth / (tile.crop.maxGrowth || cDef?.growTime || 1));

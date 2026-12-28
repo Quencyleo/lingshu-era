@@ -5092,7 +5092,7 @@ export class UIManager {
     if (grouped.size === 0) {
       const empty = document.createElement('div');
       empty.className = 'inv2-empty-state';
-      empty.textContent = '暂无本宗自产的可投箱农产或精制加工品（收获灵稻/九叶灵芝，或用仙酿木桶/烘干架加工后即可投入）。';
+      empty.textContent = '暂无本宗自产的可投箱农产或精制加工品（收获灵稻/九叶灵芝，或用酿酒桶/烘干架加工后即可投入）。';
       bodyEl.appendChild(empty);
     } else {
       bodyEl.appendChild(stockGrid);

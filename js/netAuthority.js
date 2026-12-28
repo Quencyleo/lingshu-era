@@ -1498,6 +1498,12 @@ function registerBuiltInNetCommands() {
       return { ok: true };
     },
     prepareGuestEscrow(game, payload) {
+      const blocked = ArtisanMachines.dishBlock(game, payload.itemId);
+      if (blocked) return { ok:false, reason:blocked };
+      for (const req of game._netAuthority?.pendingRpcs?.values() || []) {
+        if (req.cmdId === 'artisan:consume_dish' && req.payload.itemId === payload.itemId)
+          return { ok:false, reason:'dish_pending' };
+      }
       return {
         ok: true,
         items: { [payload.itemId]: 1 },
@@ -1513,7 +1519,7 @@ function registerBuiltInNetCommands() {
         const tx = runWithIsolatedWallet(
           game,
           [{ itemId: payload.itemId, quantity: 1, source: 'legacy', quality: 'normal' }],
-          () => ArtisanMachines.consumePastoralDish(game, payload.itemId),
+          () => ArtisanMachines.consumePastoralDish(game, payload.itemId, true),
           {
             isolatePlayer: true,
             actorX: payload?.x,
@@ -1544,8 +1550,9 @@ function registerBuiltInNetCommands() {
       if (!result?.ok || !game?.player) return;
       const p = game.player;
       const deltas = result.statDeltas;
+      const before = p.hp;
       if (isPlainObject(deltas)) {
-        if (Number(deltas.hp) > 0) p.hp = Math.min(p.maxHp ?? 100, (p.hp ?? 0) + Number(deltas.hp));
+        if (Number(deltas.hp) > 0 && before > 0 && !p.downed) p.hp = Math.min(p.maxHp ?? 100, (p.hp ?? 0) + Number(deltas.hp));
         if (Number(deltas.qi) > 0) p.qi = Math.min(p.maxQi ?? 100, (p.qi ?? 0) + Number(deltas.qi));
         if (Number(deltas.hunger) > 0) p.hunger = Math.min(p.maxHunger ?? 100, (p.hunger ?? 0) + Number(deltas.hunger));
         if (Number(deltas.sanity) > 0) p.sanity = Math.min(p.maxSanity ?? 100, (p.sanity ?? 0) + Number(deltas.sanity));
@@ -1562,6 +1569,7 @@ function registerBuiltInNetCommands() {
           : [];
         live.push({ ...buff, expiresAt: now + dur });
         p.pastoralBuffs = live;
+        result.rescued = ArtisanMachines.emergencyMeal(game, buff.id, before);
       }
       game.ui?.updateHud?.();
     },

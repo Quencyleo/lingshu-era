@@ -81,12 +81,13 @@ CORE_JS_MODULES = (
     "netAuthority.js", "nightWatch.js", "orbitArt.js", "orbitAtlas.js", "orbitalDescent.js", "orchardPanel.js", "orchardWorks.js", "passSiege.js", "pastoralCatalog.js",
     "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "planetWorksArt.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js",
     "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "recipeBook.js", "renderer.js", "researchSystem.js", "resonance.js",
-    "rout.js", "sanctuaryArt.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "sentries.js", "siegeArt.js", "siegeCampaign.js",
-    "siegeFront.js", "siegeOrders.js", "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js", "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js",
-    "spacebattle.js", "sprites.js", "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js", "strategy.js", "tacticalBar.js", "terrainOps.js",
-    "titanArt.js", "titanTerritory.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js", "traditions.js",
-    "trailJournal.js", "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js",
-    "waterwayArt.js", "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
+    "rout.js", "sanctuaryArt.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "sentries.js", "shieldGrid.js", "siegeArt.js",
+    "siegeCampaign.js", "siegeFront.js", "siegeOrders.js", "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js", "spaceFront.js", "spaceFrontArt.js",
+    "spaceOperations.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js", "strategy.js", "tacticalBar.js",
+    "terrainOps.js", "titanArt.js", "titanTerritory.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js",
+    "traditions.js", "trailJournal.js", "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js",
+    "visualUiOverhaul.js", "waterwayArt.js", "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "workshopFreight.js",
+    "workshopHands.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -6382,7 +6383,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             health_payload = {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "6.2.2",
+                "version": "6.2.3",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

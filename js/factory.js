@@ -16,6 +16,8 @@ import * as Ecology from './ecology.js';
 import * as Resonance from './resonance.js';
 import * as Megastructures from './megastructures.js';
 import * as Farming from './farming.js';
+import { linkFields } from './shieldGrid.js';
+import { fly as flyWorkshopTrip } from './workshopFreight.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
 import { shaftPower, stepTram } from './mineTram.js';
@@ -854,7 +856,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
 
   const generators = [];
   const consumers = [];
-  const supply = [];
+  const supply = [], cores = [], guns = [];
 
   forEachBuildingTile(world, (tile) => {
     const b = tile?.building;
@@ -873,6 +875,10 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     const cy = y * TILE_SIZE + TILE_SIZE / 2;
 
     if (Object.hasOwn(STOCK_REACH,b.id)) supply.push(tile);
+    if (!b.dormant && !b.townOwned) {
+      if (b.id==='spirit_reactor') cores.push(tile);
+      else if (b.id==='tesla_turret') guns.push(tile);
+    }
     if (b.id === 'wonder_taiji') wonderTaiji = true;
     if (b.id === 'mine_shaft') {
       const kw = shaftPower(game,tile);
@@ -1016,6 +1022,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   game.power.surplus = Math.max(0, Math.round(powerGen - powerUse));
   game.power.poweredIndustry = circuitPowered(game.power, 'industry');
   game.power.poweredDefense = circuitPowered(game.power, 'defense');
+  linkFields(game,cores,guns);
   game.power.poweredFormation = circuitPowered(game.power, 'formation');
   game.hasWonderTaiji = wonderTaiji;
 
@@ -2784,6 +2791,10 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories)
     if ((d.manifest || d.carryItem) && d.state !== 'to_hub') d.state = 'to_hub';
     if (powerRatio < 0.25 || !canIndustrialRun(game)) {
       d.vx = d.vy = 0;
+      continue;
+    }
+    if (d.state === 'workshop') {
+      flyWorkshopTrip(game,d,flySpeed,dt);
       continue;
     }
     if (d.state === 'idle') {

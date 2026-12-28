@@ -17,6 +17,7 @@ import {
 } from './config.js';
 import * as CoreRegistry from './coreRegistry.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import * as Hands from './workshopHands.js';
 import { cultivationUse } from './cultivationPath.js';
 import * as ColonySim from './colonySim.js';
 import * as CharAppearance from './characterAppearance.js';
@@ -502,6 +503,13 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   }
 
   // 物理凹槽数量与当前袋型的 maxSlots 保持一致。
+  const stations=Hands.nearby(g);
+  if (stations.size) {
+    const hint=document.createElement('div');
+    hint.className='ls-lift-tip';
+    hint.textContent='金边原料：左键举起，右键投料 · Shift 点击查看';
+    leftPanel.appendChild(hint);
+  }
   const pouchGrid = document.createElement('div');
   pouchGrid.className = 'vc-pouch-slot-grid';
   for (let idx = 0; idx < pu.maxSlots; idx++) {
@@ -527,6 +535,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       cell.addEventListener('click', () => {
         inspect(cell,{ source:'pouch', type:'item', id:item.id });
       });
+      Hands.bindCell(g,ui,cell,item.id,stations);
       cell.addEventListener('dblclick', () => {
         transferBetweenPocketAndWarehouse(item.id, 'to_warehouse', item.qty);
       });
@@ -957,6 +966,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         option('+',()=>{n.value=Math.min(limit,bound()+1);});
         option('半',()=>{n.value=Math.max(1,Math.floor(limit/2));});
         option('全',()=>{n.value=limit;});
+        if (sel.source==='pouch' && pQty>0 && g.activeLayer==='surface') option('举起',()=>Hands.raise(g,id));
         const move=option(store?'归仓':'装袋',()=>transferBetweenPocketAndWarehouse(id,store?'to_warehouse':'to_pocket',bound()));
         move.disabled=store?!acceptDeposit:!nearStorage.ok;
         if(move.disabled)move.title='请到仓库旁调拨';

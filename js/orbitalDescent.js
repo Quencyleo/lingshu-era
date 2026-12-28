@@ -916,29 +916,9 @@ export function triggerEnemyOrbitalStrike(game, kind = 'shatter_mountain', tx = 
 }
 
 function tryInterceptEnemyStrike(game, strike) {
-  // 1) 优先调用 formation.js 单源权威拦截接口（周天护界星穹塔 + 四关关楼 + 护山大阵联防）
-  if (typeof Formation.tryInterceptOrbitalStrike === 'function') {
-    try {
-      const res = Formation.tryInterceptOrbitalStrike(game, strike.tx, strike.ty, strike.dmg);
-      if (res === true || (res && typeof res === 'object' && res.intercepted)) {
-        return {
-          intercepted: true,
-          reason: (typeof res === 'object' && res.reason) ? res.reason : '周天护界星穹塔与护山大阵联防拦截',
-        };
-      }
-    } catch (_) {}
-  }
-
-  // 2) 若大阵外围或独立部署了已竣工充能的 3×3【周天护界星穹塔】，调用 megastructures.js 拦截补位
-  if (typeof Megastructures.tryInterceptWithDome === 'function') {
-    try {
-      const mRes = Megastructures.tryInterceptWithDome(game, strike.tx, strike.ty, strike.dmg);
-      if (mRes && mRes.intercepted) {
-        return { intercepted: true, reason: '周天护界星穹塔天穹护盾半空拦截' };
-      }
-    } catch (_) {}
-  }
-  return { intercepted: false, reason: '' };
+  const r=Formation.tryInterceptOrbitalStrike(game, strike.tx, strike.ty, strike.dmg);
+  return {intercepted:r.intercepted, remaining:r.remainingDmg,
+    reason:r.global?'行星护盾拦截':'星穹塔与护山大阵联防拦截'};
 }
 
 function executeTerrainOp(game, kind, tx, ty, radius) {
@@ -1005,14 +985,8 @@ function applyOrbitalBlastDamage(game, strike) {
     const dx = p.x - strike.x;
     const dy = p.y - strike.y;
     if (dx * dx + dy * dy <= r2) {
-      let rem = Math.round(strike.dmg * 0.35);
-      if (typeof Formation.absorbFormationDamage === 'function') {
-        try {
-          const abs = Formation.absorbFormationDamage(game, p.x, p.y, rem, { originX: strike.x, originY: strike.y }, { targetType: 'player' });
-          if (typeof abs === 'number') rem = abs;
-          else if (abs && typeof abs === 'object' && Number.isFinite(abs.remainingDamage)) rem = abs.remainingDamage;
-        } catch (_) {}
-      }
+      // 入射时已按星穹塔、关楼、大阵的顺序分担；这里只结算穿透余波。
+      const rem = Math.round(strike.dmg * 0.35);
       if (rem > 0) {
         p.hp = Math.max(1, p.hp - rem);
       }
@@ -1024,9 +998,11 @@ function applyOrbitalBlastDamage(game, strike) {
 function resolveStrikeImpact(game, od, strike) {
   if (strike.impactApplied) return;
   strike.impactApplied = true;
+  let impact=strike;
 
   if (strike.faction === 'enemy') {
     const intercept = tryInterceptEnemyStrike(game, strike);
+    if (intercept.remaining < strike.dmg) impact={...strike,dmg:intercept.remaining};
     if (intercept.intercepted) {
       strike.state = 'intercepted';
       strike.timer = 1.1;
@@ -1056,7 +1032,7 @@ function resolveStrikeImpact(game, od, strike) {
     }
   }
 
-  applyOrbitalBlastDamage(game, strike);
+  applyOrbitalBlastDamage(game, impact);
   playOrbitalSfx(game, 'orbital_lance_impact', 'orbital');
   playOrbitalSfx(game, 'terraforming_quake', 'meteor', { volume: 0.78 });
   applyCameraShake(game, 12);

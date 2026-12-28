@@ -195,6 +195,7 @@ $ExpectedCoreJsModules = @(
     "scavengeMod.js",
     "sectLives.js",
     "sentries.js",
+    "shieldGrid.js",
     "siegeArt.js",
     "siegeCampaign.js",
     "siegeFront.js",
@@ -240,6 +241,8 @@ $ExpectedCoreJsModules = @(
     "wonderPuzzles.js",
     "wonderScene.js",
     "wonderWorkshop.js",
+    "workshopFreight.js",
+    "workshopHands.js",
     "world.js",
     "worldDepthAndAi.js"
 )

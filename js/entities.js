@@ -31,6 +31,7 @@ import {
   cleanupKinshipTemporaryRefs
 } from './kinship.js';
 import * as Formation from './formation.js';
+import { screenBolt } from './shieldGrid.js';
 import * as SiegeOrders from './siegeOrders.js';
 import * as SiegeCampaign from './siegeCampaign.js';
 import * as Armory from './armory.js';
@@ -9210,6 +9211,7 @@ export function updateCombatAndEnemies(game, dt) {
 
     } else if (pr.from==='enemy' && pr.echoLayer) {
       if (authority || pr.echoLayer!==game.activeLayer) consumedByEntity=true;
+      else if (screenBolt(game,pr,segEndX,segEndY,segmentCircleIntersect(prevX,prevY,segEndX,segEndY,p.x,p.y,16)?.t??1,segmentCircleIntersect)) consumedByEntity=true;
       else if (segmentCircleIntersect(prevX,prevY,segEndX,segEndY,p.x,p.y,16)) {
         if (!guestCovered(game,pr.sourceEnemy,p)) hitFriendlyTarget(game,p,pr.sourceEnemy,pStats,
           {skipFormation:true,targetType:'player',isProjectile:true});
@@ -9269,6 +9271,10 @@ export function updateCombatAndEnemies(game, dt) {
             bestIsPlayer = false;
           }
         }
+      }
+      if (screenBolt(game,pr,segEndX,segEndY,bestFHit?.t??1,segmentCircleIntersect)) {
+        game.projectiles.splice(i,1);
+        continue;
       }
       if (!pr.splash && !pr.reflected && !pr.isRemote) {
         moons??=game.projectiles.filter(m=>m?.moonWard && m.from==='player' && !m.isRemote);
@@ -9914,6 +9920,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
         return;
       }
     }
+    if (realDmg >= game.player.hp && ArtisanMachines.avertLethalStrike(game, realDmg)) return;
     game.player.hp = Math.max(0, game.player.hp - realDmg);
     game.player.invuln = 0.25;
     game.player.hitFlash = 0.22;

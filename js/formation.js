@@ -1,6 +1,8 @@
 // 宗门物理护山大阵引擎 v3.0（护山八卦大阵 · 四关镇山关楼护盾联防 · 3×3 周天护界星穹塔轨道光矛拦截 · 电网单源配电 · 署名杰作护盾加成）
 // 100% 离线确定性物理拓扑 + Schema v5 精确可持久化（100% 兼容 Schema v4 旧档）
 
+import { globalCover } from './shieldGrid.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
 import { BUILDINGS, TILE_SIZE } from './config.js';
 import { getTile, markTileDirty, getPass } from './world.js';
 import { getMasterworkPassiveBonuses } from './kinship.js';
@@ -1692,7 +1694,7 @@ const PLANETARY_DOME_RADIUS_TILES = 42;
 const PLANETARY_DOME_BASE_SHIELD = 1200;
 const PLANETARY_DOME_EXTRA_SHIELD = 600;
 const PLANETARY_DOME_MAX_SHIELD = 2400;
-const PLANETARY_DOME_POWER_REQ = 45;
+const PLANETARY_DOME_POWER_REQ = 80;
 
 function _scanPlanetaryDomes(game) {
   const domes = [];
@@ -1703,8 +1705,9 @@ function _scanPlanetaryDomes(game) {
     const tx = Math.floor(cxTx);
     const ty = Math.floor(cyTx);
     const dedupeKey = id ? `id:${id}` : `pos:${Math.round(tx / 3)},${Math.round(ty / 3)}`;
-    if (seenKeys.has(dedupeKey)) return;
+    if (seenKeys.has(dedupeKey) || seenKeys.has('at:'+tx+','+ty)) return;
     seenKeys.add(dedupeKey);
+    seenKeys.add('at:'+tx+','+ty);
     domes.push({
       id: id || `planetary_dome_${tx}_${ty}`,
       tx,
@@ -1729,7 +1732,7 @@ function _scanPlanetaryDomes(game) {
         : (Array.isArray(megaRoot?.items) ? megaRoot.items : [])));
 
   for (const s of megaList) {
-    if (!s || typeof s !== 'object' || s.destroyed === true) continue;
+    if (!s || typeof s !== 'object' || s.destroyed === true || s.hostile || s.dormant || s.powered === false) continue;
     const kind = s.kind || s.type || s.defId || s.buildingId || s.id;
     if (kind !== 'planetary_dome') continue;
     if (s.hp !== undefined && !(typeof s.hp === 'number' && Number.isFinite(s.hp) && s.hp > 0)) continue;
@@ -1959,7 +1962,7 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
   const x = unit === 'px' && Number.isFinite(tx) ? tx : (tileX * TILE_SIZE + 16);
   const y = unit === 'px' && Number.isFinite(ty) ? ty : (tileY * TILE_SIZE + 16);
 
-  if (!game || !Number.isFinite(safeDmg) || safeDmg <= 0) {
+  if (!game || !hasSimulationAuthority(game) || !Number.isFinite(safeDmg) || safeDmg <= 0) {
     return {
       intercepted: false,
       partial: false,
@@ -2012,12 +2015,13 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
   const sources = [];
 
   // 第一层：3×3【周天护界星穹塔】天穹护盾半空主拦截
+  const global = globalCover(game, pd);
+  let coveringDome = null;
   if (domeSt.active && pd.shield > 0) {
-    let coveringDome = null;
     let bestDist = Infinity;
     for (const d of domeSt.domes) {
       const dist = Math.hypot(x - d.x, y - d.y);
-      if (dist <= d.radiusPx && dist < bestDist) {
+      if ((global || dist <= d.radiusPx) && dist < bestDist) {
         bestDist = dist;
         coveringDome = d;
       }
@@ -2066,17 +2070,8 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
 
   // 第二层：若落点紧邻某座已启阵的【镇山关楼】，由关楼护盾协同分担余伤
   const world = game.worlds?.surface;
-  if (rem > 0.01 && world) {
-    let bestPassId = null;
-    let bestPassDist = 11;
-    for (const pid of VALID_PASS_IDS) {
-      const pass = getPass(world, pid);
-      const d = _minDistToPass(tileX, tileY, pass);
-      if (d <= bestPassDist) {
-        bestPassDist = d;
-        bestPassId = pid;
-      }
-    }
+  if (!opts?.domeOnly && rem > 0.01 && world) {
+    const bestPassId = resolveCanonicalPassId(world,tileX,tileY,{maxDistTiles:11});
     if (bestPassId) {
       const ghRes = absorbGatehouseDamage(game, bestPassId, rem, null);
       if (ghRes.absorbed > 0) {
@@ -2088,7 +2083,7 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
   }
 
   // 第三层：若落点在【护山八卦大阵】覆盖圈内（+96px 高空偏折裕度）且该扇区完好，主阵盾兜底拦截余伤
-  if (rem > 0.01 && sf.active && sf.shield > 0 && sf.radius > 0) {
+  if (!opts?.domeOnly && rem > 0.01 && sf.active && sf.shield > 0 && sf.radius > 0) {
     const distCenter = Math.hypot(x - sf.centerX, y - sf.centerY);
     if (distCenter <= sf.radius + 96) {
       const ang = normalizeAngle0To2Pi(Math.atan2(y - sf.centerY, x - sf.centerX));
@@ -2135,7 +2130,7 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
       game.stats.orbitalStrikesIntercepted = (game.stats.orbitalStrikesIntercepted || 0) + 1;
     }
 
-    const label = domeAbsorbed > 0 ? '【周天护界星穹塔】' : (formationAbsorbed > 0 ? '【护山八卦大阵】' : '【镇山关楼联防】');
+    const label = domeAbsorbed > 0 ? (global?'【行星护盾】':'【周天护界星穹塔】') : (formationAbsorbed > 0 ? '【护山八卦大阵】' : '【镇山关楼联防】');
     if (intercepted) {
       game.audio?.play?.('formation_hum');
       game.spawnParticles?.(x, y - 48, '#38f9d7', 22);
@@ -2159,6 +2154,7 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
     remainingDmg: Number(rem.toFixed(2)),
     damageRatio: Number(clamp01(rem / safeDmg).toFixed(4)),
     source,
+    global, domeId: coveringDome?.id, domeCost: domeAbsorbed / (domeSt.linkedFormation ? 1.2 : 1),
     domeAbsorbed: Number(domeAbsorbed.toFixed(2)),
     gatehouseAbsorbed: Number(gatehouseAbsorbed.toFixed(2)),
     formationAbsorbed: Number(formationAbsorbed.toFixed(2)),

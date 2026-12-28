@@ -64,6 +64,7 @@ import * as EnemyAI from './enemyAI.js';
 import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import * as OrchardPanel from './orchardPanel.js';
+import * as WorkshopHands from './workshopHands.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -1736,6 +1737,8 @@ export class LingShuGame {
     this.afterimages = [];
     this._afterimagesDecayedByLoop = true;
     this.logisticsDrones = [];
+    this.orchardWorks = null;
+    this._workshopHand = null;
     this.factoryThroughput = { itemsPerMin: 0, activeMachines: 0, droneCount: 0 };
     this.merchants = [];
     this.stats = {
@@ -3329,6 +3332,7 @@ export class LingShuGame {
 
   selectHotbar(idx) {
     if (idx < 0 || idx >= 10) return;
+    this._workshopHand=null;
     this.activeHotbar = idx;
     this.activeZoneTool = this.zoneDrag = null;
     this.tacticalBar?.setPendingTargetMode(null);
@@ -4157,7 +4161,7 @@ export class LingShuGame {
             this.spawnFloat?.(this.player.x, this.player.y - 24, `仙膳增益·${buffDef?.name || itemDef?.name || id}`, '#fde047');
           }
           const durTxt = buffDef?.durationSec ? `（持续 ${buffDef.durationSec} 秒）` : '';
-          const feastTxt = id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
+          const feastTxt = res.rescued ? '，危急护身2秒' : id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
           this.toast?.(`品尝【${itemDef?.name || id}】，获得【${buffDef?.name || '仙膳增益'}】${durTxt}${feastTxt}！`, 'good');
           this.ui?.renderHotbar?.();
           this.ui?.updateHud?.();
@@ -4165,6 +4169,10 @@ export class LingShuGame {
         }
         const dishMsg = {
           host_only: '联机模式仅房主可分发品尝仙膳',
+          incapacitated: '倒地后无法进食，请先接受救援',
+          wine_active: '窖藏续命尚在，留好下一坛',
+          wine_cooling: '酒力未退，这坛没有消耗',
+          dish_pending: '正在品尝，请稍候',
           insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
         };
         this.toast?.(dishMsg[res?.reason] || `当前无法食用【${ITEMS[id]?.name || id}】`, 'warn');
@@ -4726,6 +4734,7 @@ export class LingShuGame {
         if (this.ui?.radialWheelOpen) {
           this._cancelQHoldWheel();
         } else if (this.ui.currentModal) this.ui.closeModal();
+        else if (WorkshopHands.held(this)) this._workshopHand=null;
         else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
       } else if (code === 'KeyT') {
@@ -4965,6 +4974,7 @@ export class LingShuGame {
           this.ui?.updateHud?.();
           return;
         }
+        if (WorkshopHands.rightClick(this,e.shiftKey,OrchardPanel.request,OrchardPanel.interact)) return;
         this._orderAtPointer();
         return;
       }
@@ -5358,6 +5368,11 @@ export class LingShuGame {
 
     const def = BUILDINGS[this.buildSelection];
     if (!def) return;
+    if (def.legacyOnly) {
+      this.clearBuildSelection();
+      this.toast('旧工位仅供原有产线使用，新建请选择酿酒桶。','info');
+      return;
+    }
     // P1-15：严格校验建筑渐进解锁门禁与前置科技，防止切档/重开后携带锁定建筑选型绕过界面直接落成
     const freeBuild = Boolean(this._devFreeBuild);
     if (!this._devGodMode && !freeBuild) {
@@ -6702,11 +6717,12 @@ export class LingShuGame {
             const aty = bAnchor?.ty ?? (pty + dy);
             const st = ArtisanMachines.getArtisanMachineStatus(this, atx, aty);
             const bName = BUILDINGS[bId]?.name || bId;
-            const artLbl = st?.state === 'ready'
+            const bin=this.orchardWorks?.lines?.[atx+','+aty]?.plan?.bin;
+            const artLbl = bin ? bName+' · 机运至 '+bin+' · '+st?.label : st?.state === 'ready'
               ? `${bName} · ${st.outputName || '工坊良品'} 可取`
               : st?.state === 'working'
                 ? `${bName} 加工中（${Math.round((st.progress || 0) * 100)}%）`
-                : `${bName} · 手投与仓库排单`;
+                : `${bName} · 查看配方`;
             act = {
               kind: 'artisan_machine',
               key: 'F',
@@ -10057,13 +10073,17 @@ export class LingShuGame {
     }
     try { Factions.initFactionDiplomacy?.(this); } catch (err) { console.error('[LingShu Save Diplomacy]', err); }
     try { Kinship.ensureKinshipState?.(this); } catch (err) { console.error('[LingShu Save Kinship]', err); }
+    // 先恢复星穹塔和防御电网，否则水合盾池时会被误判为一座塔也没有，清空存档中的盾能。
+    if (typeof Megastructures.hydrateMegastructures === 'function') {
+      Megastructures.hydrateMegastructures(this, data.megastructures ?? null);
+    }
     try {
+      Factory.updatePowerGrid?.(this);
       if (data.sectFormation && typeof Formation.hydrateSectFormation === 'function') {
         Formation.hydrateSectFormation(this, data.sectFormation);
       } else {
         Formation.ensureSectFormation?.(this);
       }
-      Factory.updatePowerGrid?.(this);
       Formation.evaluateSectFormation?.(this, true);
       this._celebratedMultiBlocks = new Set();
       this._refreshMultiBlockStructures(this.worlds?.surface, { announceNew: false });
@@ -10109,9 +10129,6 @@ export class LingShuGame {
     this.activeLayer = restoredLayer;
     this._lastSimLayer = restoredLayer;
     // v3.0.0 Schema v5 六大核心子系统原子水合（兼容 Schema v4 旧档自动净零复位，任何畸形均直抛回滚！）
-    if (typeof Megastructures.hydrateMegastructures === 'function') {
-      Megastructures.hydrateMegastructures(this, data.megastructures ?? null);
-    }
     // P1-05：读档后扫描并自动补登表世界残留的任何孤儿 3×3 crash_wreck 占位为可拆解坠骸，彻底杜绝不可清理死块！
     try { Megastructures.reconcileOrphanWreckFootprints?.(this); } catch (err) { console.error('[LingShu ReconcileWrecks]', err); }
     if (typeof OrbitalDescent.hydrateOrbitalDescent === 'function') {

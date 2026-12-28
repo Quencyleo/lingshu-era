@@ -15172,6 +15172,9 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 }
 .ls-field-pack .v6-astrolabe-topbar {padding:4px 7px;background:#0f1a26;border-color:#3e515c;min-width:0;gap:3px}
 .ls-field-pack .v6-astro-era-pill {color:var(--mint);font-size:12px}
+.ls-field-pack .ls-lift-tip {font-size:11px;color:#f1d79c;line-height:1.5;margin:2px 0}
+.ls-field-pack .vc-pouch-socket.filled[data-lift] {border-color:#c49a51;box-shadow:inset 0 0 0 1px #eac57836}
+.ls-field-pack .vc-pouch-socket.filled[data-lift]:hover {border-color:#ffe5aa;background:#344840}
 .ls-field-pack .vc-hotbar-strip {padding:4px 7px;gap:4px;border-color:#63553b;background:linear-gradient(#212b31,#1a2329)}
 .ls-field-pack .vc-hotbar-head {display:none}
 .ls-field-pack .vc-hotbar-grid {gap:4px}
