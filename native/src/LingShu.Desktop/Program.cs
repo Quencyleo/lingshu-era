@@ -20,14 +20,15 @@ static class Program
         }
         try
         {
-            bool study = args is ["--showcase"];
+            bool study = args is ["--showcase"]; bool yard = args is ["--shipyard"];
+            if (yard) Session.Root = Path.Combine(Session.Root, "Shipyard");
             if (study) Session.Root = Path.Combine(Session.Root, "Courtyard");
-            using var unique = new Mutex(true, study ? @"Local\LingShu.GuiDeng_Study" : @"Local\LingShu.GuiDeng_01", out bool owned);
+            using var unique = new Mutex(true, yard ? @"Local\LingShu.GuiDeng_Shipyard" : study ? @"Local\LingShu.GuiDeng_Study" : @"Local\LingShu.GuiDeng_01", out bool owned);
             if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
-            using var session = new Session(args is ["--mod", var dll] ? dll : null, study);
+            using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard);
             Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
             AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
-            Application.Run(new Window(session, study)); return 0;
+            Application.Run(new Window(session, study, yard)); return 0;
         }
         catch (Exception e) { MessageBox.Show(e.Message, "灵枢纪元"); return 1; }
     }
@@ -83,21 +84,32 @@ static class Program
             room.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
         }
         scene.Move(-1, -1); Shot(); Shot(); CloseUp("unbuilt");
-        Verify(scene.RoofCount == 0, "gap leaves no roof");
-        v.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); Shot(); Shot(); CloseUp("exterior");
-        Verify(scene.VisibleRoofs == 1, "completed frame has roof");
+        Verify(!scene.RoofOverlay && !v.Covered[Pos(17, 11)], "gap leaves no roof");
+        v.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); Shot(); Shot(); CloseUp("plan");
+        Verify(!scene.RoofOverlay && v.Covered[Pos(17, 11)], "closed room: no opaque shell");
         scene.Move(548, 423); CloseUp("inside");
-        Verify(scene.VisibleRoofs == 0, "pointer lifts roof");
+        Verify(!scene.RoofOverlay && v.Covered[Pos(17, 11)], "mouse does not switch views");
         scene.Move(-1, -1); scene.Key(Keys.R); Shot();
-        Verify(scene.VisibleRoofs == 0 && scene.Cutaway, "R locks section");
+        Verify(scene.RoofOverlay, "R reveals coverage"); CloseUp("roof");
+        Click(160, 171); Click(540, 423, true);
+        Verify(!v.Covered[Pos(17, 11)] && v.Rate[Pos(17, 11)] == 2, "skylight removes indoor bonus");
+        Click(261, 171); Click(540, 423, true);
+        Verify(v.Covered[Pos(17, 11)] && v.Rate[Pos(17, 11)] == 4, "auto restores indoor bonus");
         scene.Key(Keys.R); Shot();
-        Verify(scene.VisibleRoofs == 1, "R restores auto");
+        Verify(!scene.RoofOverlay, "R hides overlay");
         string before = v.Serialize();
         scene.Key(Keys.V); Shot("voxel"); Verify(scene.InModel, "voxel study opened"); scene.Key(Keys.Q); scene.Key(Keys.Q); scene.Key(Keys.Q); scene.Key(Keys.Q); Shot("voxel-alt");
         scene.Key(Keys.R); scene.Key(Keys.Up); Shot("voxel-cut"); scene.Key(Keys.V);
         Verify(!scene.InModel && before == v.Serialize(), "3D rotation and cutaway leave simulation unchanged");
         v.Apply(new(Op.Place, (int)Block.Remove, Pos(17, 13))); Shot();
-        Verify(scene.VisibleRoofs == 0 && v.Rate[Pos(17, 11)] == 2, "demolition restores exposed room");
+        Verify(!v.Covered[Pos(17, 11)] && v.Rate[Pos(17, 11)] == 2, "demolition restores exposed room");
+        v = Valley.Demonstration(); scene.DockView(); scene.Move(-1, -1); Shot(); ms += 4300; Shot("shipyard");
+        Verify(v.Hull(Pos(29, 11)).Count > 30 && v.Tiles[Pos(24, 10)].Count == 6, "constructed ship with stocked workshop");
+        Wait(45); int work = v.Tiles[Pos(25, 10)].Work;
+        scene.Key(Keys.F); scene.Move(890, 623); Shot(); ms += 4000; Shot("berth");
+        Click(890, 623, true); Verify(v.Dockings == 1 && work > 0 && v.Tiles[Pos(25, 17)].Work == work, "F moves live brewery and preserves fermentation");
+        Wait(130); Shot("moored");
+        Verify(v.Tiles[Pos(26, 17)].Count > 0, "robot uses the relocated basket after docking");
         File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
     }
 }

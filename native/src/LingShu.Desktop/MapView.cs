@@ -17,22 +17,24 @@ sealed partial class View
         d.G.DrawImage(terrain!, X(0) - h, Y(0) - h, W * z, H * z);
         int night = Math.Clamp(Math.Min(v.Clock - 343, DayTicks - v.Clock) * 2, 0, 124);
         if (v.Clock >= DayTicks && v.Foes.Count > 0) night = 115;
-        RoofLayer(hover, night);
+        if (roofs && roofBox.Contains(mouse)) hover = -1;
         if (night > 0) d.Fill(0, Top, Edge, Bottom - Top, C(0x131b48, night));
         else { d.Glow(200, 170, 480, C(0xffdb84, 48)); d.Glow(840, 690, 420, C(0x64cfb9, 30)); }
         int s = anim / 150;
-        bool build = tool is not (Block.None or Block.Lightning or Block.Heal or Block.Fix);
+        bool build = !tool.IsRoofOrder() && tool is not (Block.None or Block.Lightning or Block.Heal or Block.Fix);
         for (int i = 0; i < W * H; i++)
         {
             var t = v.Tiles[i]; int x = X(i), y = Y(i);
-            if (underneath[i]) continue;
+
             if (x < -z || x > Edge + z || y < Top - z || y > Bottom + z * 2) continue;
             if (t.T == Terrain.Water && t.B == Block.None)
             {
                 int a = Atlas.Hash(i, s / 7, 3);
                 d.Fill(x - h + a % z, y + a % 13, 5 + a % 8, 2, C(0x87f1ec, 126));
             }
-            if (build && v.Rooms[i] > 0) d.Fill(x - h, y - h, z, z, C(0x82ffbe, 38));
+            if (t.F == Base.Deck) Rim(i, x, y);
+            if (t.B == Block.Door) DoorInUse(i, x, y);
+            if (build && v.Indoor(i)) d.Fill(x - h, y - h, z, z, C(0x82ffbe, 38));
             if (build) d.Frame(x - h, y - h, z + 1, z + 1, C(0xe8ead9, 46));
             if (t.Mark) { d.Frame(x - h + 1, y - h + 1, z - 2, z - 2, Gold, 2); d.Sprite("i_tool_pick", x, y + 8, 22); }
             if (t.B == Block.None || t.B is Block.Bridge or Block.Wall or Block.Door) continue;
@@ -52,6 +54,7 @@ sealed partial class View
             if (t.B == Block.Keg && t.Work > 0) { d.Glow(x, y - 10, z, C(0xffce70, 98)); d.Bar(x - h + 2, y + h - 5, z - 4, 5, t.Work, 360, Gold); }
             if (t.Count > 0 && t.B != Block.Farm) { d.Fill(x + 3, y - 7, 19, 18, Black); d.Text(t.Count.ToString(), x + 2, y - 8, 21, 19, 13, Gold, 1, true); }
         }
+        RoofLayer();
         if (hover >= 0 && page == "" && v.Event == null && v.Victory == 0)
         {
             int x = X(hover), y = Y(hover);
@@ -63,19 +66,20 @@ sealed partial class View
         for (int i = 0; i < W * H; i++)
         {
             ref var c = ref v.Tiles[i]; int x = X(i), y = Y(i);
-            if (underneath[i]) continue;
+
             if (x < 0 || x >= Edge || y < Top || y >= Bottom + 40) continue;
+            if (c.B == Block.Helm) Tag(x, y - h - 25, helm == i ? "移泊中" : "船舵 · F", Gold);
             if (c.B.Relic() && c.Count == 0) Tag(x, y + h - 8, Book.Plans[c.B].Name, Gold);
             if (c.B == Block.Lamp && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
             if (c.B == Block.Keg)
             {
                 string label = c.Count > 0 ? "酒熟了" : c.Work > 0 ? $"{(360 - c.Work + v.Rate[i] * 10 - 1) / (v.Rate[i] * 10)} 秒" : "酒桶";
                 if (hand == 0 || hover == i || c.Work > 0 || c.Count > 0) Tag(x, y - h - 23, label, hand == 0 || c.Count > 0 ? Gold : White);
-                if (hand == 0 || v.Produced == 0 && c.Work == 0) d.Frame(x - h, y - h, z, z, Gold, 2);
+                if (hand == 0 || v.Produced == 0 && c.Work == 0 && v.Rooms[i] == 0) d.Frame(x - h, y - h, z, z, Gold, 2);
             }
             if (c.B is Block.Store or Block.Basket && z >= 42 && (hand == 0 || hover == i)) Tag(x, y - h - 23, c.B == Block.Store ? "仓" : "筐", Mint, 12);
         }
-        if (v.Trader is Merchant m && !underneath[m.At])
+        if (v.Trader is Merchant m)
         {
             var (x, y) = Tween(m.At, m.Prev, m.Step, 5);
             d.Oval(x - h, y + 6, z, 13, C(0x182521, 151));
@@ -84,7 +88,7 @@ sealed partial class View
         }
         foreach (var bot in v.Bots)
         {
-            if (underneath[bot.At]) continue;
+
             var (x, y) = Tween(bot.At, bot.Prev, bot.Step, 4);
             d.Oval(x - 16, y + 10, 32, 9, C(0x11221d, 135)); Bot(x, y - 9, z, s % 2 * 2);
             if (bot.Cargo != 0) d.Sprite(bot.Cargo < 0 ? "i_rice" : "i_spirit_wine", x + 14, y + 15, 21);
@@ -98,7 +102,7 @@ sealed partial class View
         }
         foreach (var p in v.People.Where(a => a.Trip == 0).OrderBy(a => a.At / W))
         {
-            if (underneath[p.At] && p.Hp > 0) continue;
+
             var (x, y) = Tween(p.At, p.Prev, p.Step, 4);
             d.Oval(x - z / 3, y + 8, z * 2 / 3, 10, C(0x0b1318, 145));
             if (p.Id == selected) d.G.DrawEllipse(d.Pen(Gold, 2), x - h + 1, y + 6, z - 2, 14);
@@ -109,7 +113,7 @@ sealed partial class View
         }
         foreach (var f in v.Fx)
         {
-            if (underneath[f.At]) continue;
+
             int x = X(f.At), y = Y(f.At);
             Color color = f.Kind == 1 ? Mint : f.Kind == 2 ? Red : Gold;
             if (f.From >= 0 && f.Life > 8)
@@ -125,14 +129,16 @@ sealed partial class View
             int x = (n * 193 + anim / 70) % Edge, y = Top + (n * 109 + (int)(Math.Sin(n + anim * .001) * 18) + 60) % (Bottom - Top);
             d.Fill(x, y, 3, 2, C(night > 0 ? 0xffe496 : 0xffd2bf, 155));
         }
+        Berth(hover);
         d.G.ResetClip();
         if (v.Raid)
         {
             string warning = (v.Front % W == 0 ? "西道" : "东道") + (v.Clock < Dark ? $" · {(Dark - v.Clock + 9) / 10} 秒后来袭" : v.Foes.Count == 0 ? " · 已肃清" : $" · {v.Foes.Count} 敌");
             Tag(v.Front % W == 0 ? 100 : Edge - 100, Top + 17, warning, v.Clock > Dark - 90 ? Red : Gold, 15);
         }
-        if (hover >= 0) TileInfo(hover);
-        else if (v.Pace == 0) Tag(Edge / 2, Bottom - 43, "已暂停   空格开始   ·   可先安排建造和投料", Gold, 15);
+        RoofControls();
+        if (hover >= 0 && helm < 0) TileInfo(hover);
+        else if (v.Pace == 0 && helm < 0) Tag(v.Shipyard ? 198 : Edge / 2, Bottom - 43, v.Shipyard ? "已暂停   空格开工   ·   F 移泊" : "已暂停   空格开始   ·   可先安排建造和投料", Gold, 15);
     }
     (int, int) Tween(int i, int prev, int n, int t)
     {
@@ -143,17 +149,17 @@ sealed partial class View
     void TileInfo(int i)
     {
         var v = world; var t = v.Tiles[i];
-        string room = v.Rooms[i] > 0 ? $"室内 ×{v.Rate[i] * .5:0.0}" : "露天";
+        string room = v.Indoor(i) ? $"室内 ×{v.Rate[i] * .5:0.0}" : v.Covered[i] ? "棚下 ×1" : v.Rooms[i] < 0 ? "承重" : v.Tiles[i].Roof == Ceiling.Covered ? "缺支撑" : "露天";
         string obj = t.B != Block.None ? Book.Plans[t.B].Name : t.F == Base.Deck ? "舟板" : t.F == Base.Floor ? "地板" : Book.Land[(int)t.T];
         string action = t.B switch
         {
             Block.Keg => t.Count > 0 ? "空手右键收酒" : t.Work > 0 ? "发酵中  " + t.Work * 100 / 360 + "%" : "左键举米  →  右键入桶",
             Block.Store => $"存米 {t.Count} · 持米右键存，空手取回",
             Block.Basket => $"成酒 {t.Count} · 空手右键收回",
-            Block.Farm => v.Rooms[i] > 0 ? "缺少日照 · 暂停生长" : (v.Wet(i) ? "临水增产  " : "") + (t.Count > 0 ? "右键收稻" : "生长 " + t.Work * 100 / 480 + "%"),
+            Block.Farm => v.Covered[i] ? "缺少日照 · 按 R 留空" : (v.Wet(i) ? "临水增产  " : "") + (t.Count > 0 ? "右键收稻" : "生长 " + t.Work * 100 / 480 + "%"),
             Block.Altar => "右键派人修行 · 自动凝灵",
             Block.Bed => "右键派人休息",
-            Block.Helm => "右键检查归舟并启航",
+            Block.Helm => "F 整船移泊 · 右键远航结局",
             _ when t.B.Relic() => t.Count > 0 ? "遗迹已探尽" : "右键派人离谷 26 秒",
             _ when t.B.Boundary() => "墙与门可封闭房间",
             _ when t.T == Terrain.Water => "建栈桥连通两岸",

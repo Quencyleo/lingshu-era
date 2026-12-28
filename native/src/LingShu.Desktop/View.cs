@@ -16,7 +16,8 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     public void Move(int x, int y, bool pressed = false)
     {
         mouse = new(x, y);
-        if (pressed && Live && tool is Block.Wall or Block.Floor or Block.Deck or Block.Harvest or Block.Bridge or Block.Remove)
+        if (roofs && roofBox.Contains(mouse)) { drag = -1; return; }
+        if (pressed && Live && tool is Block.Wall or Block.Floor or Block.Deck or Block.Harvest or Block.Bridge or Block.Remove or Block.AutoRoof or Block.Roof or Block.Skylight)
         {
             int i = CellAt(x, y); if (i >= 0 && i != drag)
             {
@@ -41,6 +42,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].rect.Contains(mouse)) { hits[i].action(); return; }
         }
         if (!Live) return;
+        if (roofs && roofBox.Contains(mouse)) return;
         int u = CellAt(mouse.X, mouse.Y);
         if (u < 0) { if (right) Clear(); return; }
         if (!right)
@@ -50,11 +52,12 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             else if (hand >= 0 || tool != Block.None) Show("右键放置或使用 · Esc 取消");
             return;
         }
+        if (helm >= 0) { Moor(u); return; }
         drag = u;
         if (tool != Block.None) send(new(Op.Place, (int)tool, u, selected));
         else send(new(Op.Touch, hand, u, selected));
     }
-    void Clear() { hand = -1; tool = Block.None; drag = -1; }
+    void Clear() { hand = -1; tool = Block.None; drag = -1; helm = -1; hull = []; }
     void Select(int id)
     {
         selected = id; Clear(); var p = world.People.Find(p => p.Id == id);
@@ -71,12 +74,12 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     {
         if (chosen < 0 || atlas == null) return;
         send(new(Op.Fresh, atlas.Seed, chosen, mode));
-        page = ""; Clear(); tab = 0; selected = 0; baked = -1; cx = 21; cy = 15; tile = 46;
+        page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1; cx = 21; cy = 15; tile = 46;
     }
     void Load(int slot)
     {
         if (!exists(slot)) { Show("还没有该存档"); return; }
-        send(new(Op.Load, slot)); page = ""; Clear(); tab = 0; selected = 0; baked = -1;
+        send(new(Op.Load, slot)); page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1;
         cx = 21; cy = 15; tile = 46;
     }
     public void Key(Keys key)
@@ -90,9 +93,10 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             return;
         }
         if (!Live) return;
-        if (key == Keys.Escape) { if (tool != Block.None || hand >= 0) Clear(); else Open("menu"); return; }
+        if (key == Keys.Escape) { if (tool != Block.None || hand >= 0 || helm >= 0) Clear(); else if (roofs) ToggleRoof(); else Open("menu"); return; }
         switch (key)
         {
+            case Keys.F: SelectShip(); break;
             case Keys.V: Inspect(); break;
             case Keys.F1: Open("help"); break;
             case Keys.F5: send(new(Op.Save, 1)); break;
@@ -107,7 +111,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             case Keys.D: Pan(1, 0); break;
             case Keys.B: tab = 0; Clear(); break;
             case Keys.M: Open("trade"); break;
-            case Keys.R: cutaway = !cutaway; Show(cutaway ? "剖面常开 · R 恢复自动" : "自动屋顶 · 移入房间即可揭瓦"); break;
+            case Keys.R: ToggleRoof(); break;
             case Keys.Home: cx = 21; cy = 15; break;
         }
     }
@@ -162,5 +166,5 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             ItemPic(hand, mouse.X + 30, mouse.Y - 3, 36);
         }
     }
-    public void Dispose() { InvalidateStudy(); ClearRoofs(); baseGround?.Dispose(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); }
+    public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); }
 }

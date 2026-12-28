@@ -28,6 +28,7 @@ public sealed partial class Valley
             p.Task = "待命"; p.Guard = 0; p.Target = -1; p.Work = 0; Hint(p.Name + "恢复自主行动"); return;
         }
         if (!grid.Has(c.Tile)) return;
+        if (c.Op == Op.Moor) { Moor(c.Arg, c.Tile); return; }
         if (c.Op == Op.Place && Enum.IsDefined((Block)c.Arg)) Place((Block)c.Arg, c.Tile);
         if (c.Op == Op.Touch) Touch(c.Tile, c.Arg, p);
     }
@@ -35,6 +36,7 @@ public sealed partial class Valley
     {
         if (!grid.Has(i)) return false;
         Cell t = Tiles[i];
+        if (b.IsRoofOrder()) return Rooms[i] >= 0 && t.T is not (Terrain.Water or Terrain.Tree) && !t.B.Relic();
         if (b == Block.Harvest) return t.T is Terrain.Tree or Terrain.Herb or Terrain.Ore or Terrain.Rock;
         if (b == Block.Remove) return (t.B != Block.None && t.B != Block.Lamp && !t.B.Relic()) || t.F != Base.Earth;
         if (b is Block.Lightning or Block.Heal or Block.Fix) return true;
@@ -45,6 +47,7 @@ public sealed partial class Valley
         if (b == Block.Door && t.B == Block.Wall) return true;
         if (b == Block.Wall && (People.Any(x => x.At == i) || Bots.Any(x => x.At == i) || Foes.Any(x => x.At == i) || Trader?.At == i || i == Gate(0) || i == Gate(2))) return false;
         if (b is Block.Motor or Block.Helm) return t.F == Base.Deck && t.B == Block.None;
+        if (t.F == Base.Deck) return t.B == Block.None && b is Block.Wall or Block.Door or Block.Bed or Block.Table or Block.Keg or Block.Basket or Block.Store or Block.Tower or Block.Altar;
         return t.B == Block.None && b != Block.None && !b.Relic() && b != Block.Lamp && t.F != Base.Deck;
     }
     void Place(Block b, int i)
@@ -52,6 +55,13 @@ public sealed partial class Valley
         ref Cell c = ref Tiles[i];
         if (!Buildable(i, b)) { Hint(b is Block.Helm or Block.Motor ? "先在空地铺舟板" : "这里不能放置，请检查地形和占用"); return; }
         if (!Afford(b)) { Hint("材料不够 · " + Book.Plans[b].Name); return; }
+        if (b.IsRoofOrder())
+        {
+            var wish = b switch { Block.Roof => Ceiling.Covered, Block.Skylight => Ceiling.Open, _ => Ceiling.Auto };
+            if (c.Roof == wish) return;
+            c.Roof = wish; Rebuild();
+            Hint(wish == Ceiling.Covered && !Supported[i] ? "已标记，四格内需要墙、门或山岩支撑" : Covered[i] ? "此格有顶" : "此格露天"); return;
+        }
         if (b == Block.Harvest) { c.Mark = true; Hint("已标记开采 · 门人将自行前往"); return; }
         if (b == Block.Heal)
         {
@@ -102,7 +112,7 @@ public sealed partial class Valley
         }
         var old = Rooms;
         Rebuild();
-        if (old[i] == 0 && b.Boundary() && Rooms.Count(r => r > 0) > old.Count(r => r > 0)) Message("四壁合拢，室内生产加速。");
+        if (old[i] == 0 && b.Boundary() && Rooms.Count(r => r > 0) > old.Count(r => r > 0)) Message("房间已合拢 · 按 R 检查屋顶覆盖。");
         Effect(i, b == Block.Remove ? "拆" : Book.Plans[b].Name);
     }
     void Touch(int i, int item, Person? p)
@@ -116,6 +126,10 @@ public sealed partial class Valley
                 if (c.Work != 0 || c.Count != 0) { Hint("桶未空，等酒熟后空手取酒"); return; }
                 if (Pack[0] < 2) { Hint("一桶需要 2 份稻米"); return; }
                 Pack[0] -= 2; c.Work = 1; Effect(i, "投米 −2"); Hint("发酵开始 · 酒熟后空手右键取酒"); return;
+            }
+            if (c.B == Block.Basket && item == (int)Item.Wine)
+            {
+                Pack[item]--; c.Count++; Effect(i, "装酒 +1"); Hint("成品筐内有 " + c.Count + " 壶米酒"); return;
             }
             if (c.B == Block.Store && item == 0)
             {
@@ -139,7 +153,7 @@ public sealed partial class Valley
         }
         if (c.B == Block.Helm) { Launch(i); return; }
         if (c.T == Terrain.Water && c.B != Block.Bridge) { Hint("河上可以铺栈桥"); return; }
-        if (c.B == Block.Farm) { if (c.Count > 0) Collect(i); else Hint(Rooms[i] > 0 ? "稻田不能建在室内" : "稻米还没成熟"); return; }
+        if (c.B == Block.Farm) { if (c.Count > 0) Collect(i); else Hint(Covered[i] ? "稻田上方有顶，按 R 留空" : "稻米还没成熟"); return; }
         if (Foes.Any(e => e.At == i)) { Focus = i; Hint("全员集火此处"); return; }
         if (p == null || !p.Able) { Hint("请选可行动的门人"); return; }
         if (p.Trust < 25) { p.Task = "散心"; Hint(p.Name + "信赖太低，拒绝听令。试着赠酒。"); return; }
@@ -158,14 +172,7 @@ public sealed partial class Valley
     }
     void Launch(int from)
     {
-        HashSet<int> deck = [from]; Queue<int> q = new(); q.Enqueue(from);
-        while (q.Count > 0)
-        {
-            int u = q.Dequeue(); for (int k = 0; k < 4; k++)
-            {
-                int j = grid.Near(u, k); if (grid.Has(j) && Tiles[j].F == Base.Deck && deck.Add(j)) q.Enqueue(j);
-            }
-        }
+        var deck = Hull(from);
         int motors = deck.Count(i => Tiles[i].B == Block.Motor);
         if (deck.Count < 8 || motors < 2 || Pack[3] < 4) { Hint($"归舟还需：连通舟板 {deck.Count}/8 · 灵机 {motors}/2 · 灵石 {Pack[3]}/4"); return; }
         Event = new("归舟将行", "风满舟帆。消耗四枚灵石，带所有门人飞离这片山谷，达成远航结局？", 0, ["启航，带上所有人", "尚有未了之事"]);

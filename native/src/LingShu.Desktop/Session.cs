@@ -20,11 +20,12 @@ sealed class Session : IDisposable
     {
         try { lock (gate) File.AppendAllText(logPath, $"{DateTime.Now:O} {s}{Environment.NewLine}"); } catch (IOException) { }
     }
-    public Session(string? dll, bool study = false)
+    public Session(string? dll, bool study = false, bool yard = false)
     {
         Directory.CreateDirectory(Path.Combine(Root, "logs"));
         logPath = Path.Combine(Root, "logs", DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
-        w = Valley.Start(study ? 2728 : Random.Shared.Next(100000, 999999), -1);
+        w = yard ? Valley.Demonstration() : Valley.Start(study ? 2728 : Random.Shared.Next(100000, 999999), -1);
+        if (yard) begun = true;
         if (study)
         {
             w.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); w.Fx.Clear();
@@ -39,7 +40,7 @@ sealed class Session : IDisposable
             }
         }
         Engine = new(Execute, () => w.Freeze(), Tick, () => w.Speed, Log);
-        Log("START 0.1.1 runtime " + Environment.Version);
+        Log("START 0.1.2 runtime " + Environment.Version);
     }
     void Save(int n)
     {
@@ -104,11 +105,11 @@ sealed class Window : Form
     Rectangle area;
     bool full;
     Rectangle normal;
-    public Window(Session s, bool study = false)
+    public Window(Session s, bool study = false, bool yard = false)
     {
         session = s; view = new(s.Engine.Send, Session.Exists) { Exit = Close };
-        if (study) view.Showcase();
-        Text = study ? "灵枢纪元  ·  观筑    0.1.1    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.1"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        if (study) view.Showcase(); if (yard) view.DockView();
+        Text = yard ? "灵枢纪元  ·  飞舟工坊    0.1.2    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.2    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.2"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(958, 634);
         var bounds = Screen.PrimaryScreen!.WorkingArea;
         float scale = Math.Min(1.12f, Math.Min((bounds.Width - 40) / 1440f, (bounds.Height - 80) / 900f));

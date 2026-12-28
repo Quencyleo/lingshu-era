@@ -25,7 +25,7 @@ public sealed partial class Valley
                     if (Produced == c.Count) Message("第一桶酒熟了！空手右键取酒。");
                 }
             }
-            if (c.B == Block.Farm && Rooms[i] == 0 && c.Count == 0)
+            if (c.B == Block.Farm && !Covered[i] && c.Count == 0)
             {
                 c.Work += People.Any(p => p.Id == 1 && p.Able) ? 3 : 2;
                 if (c.Work >= 480) { c.Work = 0; c.Count = 3 + (Ground == Biome.Plain ? 2 : 0) + (Wet(i) ? 3 : 0); Effect(i, "成熟"); }
@@ -60,7 +60,10 @@ public sealed partial class Valley
         if (Clock % 4 != 0) return;
         bool Free(int i) => !Bots.Any(b => b != bot && (b.Reserved == i || b.To == i));
         bool ValidKeg(int i) => grid.Has(i) && Tiles[i].B == Block.Keg && Tiles[i].Count == 0 && Tiles[i].Work == 0;
-        bool Reach(int a, int b) => grid.Next(a, b, Pass) >= 0;
+        // Shipboard carriers stay on connected deck. A land carrier never deserts its workshop for a ship.
+        bool deck = Tiles[bot.At].F == Base.Deck;
+        bool Route(int i) => Pass(i) && (Tiles[i].F == Base.Deck) == deck;
+        bool Reach(int a, int b) => Route(b) && grid.Next(a, b, Route) >= 0;
         int Nearest(Block b, Func<int, bool> valid, int origin) =>
             Find(b).Where(i => valid(i) && Reach(origin, i)).OrderBy(i => Dist(origin, i)).FirstOrDefault(-1);
         if (bot.Cargo == 0)
@@ -89,7 +92,7 @@ public sealed partial class Valley
             bot.To = Nearest(Block.Basket, _ => true, bot.At); bot.Task = "送酒";
         }
         if (bot.To < 0) { bot.Task = bot.Cargo == 0 ? "待料 / 待路" : "停运 · 查路"; return; }
-        int u = grid.Next(bot.At, bot.To, Pass);
+        int u = grid.Next(bot.At, bot.To, Route);
         if (u < 0) { bot.Task = "道路不通"; return; }
         if (u != bot.At) { bot.Prev = bot.At; bot.At = u; bot.Step = 3; return; }
         ref Cell t = ref Tiles[u];

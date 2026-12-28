@@ -13,7 +13,7 @@ sealed partial class View
     void Inspect()
     {
         int under = CellAt(mouse.X, mouse.Y);
-        center = under >= 0 && world.Tiles[under].B == Block.Keg ? under : Array.FindIndex(world.Tiles, t => t.B == Block.Keg);
+        center = world.Shipyard && world.Tiles[Pos(17, 11)].B == Block.Keg ? Pos(17, 11) : under >= 0 && world.Tiles[under].B == Block.Keg ? under : Array.FindIndex(world.Tiles, t => t.B == Block.Keg);
         if (center < 0) center = Pos(cx, cy);
         section = false; Open("study"); InvalidateStudy();
     }

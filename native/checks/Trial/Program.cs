@@ -100,6 +100,37 @@ v.Apply(new(Op.Place, (int)Block.Helm, Pos(15, 16))); v.Apply(new(Op.Place, (int
 v.Apply(new(Op.Touch, -1, Pos(15, 16))); Ok(v.Event == null, "unfinished ship stays grounded");
 v.Apply(new(Op.Place, (int)Block.Motor, Pos(20, 16))); v.Apply(new(Op.Touch, -1, Pos(15, 16))); v.Apply(new(Op.Decide, 0));
 Ok(v.Victory == 2, "connected ship launches");
+v = New();
+v.Apply(new(Op.Place, (int)Block.Roof, keg));
+Ok(v.Covered[keg] && !v.Indoor(keg) && v.Rate[keg] == 2, "supported awning alone does not make an indoor room");
+v.Apply(new(Op.Place, (int)Block.Wall, gap));
+var roofView = v.Freeze();
+v.Apply(new(Op.Place, (int)Block.Skylight, keg));
+Ok(!v.Covered[keg] && v.Rate[keg] == 2 && roofView.Covered[keg] && roofView.Rate[keg] == 4, "roof override is per tile and prior snapshot remains stable");
+v = Read(v.Serialize());
+Ok(!v.Covered[keg] && v.Covered[basket], "roof rules survive save and load");
+v.Apply(new(Op.Place, (int)Block.AutoRoof, keg)); Ok(v.Rate[keg] == 4, "auto-roof restores 2x");
+int crop = Pos(17, 12); v.Apply(new(Op.Place, (int)Block.Farm, crop)); Run(v, 30);
+Ok(v.Tiles[crop].Work == 0, "covered farm needs sunlight");
+v.Apply(new(Op.Place, (int)Block.Skylight, crop)); Run(v, 30);
+Ok(v.Tiles[crop].Work > 0 && v.Rate[keg] == 4, "skylight starts crop without uncovering neighbor");
+v = Demonstration(); int helm = Pos(29, 11), landing = Pos(29, 18), delta = landing - helm, barrel = Pos(25, 10);
+var shape = v.Hull(helm);
+Ok(shape.Count == 45 && v.Rate[barrel] == 4, "assembled 45 connected cells with enclosed work cabin");
+int fuel = v.Pack[3]; v.Apply(new(Op.Moor, helm, Home)); v.Apply(new(Op.Moor, helm, Pos(0, 0)));
+Ok(v.Pack[3] == fuel && v.Dockings == 0 && v.Tiles[Home].B == Block.Lamp, "occupied/off-map destinations rejected atomically");
+v.People[0].At = landing; v.Apply(new(Op.Moor, helm, landing));
+Ok(v.Dockings == 0, "cannot crush a bystander");
+v.People[0].At = Pos(28, 11); v.People[0].Task = "驻守"; v.People[0].Target = v.People[0].At;
+for (int n = 0; n < 40 && v.Bots[0].Cargo == 0; n++) v.Advance();
+int botAt = v.Bots[0].At; int cargo = v.Bots[0].Cargo; int passenger = v.People[0].At;
+v.Apply(new(Op.Moor, helm, landing));
+Ok(v.Dockings == 1 && v.Pack[3] == fuel - 1 && v.Hull(landing).SetEquals(shape.Select(j => j + delta)), "translation preserves hull topology, costs one jade");
+Ok(cargo == -2 && v.Bots[0].At == botAt + delta && v.Bots[0].Cargo == cargo && v.People[0].At == passenger + delta && v.People[0].Target == passenger + delta, "crew, carried grain and assigned positions travel together");
+Run(v, 45); int fermenting = v.Tiles[barrel + delta].Work;
+v = Read(v.Serialize()); v.Apply(new(Op.Moor, landing, helm));
+Ok(v.Dockings == 2 && fermenting > 0 && v.Tiles[barrel].Work == fermenting && v.Tiles[barrel + delta].B == Block.None, "reverse move keeps in-progress recipe after reload");
+Run(v, 130); Ok(v.Tiles[barrel + 1].Count == 1 && v.Tiles[keg].Work == 0, "ship and shore logistics stay independent after moving");
 if (args.Length > 0)
 {
     var mods = new ModHub(); var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));

@@ -22,7 +22,7 @@ sealed partial class View
         if (page != "" || world.Event != null) return;
         tile = Math.Clamp(tile + Math.Sign(d) * 4, 26, 94); Pan(0, 0);
     }
-    Bitmap? terrain, baseGround;
+    Bitmap? terrain;
     int baked = -1, bakedSeed;
     static readonly int[] grass = [0, 1, 2, 5, 6, 11, 12, 18, 21, 22, 26, 30];
     void Bake()
@@ -34,6 +34,7 @@ sealed partial class View
         Graphics old = d.G;
         using var g = Graphics.FromImage(terrain); d.Begin(g);
         g.Clear(C(0x345038));
+        var timber = new Timber(d);
         for (int i = 0; i < W * H; i++)
         {
             int x = i % W * 48, y = i / W * 48, k = Atlas.Hash(i % W, i / W, v.MapSeed);
@@ -60,14 +61,16 @@ sealed partial class View
             }
             if (c.F != Base.Earth)
             {
-                if (c.F == Base.Floor) new Timber(d).Boards(x, y, v.MapSeed); else d.Draw("bridge", x, y, 48, 48);
-                if (c.F == Base.Deck) d.Frame(x, y, 48, 48, C(0x422d2b), 2);
+                timber.Boards(x, y, v.MapSeed, c.F == Base.Deck);
+                if (c.F == Base.Deck) timber.DeckRim(x, y,
+                FloorAt(i % W, i / W - 1) != Base.Deck, FloorAt(i % W + 1, i / W) != Base.Deck,
+                FloorAt(i % W, i / W + 1) != Base.Deck, FloorAt(i % W - 1, i / W) != Base.Deck);
             }
-            if (v.Rooms[i] > 0)
+            if (v.Indoor(i))
             {
-                d.Fill(x, y, 48, 48, C(0xffc277, 48));
-                if (v.Rooms[i - 1] != v.Rooms[i]) d.Fill(x, y, 5, 48, C(0x162125, 105));
-                if (v.Rooms[i - W] != v.Rooms[i]) d.Fill(x, y, 48, 7, C(0x162125, 105));
+                d.Fill(x, y, 48, 48, C(0xffc277, 16));
+
+
             }
             if (c.B == Block.Farm) d.Draw("tilled_wet", x, y, 48, 48);
         }
@@ -96,7 +99,7 @@ sealed partial class View
                 d.Oval(x - 24, y + 22, 96, 26, C(0x10282a, 150)); d.Sprite(key, x + 24, y + 45, c.B == Block.Ruin ? 124 : 94);
             }
         }
-        baseGround?.Dispose(); baseGround = (Bitmap)terrain.Clone();
+
         FrameHouses();
         d.Begin(old);
     }
@@ -136,7 +139,8 @@ sealed partial class View
     };
     void Icon(Block b, int x, int y, int w)
     {
-        if (b is Block.Basket or Block.Keg) d.Sprite(b == Block.Keg ? "ferment_barrel_0" : "street_prop_baskets", x, y, w);
+        if (b is Block.Motor or Block.Helm) Machinery(b, x, y, w);
+        else if (b is Block.Basket or Block.Keg) d.Sprite(b == Block.Keg ? "ferment_barrel_0" : "street_prop_baskets", x, y, w);
         else if (b == Block.Bot) Bot(x, y - w / 2, w, 0);
         else if (Symbol(b) is string id) d.Sprite(id, x, y, w);
     }

@@ -6,9 +6,10 @@ namespace LingShu.Game;
 
 public enum Terrain { Grass, Water, Rock, Ore, Tree, Herb }
 public enum Base { Earth, Floor, Deck }
+public enum Ceiling { Auto, Covered, Open }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
-public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel }
+public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -37,7 +38,7 @@ public static class Book
         [Block.Altar] = new("聚灵阵", "室内加速，凝成灵石或供人修行", 3, 4, 1),
         [Block.Table] = new("饭桌", "晨食共享，每天全员信赖 +5", 3),
         [Block.Deck] = new("舟板", "连铺 8 格，装上舵和两座引擎", 1, 1),
-        [Block.Helm] = new("船舵", "放在舟板上，空手右键启航", 4, 1, 1),
+        [Block.Helm] = new("船舵", "F 移泊 · 空手右键选择远航结局", 4, 1, 1),
         [Block.Motor] = new("灵机", "放在舟板上，为归舟提供动力", 2, 3, 2),
         [Block.Sword] = new("断剑冢", "右键派人离谷 26 秒，带回剑诀"),
         [Block.Ruin] = new("古丹阁", "右键派人离谷 26 秒，寻找丹方"),
@@ -46,10 +47,14 @@ public static class Book
         [Block.Harvest] = new("开采", "拖选林木、草药和岩壁，门人前往开采"),
         [Block.Lightning] = new("落雷", "半径 2 格，造成 46 点伤害", 0, 0, 2),
         [Block.Heal] = new("回春", "耗草药 1，治疗或唤醒附近门人"),
-        [Block.Fix] = new("修灯", "立即恢复 30 点灯火", 3)
+        [Block.Fix] = new("修灯", "立即恢复 30 点灯火", 3),
+        [Block.Roof] = new("补顶", "沿墙四格可加盖；户外雨棚不算室内"),
+        [Block.Skylight] = new("留空", "留出采光天井，格下作物能生长"),
+        [Block.AutoRoof] = new("自动", "按房间封闭情况自动铺顶或揭顶")
     };
     public static int CostTick(this Block b) => b switch { Block.Keg => 360, Block.Farm => 480, Block.Altar => 640, _ => 0 };
     public static bool Relic(this Block b) => b is Block.Sword or Block.Pillar or Block.Ruin;
+    public static bool IsRoofOrder(this Block b) => b is Block.Roof or Block.Skylight or Block.AutoRoof;
     public static bool Boundary(this Block b) => b is Block.Wall or Block.Door;
 }
 public struct Cell
@@ -59,6 +64,7 @@ public struct Cell
     public Block B;
     public int Count, Work, Damage;
     public bool Mark;
+    public Ceiling Roof;
 }
 public sealed record Person
 {
@@ -98,6 +104,8 @@ public sealed partial class Valley
     public List<string> History = [];
     [JsonIgnore] public List<Vfx> Fx = [];
     [JsonIgnore] public int[] Rooms = [], Rate = [];
+    [JsonIgnore] public bool[] Covered = [], Supported = [];
+    public bool Indoor(int i) => Rooms[i] > 0 && Covered[i];
     public Decision? Event;
     public string Note = "";
     public int Notice;
@@ -122,7 +130,28 @@ public sealed partial class Valley
         Rooms = grid.Rooms(i => Tiles[i].B.Boundary() || Tiles[i].T is Terrain.Rock or Terrain.Ore);
         bool[] bare = new bool[Rooms.Length + 1];
         for (int i = 0; i < Rooms.Length; i++) if (Rooms[i] > 0 && Tiles[i].F == Base.Earth) bare[Rooms[i]] = true;
-        Rate = Rooms.Select(id => id <= 0 ? 2 : bare[id] ? 3 : 4).ToArray();
+        // Coverage is a layer, not an alias for a closed room. Rebuild derived arrays instead
+        // of editing the ones shared by the previous read-only rendering snapshot.
+        Supported = new bool[Rooms.Length]; Covered = new bool[Rooms.Length]; Rate = new int[Rooms.Length];
+        for (int i = 0; i < Rooms.Length; i++) if (Rooms[i] < 0)
+        {
+            for (int dy = -4; dy <= 4; dy++)
+            {
+                int reach = 4 - Math.Abs(dy);
+                for (int dx = -reach; dx <= reach; dx++)
+                {
+                    int j = grid.At(i % W + dx, i / W + dy);
+                    if (j >= 0 && Rooms[j] >= 0) Supported[j] = true;
+                }
+            }
+        }
+        for (int i = 0; i < Rooms.Length; i++)
+        {
+            var t = Tiles[i];
+            Covered[i] = Supported[i] && t.T is not (Terrain.Tree or Terrain.Water) && !t.B.Relic() &&
+                (t.Roof == Ceiling.Covered || t.Roof == Ceiling.Auto && Rooms[i] > 0);
+            Rate[i] = !Indoor(i) ? 2 : bare[Rooms[i]] ? 3 : 4;
+        }
         Revision++;
     }
     public Valley Freeze()
@@ -141,7 +170,7 @@ public sealed partial class Valley
         if (v.Schema != 1 || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
           v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
           v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.W * Atlas.H ||
-          v.Tiles.Any(c => !Enum.IsDefined(c.B) || !Enum.IsDefined(c.T))) throw new InvalidDataException("存档格式不匹配");
+          v.Tiles.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");
         int rev = v.Revision; v.Rebuild(); v.Revision = rev; return v;
     }
 }

@@ -52,6 +52,14 @@ static class WindowCheck
                     case 17:
                         if (win.InModel || v.Pack[5] != 1 || v.Pace != 0) throw new Exception("study altered state");
                         report.Add("PASS real window V / Q / R / V returned to paused game with 1 wine");
+                        win.TestKey(Keys.R); break;
+                    case 18: win.TestClick(160, 171); break;
+                    case 19: win.TestClick(356, 239, true); break;
+                    case 20: if (v.Covered[Pos(17, 11)]) return; win.TestClick(261, 171); break;
+                    case 21: win.TestClick(356, 239, true); break;
+                    case 22: if (!v.Covered[Pos(17, 11)]) return; win.TestKey(Keys.R); break;
+                    case 23:
+                        report.Add("PASS real window R / skylight / auto-roof / R");
                         timer.Stop(); win.Close(); return;
                 }
                 report.Add($"phase={step++} tick={v.Tick} rice={v.Pack[0]} wine={v.Pack[5]} rate={v.Rate[Pos(17, 11)]}");
@@ -61,6 +69,6 @@ static class WindowCheck
         timer.Start(); Application.Run(win);
         File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
         if (failure != null) throw failure;
-        if (step != 17) throw new Exception("Window exited prematurely");
+        if (step != 23) throw new Exception("Window exited prematurely");
     }
 }

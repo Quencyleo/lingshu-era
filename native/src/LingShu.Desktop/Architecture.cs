@@ -2,165 +2,121 @@ namespace LingShu.Desktop;
 
 sealed partial class View
 {
-    sealed record Shell(int Left, int Top, int Wide, int High, int Interior, Bitmap Art, bool Brewery, int Entry);
-    readonly List<Shell> roofs = [];
-    bool cutaway;
-    bool[] underneath = new bool[W * H];
-    public bool Cutaway => cutaway;
-    public int RoofCount => roofs.Count;
-    public int VisibleRoofs { get; private set; }
+    bool roofs;
+    public bool RoofOverlay => roofs;
     bool Bound(int x, int y) => (uint)x < W && (uint)y < H && world.Tiles[Pos(x, y)].B.Boundary();
-    void ClearRoofs()
-    {
-        foreach (var r in roofs) r.Art.Dispose();
-        roofs.Clear();
-    }
+    Base FloorAt(int x, int y) => (uint)x < W && (uint)y < H ? world.Tiles[Pos(x, y)].F : Base.Earth;
     void FrameHouses()
     {
-        ClearRoofs();
-        var v = world; var a = new Timber(d);
-        // Work in runs, not repeated square wall stamps. North: tall back wall. South: low section.
+        var v = world; var timber = new Timber(d);
+        // Follow actual floor edges and continue their planks up to the narrow wall footprint.
+        // Corners are drawn in quarters so exterior grass never leaks into a paved room.
         for (int i = 0; i < W * H; i++)
         {
+            if (!v.Tiles[i].B.Boundary() || v.Tiles[i].F != Base.Earth) continue;
             int x = i % W, y = i / W;
-            if (!Bound(x, y)) continue;
-            int px = x * 48, py = y * 48;
-            if (Bound(x + 1, y) || Bound(x - 1, y))
+            for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++)
             {
-                d.Fill(px + 3, py + 32, 50, 20, C(0x21201d, 80));
-                d.Fill(px, py + 37, 48, 9, C(0x221017, 85));
+                int dx = 2 * a - 1, dy = 2 * b - 1;
+                Base f = FloorAt(x + dx, y);
+                if (f == Base.Earth) f = FloorAt(x, y + dy);
+                if (f == Base.Earth && Bound(x + dx, y) && Bound(x, y + dy)) f = FloorAt(x + dx, y + dy);
+                if (f == Base.Earth) continue;
+                var area = d.G.Save();
+                d.G.SetClip(new Rectangle(48 * x + 24 * a, 48 * y + 24 * b, 24, 24), CombineMode.Intersect);
+                timber.Boards(48 * x, 48 * y, v.MapSeed, f == Base.Deck);
+                d.G.Restore(area);
             }
+        }
+        for (int i = 0; i < W * H; i++)
+        {
+            if (!v.Tiles[i].B.Boundary()) continue;
+            int x = i % W, y = i / W, px = x * 48 + 24, py = y * 48 + 24;
             if (Bound(x, y + 1) || Bound(x, y - 1))
             {
-                bool roomOnLeft = x > 0 && (v.Tiles[i - 1].F == Base.Floor || v.Rooms[i - 1] > 0);
-                bool roomOnRight = x < W - 1 && (v.Tiles[i + 1].F == Base.Floor || v.Rooms[i + 1] > 0);
-                if (roomOnLeft) a.Boards(px, py, v.MapSeed);
-                else if (roomOnRight) a.Boards(px, py, v.MapSeed);
-                if (roomOnLeft) d.Fill(px + 24, py, 24, 48, C(0x202b25, 190));
-                if (roomOnRight) d.Fill(px, py, 24, 48, C(0x202b25, 190));
+                d.Fill(px - 14, py - 19, 40, 48, C(0x171619, 72));
+                d.Fill(px + 14, py - 22, 6, 48, C(0x171619, 55));
+            }
+            if (Bound(x + 1, y) || Bound(x - 1, y))
+            {
+                d.Fill(px - 21, py - 10, 48, 39, C(0x171619, 83));
+                d.Fill(px - 24, py + 21, 48, 4, C(0x171619, 60));
             }
         }
-        for (int x = 0; x < W; x++) for (int y = 0; y < H; y++)
+        for (int i = 0; i < W * H; i++)
         {
-            if (!Bound(x, y) || Bound(x, y - 1) || !Bound(x, y + 1)) continue;
-            int last = y; while (Bound(x, last + 1)) last++;
-            a.Upright(x * 48 + 24, y * 48 + 10, last * 48 + 36);
-        }
-        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
-        {
-            if (!Bound(x, y) || Bound(x - 1, y)) continue;
-            int last = x; while (Bound(last + 1, y)) last++;
-            int n = last - x + 1, px = x * 48, py = y * 48;
-            bool top = false, south = false;
-            for (int u = x; u <= last; u++)
-            {
-                if (Bound(u, y + 1) || y < H - 1 && v.Rooms[Pos(u, y + 1)] > 0) top = true;
-                if (Bound(u, y - 1) || y > 0 && v.Rooms[Pos(u, y - 1)] > 0) south = true;
-            }
-            bool Door(int k) => v.Tiles[Pos(x + k, y)].B == Block.Door;
-            if (n == 1 && (south || top) && !Door(0)) continue;
-            if (south && !top)
-            {
-                for (int k = 0; k < n; k++)
-                {
-                    int off = px + 48 * k;
-                    if (v.Rooms[Pos(x + k, y - 1)] > 0) a.Boards(off, py, v.MapSeed);
-                    if (Door(k)) { a.Facade(off, py + 39, 1, 42, _ => true, true); continue; }
-                    int end = k; while (end < n - 1 && !Door(end + 1)) end++;
-                    int l = k == 0 && Bound(x, y - 1) ? 14 : 0, r = end == n - 1 && Bound(last, y - 1) ? 14 : 0;
-                    a.Rail(off + l, py + 39, (end - k + 1) * 48 - l - r);
-                    k = end;
-                }
-            }
-            else if (n >= 2)
-            {
-                a.Facade(px + 1, py + 39, n, 55, Door, true);
-                a.Roof(px - 8, py - 49, n * 48 + 16, 28, true);
-                if (n >= 3) { a.Lantern(px + 7, py - 14); a.Lantern(px + n * 48 - 5, py - 14); }
-            }
-            else
-            {
-                a.Facade(px, py + 39, 1, 48, Door, true);
-                a.Roof(px - 3, py - 24, 54, 12, true);
-            }
-        }
-        // Use the same connected interior ids as production. No roof over an open gap, cave,
-        // irregular courtyard or natural rock. The frame remains visible for those cases.
-        foreach (var group in Enumerable.Range(0, W * H).Where(i => v.Rooms[i] > 0).GroupBy(i => v.Rooms[i]))
-        {
-            int x = group.Min(i => i % W) - 1, y = group.Min(i => i / W) - 1;
-            int x2 = group.Max(i => i % W) + 1, y2 = group.Max(i => i / W) + 1;
-            int nx = x2 - x + 1, ny = y2 - y + 1;
-            if (group.Count() != (nx - 2) * (ny - 2) || nx < 3 || ny < 3) continue;
-            bool sealedFrame = true;
-            for (int u = x; u <= x2; u++) sealedFrame &= Bound(u, y) && Bound(u, y2);
-            for (int b = y; b <= y2; b++) sealedFrame &= Bound(x, b) && Bound(x2, b);
-            if (!sealedFrame) continue;
-            bool brewery = group.Any(i => v.Tiles[i].B == Block.Keg);
-            bool bedroom = group.Any(i => v.Tiles[i].B == Block.Bed);
-            int width = nx * 48, depth = ny * 48;
-            var roof = new Bitmap(width + 64, depth + 96, PixelFormat.Format32bppPArgb);
-            var old = d.G;
-            using var g = Graphics.FromImage(roof);
-            d.Begin(g);
-            const int left = 32, up = 64;
-            g.Clear(Color.Transparent);
-            bool Door(int k) => v.Tiles[Pos(x + k, y2)].B == Block.Door;
-            int entry = Enumerable.Range(0, nx).FirstOrDefault(Door, -1);
-            int front = depth + up - 9;
-            // A restored patch of ground hides the tall cutaway wall behind the exterior.
-            var patch = new Rectangle(x * 48 - left, y * 48 - up, width + 64, depth + 96);
-            if (baseGround != null) g.DrawImage(baseGround, new Rectangle(0, 0, patch.Width, patch.Height), patch, GraphicsUnit.Pixel);
-            d.Fill(left + 5, up + 73, width + 10, depth - 66, C(0x12201a, 100));
-            d.Fill(left + 1, up + 73, width + 4, depth - 71, C(0x100f10, 105));
-            d.Fill(left + 6, up + 73, width - 12, depth - 101, C(0x532424));
-            a.Facade(left, front, nx, 83, Door);
-            a.Roof(left - 12, up - 14, width + 24, depth - 85);
-            if (nx >= 3 && entry >= 0)
-            {
-                int mid = left + entry * 48 + 24;
-                a.Sign(mid, front - 84, brewery ? "酒坊" : bedroom ? "云舍" : "山居");
-                if (brewery && nx >= 4)
-                {
-                    int side = entry > 1 ? left + 46 : left + width - 46;
-                    a.WineFlag(side, front - 69);
-                    d.Sprite("ferment_barrel_0", side + 10, front + 4, 33);
-                    d.Sprite("ferment_barrel_1", side - 11, front + 6, 27);
-                }
-                d.Sprite("berry_bush", left + 3, front + 9, 32);
-                d.Sprite("herb", left + width - 4, front + 8, 29);
-            }
-            else if (nx >= 3)
-            {
-                a.Lantern(left + 14, front - 73); a.Lantern(left + width - 14, front - 73);
-            }
-            d.Begin(old);
-            roofs.Add(new(x, y, nx, ny, group.Key, roof, brewery, entry));
+            var c = v.Tiles[i]; if (!c.B.Boundary()) continue;
+            int x = i % W, y = i / W, px = x * 48 + 24, py = y * 48 + 24;
+            if (c.B == Block.Door) timber.Door(px, py, VerticalDoor(i), false);
+            else timber.Wall(px, py, Bound(x, y - 1), Bound(x + 1, y), Bound(x, y + 1), Bound(x - 1, y));
         }
     }
-    void RoofLayer(int hover, int night)
+    bool VerticalDoor(int i)
     {
-        VisibleRoofs = 0;
-        Array.Clear(underneath);
-        if (cutaway || hand >= 0 || tool != Block.None) return;
-        foreach (var r in roofs)
+        int x = i % W, y = i / W;
+        return (Bound(x, y - 1) || Bound(x, y + 1)) && !(Bound(x - 1, y) && Bound(x + 1, y));
+    }
+    void DoorInUse(int i, int x, int y)
+    {
+        var v = world;
+        if (!v.People.Any(p => p.Trip == 0 && p.At == i) && !v.Bots.Any(b => b.At == i) && v.Trader?.At != i) return;
+        var s = d.G.Save();
+        d.G.TranslateTransform(x, y); d.G.ScaleTransform(tile / 48f, tile / 48f);
+        new Timber(d).Door(0, 0, VerticalDoor(i), true);
+        d.G.Restore(s);
+    }
+    void ToggleRoof()
+    {
+        if (helm >= 0) Clear(); roofs = !roofs;
+        if (!roofs && tool.IsRoofOrder()) Clear();
+    }
+    static readonly Rectangle roofBox = new(14, Top + 51, 322, 96);
+    void RoofControls()
+    {
+        if (!roofs) return;
+        int x = roofBox.Left, y = roofBox.Top;
+        d.Fill(x, y, 322, 96, C(0x0a1c21, 242)); d.Frame(x, y, 322, 96, Line);
+        d.Text("屋顶", x + 11, y + 5, 58, 28, 16, Gold, 0, true);
+        d.Text("青：有顶", x + 65, y + 6, 87, 26, 14, Mint);
+        d.Text("橙：露天", x + 153, y + 6, 92, 26, 14, Red);
+        Button(x + 257, y + 6, 55, 22, "收起", ToggleRoof, false, "R 退出覆盖视图", 13);
+        Block[] choices = [Block.Roof, Block.Skylight, Block.AutoRoof];
+        for (int k = 0; k < 3; k++)
         {
-            int i = Pos(r.Left, r.Top);
-            int x = X(i) - tile / 2, y = Y(i) - tile / 2, w = r.Wide * tile, h = r.High * tile;
-            if (x + w < -tile || y + h < Top - tile || x >= Edge + tile || y >= Bottom + tile) continue;
-            if (hover >= 0 && mouse.X >= x - 12 && mouse.X <= x + w + 12 && mouse.Y >= y - tile && mouse.Y <= y + h + 7) continue;
-            if (world.Foes.Any(e => world.Rooms[e.At] == r.Interior)) continue;
-            for (int u = r.Left; u < r.Left + r.Wide; u++)
-                for (int b = r.Top; b < r.Top + r.High; b++) underneath[Pos(u, b)] = true;
-            VisibleRoofs++;
-            int pad = tile * 32 / 48, topPad = tile * 64 / 48;
-            d.G.DrawImage(r.Art, x - pad, y - topPad, w + pad * 2, h + topPad + pad);
-            if (night > 0 && r.Entry >= 0)
+            Block b = choices[k];
+            Button(x + 10 + k * 102, y + 35, 97, 30, Book.Plans[b].Name, () =>
             {
-                int mid = x + tile * r.Entry + tile / 2;
-                d.Glow(mid - tile, y + h - tile * 3 / 2, tile, C(0xff9f39, 113));
-                d.Glow(mid + tile, y + h - tile * 3 / 2, tile, C(0xff9f39, 113));
+                hand = -1; tool = tool == b ? Block.None : b;
+            }, tool == b, Book.Plans[b].Hint, 14);
+        }
+        d.Text(tool.IsRoofOrder() ? "右键拖绘区域，Esc 收起工具" : "选择区域规则  ·  R 返回经营", x + 10, y + 65, 301, 28, 13, Dim);
+    }
+    void RoofLayer()
+    {
+        if (!roofs) return;
+        var v = world; int h = tile / 2;
+        for (int i = 0; i < W * H; i++)
+        {
+            bool covered = v.Covered[i];
+            if (v.Rooms[i] < 0 || (!covered && v.Rooms[i] == 0 && v.Tiles[i].Roof == Ceiling.Auto)) continue;
+            int x = X(i) - h, y = Y(i) - h;
+            if (x >= Edge || y >= Bottom || x + tile < 0 || y + tile < Top) continue;
+            Color c = covered ? Mint : Red;
+            d.Fill(x, y, tile, tile, covered ? C(0x2ee2b0, 78) : C(0xff8849, 72));
+            d.Frame(x, y, tile + 1, tile + 1, Color.FromArgb(88, c));
+            if (!covered)
+            {
+                d.Rule(x + 4, y + tile - 5, x + tile - 5, y + 4, Color.FromArgb(180, c), 2);
+                if (v.Tiles[i].Roof == Ceiling.Covered) d.Rule(x + 4, y + 4, x + tile - 5, y + tile - 5, Red, 2);
             }
+            else if (v.Tiles[i].Roof == Ceiling.Covered)
+            {
+                d.Fill(x + 3, y + 3, 6, 6, Mint);
+            }
+            if (i % W == 0 || v.Covered[i - 1] != covered) d.Fill(x, y, 2, tile, c);
+            if (i % W == W - 1 || v.Covered[i + 1] != covered) d.Fill(x + tile - 2, y, 2, tile, c);
+            if (i < W || v.Covered[i - W] != covered) d.Fill(x, y, tile, 2, c);
+            if (i >= W * (H - 1) || v.Covered[i + W] != covered) d.Fill(x, y + tile - 2, tile, 2, c);
         }
     }
 }

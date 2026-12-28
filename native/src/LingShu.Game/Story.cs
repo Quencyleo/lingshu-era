@@ -119,7 +119,7 @@ public sealed partial class Valley
     }
     void Morning(ModHub? mods)
     {
-        int beds = Beds, indoor = Find(Block.Bed).Count(i => Rooms[i] > 0), food = People.Count, shortage = Math.Max(0, food - Pack[0]);
+        int beds = Beds, indoor = Find(Block.Bed).Count(Indoor), food = People.Count, shortage = Math.Max(0, food - Pack[0]);
         bool table = Tiles.Any(t => t.B == Block.Table);
         Pack[0] = Math.Max(0, Pack[0] - food);
         foreach (var a in People)

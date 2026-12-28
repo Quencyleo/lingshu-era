@@ -185,7 +185,7 @@ sealed partial class Volume
         {
             int l = cells.Min(i => i % W) - ox - 1, r = cells.Max(i => i % W) - ox + 1;
             int top = cells.Min(i => i / W) - oy - 1, bottom = cells.Max(i => i / W) - oy + 1;
-            bool ok = l >= 0 && r < 9 && top >= 0 && bottom < 8 && cells.Count == (r - l - 1) * (bottom - top - 1);
+            bool ok = cells.All(i => v.Covered[i]) && l >= 0 && r < 9 && top >= 0 && bottom < 8 && cells.Count == (r - l - 1) * (bottom - top - 1);
             for (int k = l; k <= r; k++) ok &= Wall(k, top) && Wall(k, bottom);
             for (int k = top; k <= bottom; k++) ok &= Wall(l, k) && Wall(r, k);
             if (ok)

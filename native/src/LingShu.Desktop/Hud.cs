@@ -34,13 +34,16 @@ sealed partial class View
     (string, string) Objective()
     {
         var v = world; int keg = Array.FindIndex(v.Tiles, c => c.B == Block.Keg);
+        if (helm >= 0) return ("选新泊位", "按船舵定位。移到南边的空地，整片变青后右键确认。红格有障碍。");
+        if (v.Shipyard && v.Dockings == 0) return ("把酒坊搬上船", "右边是逐格拼的酒坊船。F 选船，右键把船舵落在南边空地。按空格开工。");
+        if (v.Shipyard && v.Dockings > 0) return ("船到，酒坊还在", "仓、桶、筐和机关人随船抵达。R 看船舱顶棚。想改船形，可继续铺舟板。");
         if (v.People.Any(p => p.Hp <= 0)) return ("有人倒下了", "切到守备，右键用回春救人。也可以等门人带药来救。");
         if (v.Foes.Count > 0) return ("山道来袭", "守备栏选落雷，右键轰击敌群。受伤时用回春，灯火不足就修灯。");
         if (v.Pledge == v.Day + 1 && v.Beds < v.People.Count) return ("留宿的承诺", $"床位 {v.Beds} / {v.People.Count}。明早前在营造栏选卧榻，右键放在空地。");
         if (v.Produced == 0 && keg >= 0)
         {
             if (v.Tiles[keg].Work > 0 && v.Rate[keg] == 4) return ("酒坊有屋顶了", "满铺地板，酿酒效率翻倍。按空格开始计时，酒熟后空手右键取酒。");
-            if (v.Tiles[keg].Work > 0) return ("把酒坊围起来", "营造 → 木墙，右键补上酒坊南边的缺口。留门可通行，铺满地板效率翻倍。");
+            if (v.Tiles[keg].Work > 0) return ("把酒坊围起来", "营造 → 木墙，补上门左边的缺口。按 R 检查顶棚，室内满铺地板效率翻倍。");
             return ("第一壶米酒", "左键点下方背包的稻米，举在手上，再右键点金框酒桶。空格开工。");
         }
         if (v.Sales == 0 && v.Pack[5] > 0) return ("这壶酒留给谁", "打开山河卖酒可赚第一笔钱。也能留给渡口来客，或右键送给门人。");
@@ -97,7 +100,7 @@ sealed partial class View
         [Block.Farm,Block.Keg,Block.Store,Block.Basket,Block.Bot,Block.Altar,Block.Harvest,Block.Remove],
         [Block.Tower,Block.Spike,Block.Lightning,Block.Heal,Block.Fix,Block.Remove],[Block.Deck,Block.Helm,Block.Motor,Block.Remove]];
     static readonly string[] tabs = ["背包", "营造", "工坊", "守备", "归舟"];
-    static readonly string[] itemHints = ["右键投 2 米入桶，或存 6 米进仓", "持木右键归灯：耗 3 木修灯", "用于弩台、聚灵阵和归舟", "修建灵机、落雷、远航", "右键治疗附近伤员", "右键赠酒；山河可卖酒换钱", "交涉采购、造机关人"];
+    static readonly string[] itemHints = ["右键投 2 米入桶，或存 6 米进仓", "持木右键归灯：耗 3 木修灯", "用于弩台、聚灵阵和归舟", "修建灵机、落雷、远航", "右键治疗附近伤员", "赠门人、右键存筐，或卖给邻国", "交涉采购、造机关人"];
     static string Cost(Block b)
     {
         var p = Book.Plans[b]; var parts = new List<string>();
@@ -113,9 +116,11 @@ sealed partial class View
         {
             int j = k; Button(14 + k * 96, Bottom + 8, 89, 32, tabs[k], () => { tab = j; Clear(); }, tab == k, "", 15);
         }
-        Button(498, Bottom + 8, 125, 32, "观筑 · 3D", Inspect, false, "V   转动酒坊的三维模型，R 切开屋顶", 15);
-        string info = hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用   ·   空格暂停   ·   R 屋顶";
-        d.Text(info, 629, Bottom + 7, 423, 32, 15, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
+        Button(498, Bottom + 8, 99, 32, "屋顶  R", ToggleRoof, roofs, "检查与规划每一格屋顶，不遮挡门人和家具", 15);
+        Button(604, Bottom + 8, 90, 32, "观筑  V", Inspect, false, "打开岸上酒坊的独立体素试景", 15);
+        Button(702, Bottom + 8, 90, 32, "移泊  F", SelectShip, helm >= 0, "选最近的船舵，右键指定新落点", 15);
+        string info = helm >= 0 ? "右键移泊 · Esc 取消" : hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用    ·    空格暂停";
+        d.Text(info, 798, Bottom + 7, 268, 32, 14, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
         int n = tab == 0 ? 7 : groups[tab].Length, w = (Edge - 22) / n;
         for (int k = 0; k < n; k++)
         {
@@ -124,6 +129,7 @@ sealed partial class View
             bool on = tab == 0 ? hand == k : tool == b;
             bool hover = Hot(x, y, w - 6, 65, () =>
             {
+                if (helm >= 0) Clear();
                 if (tab == 0)
                 {
                     if (v.Pack[i] == 0) { Show("背包中暂时没有" + Book.Items[i]); return; }

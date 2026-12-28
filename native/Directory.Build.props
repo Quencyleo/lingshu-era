@@ -4,6 +4,6 @@
  <Nullable>enable</Nullable>
  <Deterministic>true</Deterministic>
  <NuGetAudit>false</NuGetAudit>
- <Version>0.1.1</Version>
+ <Version>0.1.2</Version>
  <Authors>LingShu</Authors>
 </PropertyGroup></Project>
