@@ -3,7 +3,8 @@ import { ARTISAN_MACHINE_RULES, CROPS, ITEMS, PASTORAL_BUILDINGS, SEASONS, TILE_
 import { registerModuleState } from './saveMigrator.js';
 import { registerSyncChannel, registerNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { getTile, forEachBuildingTile } from './world.js';
-import { STOCK_REACH, storedUnits, storageRoom } from './coreOverhaul.js';
+import { STOCK_REACH, storedUnits, storageRoom, moveCargo } from './coreOverhaul.js';
+import * as Freight from './workshopFreight.js';
 
 export const ARTISAN_BUILDING_IDS=new Set(
   Object.keys(ARTISAN_MACHINE_RULES).filter(id=>Object.hasOwn(PASTORAL_BUILDINGS,id))
@@ -43,10 +44,6 @@ export function resolveArtisanRecipe(id,input,mix=false) {
     return outputId ? {outputId,outputCount:2,duration:rule.cycleSec} : null;
   }
   let recipe=rule.exact[input];
-  if (id==='artisan_keg') {
-    if (input==='ancient_immortal_fruit' || input==='void_starfruit') recipe=rule.exact.artisan_fruit_wine;
-    else if (input==='sun_flower') recipe=rule.exact.golden_corn;
-  }
   recipe ??= rule.byCropGroup[crop?.cropGroup];
   if (!recipe) return null;
   return {outputId:recipe.out, outputCount:recipe.qty, duration:recipe.timeSec,
@@ -96,13 +93,13 @@ export function pollen(g,t) {
 }
 
 // 供料由起点、已竣工仓点或有工业供电的无人机港承担。每个调度步只收集一次仓点。
-function supply(g) {
+export function supply(g) {
   const world=sphere(g), stores=[];
   if (!world) return stores;
   if (safeCoord(world.spawnX) && safeCoord(world.spawnY)) stores.push({id:'camp',x:world.spawnX,y:world.spawnY});
   forEachBuildingTile(world,t=>{
     const b=t.building;
-    if (!completed(b) || !Object.hasOwn(STOCK_REACH,b.id) || b.id==='camp') return;
+    if (!completed(b) || b.dormant || b.ancient || b.isBlueprint || !Object.hasOwn(STOCK_REACH,b.id) || b.id==='camp') return;
     if (b.id==='drone_hub' && !(g.power?.gen>0 && g.power?.industryRatio>=.25)) return;
     stores.push({x:t.x,y:t.y,id:b.id});
   });
@@ -133,16 +130,27 @@ export function lineOf(g,t) {
 }
 const validPlan=(id,p)=>!!p && PICKS.includes(p.target) && RESERVES.includes(p.keep) &&
   (ARTISAN_MACHINE_RULES[id].passive ? p.input==='' && !p.mix : !!resolveArtisanRecipe(id,p.input,p.mix));
+// 旧版已投的特殊批次可以做完；不再让原果跳过果酒，也不以向日葵代替咖啡原料。
+export function retiredBatch(id,input) {
+  if (id!=='artisan_keg') return null;
+  if (input==='sun_flower') return {out:'artisan_coffee',duration:38};
+  if (input==='ancient_immortal_fruit' || input==='void_starfruit') return {out:'artisan_aged_wine',duration:110};
+  return null;
+}
 function restore(raw) {
   const state=fresh();
   state.rev=count(raw?.rev);
+  const bins=Freight.readBins(raw?.bins);
+  if (Object.keys(bins).length) state.bins=bins;
   if (!Array.isArray(raw?.lines)) return state;
   for (const r of raw.lines.slice(0,128)) {
     if (!safeCoord(r?.x) || !safeCoord(r?.y) || !isArtisanBuilding(r?.id)) continue;
     const line={x:r.x,y:r.y,id:r.id};
-    if (validPlan(r.id,r.plan)) {
+    if (validPlan(r.id,r.plan) && (!r.plan.bin || Freight.validBinKey(r.plan.bin))) {
       const {input,mix,keep,target}=r.plan;
       line.plan={input,mix:!!mix,keep,target};
+      if (input && Freight.validBinKey(r.plan.bin)) line.plan.bin=r.plan.bin;
+      if (!line.plan.bin && retiredBatch(r.id,input)) delete line.plan;
     }
     if (r.toStore===true) line.toStore=true;
     else if (typeof r.owner==='string' && /^[\w.-]{1,64}$/.test(r.owner)) {
@@ -159,7 +167,8 @@ function snapshot(g) {
     const t=machineAt(sphere(g),line.x,line.y);
     if (matches(t,line) || (!t && !getTile(sphere(g),line.x,line.y,false))) rows.push({...line,plan:line.plan?{...line.plan}:undefined});
   }
-  return {rev:state?.rev||0,lines:rows};
+  const bins=Freight.snapshotBins(g);
+  return {rev:state?.rev||0,lines:rows,...(bins.length?{bins}:{})};
 }
 registerModuleState('orchard_works',{
   version:1,defaultState:()=>({rev:0,lines:[]}),
@@ -206,6 +215,32 @@ export function canClaim(g,t,actorId='',remote=false) {
     !g.multiplayer?.remotePlayers?.some(p=>p.playerId===line.owner);
 }
 
+// 单人/房主的手动交筐也只在随身袋与总仓之间移货，货签绝不另发一份。
+registerNetCommand('orchard:bin',{
+  domain:'artisan',syncChannel:'orchard_works',allowGuest:false,
+  executeHost(g,p,ctx) {
+    if (!hasSimulationAuthority(g) || ctx?.isRemoteGuest) return fail('host_only');
+    if (!safeCoord(p?.tx) || !safeCoord(p?.ty)) return fail('invalid_machine');
+    const t=getTile(sphere(g),p.tx,p.ty,false);
+    if (!Freight.isChest(t?.building)) return fail('invalid_machine');
+    if (!inReach(g,t)) return fail('out_of_range');
+    const state=g.orchardWorks??=fresh(), k=where(t.x,t.y), prev=Freight.binAt(g,t);
+    if (p.clear===true) {
+      if (Freight.binLocked(g,k)) return fail('bin_busy');
+      Freight.markBin(g,t,null);
+      return {ok:true,cleared:true};
+    }
+    const put=p.deposit===true;
+    if (!validItem(p.item) || (prev && p.item!==prev) || (!put && !prev)) return fail('wrong_bin');
+    if (!prev && Object.keys(state.bins||{}).length>=128) return fail('limit');
+    const res=moveCargo(g,{itemId:p.item,qty:1,direction:put?'to_warehouse':'to_pocket'});
+    if (!res.ok) return res;
+    if (!prev) Freight.markBin(g,t,p.item);
+    g.syncBackpack?.();
+    return res;
+  },
+},source);
+
 registerNetCommand('orchard:plan',{
   domain:'artisan',syncChannel:'orchard_works',allowGuest:false,
   executeHost(g,p,ctx) {
@@ -220,7 +255,19 @@ registerNetCommand('orchard:plan',{
       if (prev?.owner || t.building.artisan?.inputId && !prev?.toStore) return fail('machine_busy');
       if (!prev && Object.keys(g.orchardWorks?.lines || {}).length>=96) return fail('limit');
       const {input,mix,keep,target}=p;
-      write(g,t,line=>{line.plan={input,mix:!!mix,keep,target};});
+      const plan={input,mix:!!mix,keep,target};
+      if (p.bin) {
+        const link=Freight.route(g,t,p.bin,supply(g)), recipe=resolveArtisanRecipe(p.id,input,mix);
+        if (!link || !recipe) return fail('no_route');
+        const label=Freight.binAt(g,link.box);
+        if (label && label!==recipe.outputId) return fail('wrong_bin');
+        if (prev?.toStore && t.building.artisan?.outputId!==recipe.outputId) return fail('machine_busy');
+        if (!label && Object.keys(g.orchardWorks?.bins||{}).length>=128) return fail('limit');
+        plan.bin=p.bin;
+        g.orchardWorks??=fresh();
+        Freight.markBin(g,link.box,recipe.outputId);
+      }
+      write(g,t,line=>{line.plan=plan;});
     } else {
       if (!prev?.plan) return fail('stale');
       write(g,t,line=>{
@@ -232,14 +279,19 @@ registerNetCommand('orchard:plan',{
         }
       });
     }
-    return {ok:true,rev:g.orchardWorks.rev,stopped:p.stop===true};
+    return {ok:true,rev:g.orchardWorks.rev,stopped:p.stop===true,bin:lineOf(g,t)?.plan?.bin};
   },
 },source);
 
 const passiveOutput=(g,t,id)=>id==='bee_house'?pollen(g,t).item:ARTISAN_MACHINE_RULES[id].out;
-export function orderStatus(g,t,nodes,scheduled={}) {
+export function orderStatus(g,t,nodes,scheduled={},reserved={}) {
   const l=lineOf(g,t),plan=l?.plan;
   if (!plan && !l?.toStore) return '';
+  if (plan?.bin) {
+    const link=Freight.route(g,t,plan.bin,nodes??supply(g));
+    if (!link || Freight.binAt(g,link.box)!==resolveArtisanRecipe(l.id,plan.input,plan.mix)?.outputId) return '待接通机港或成品筐';
+    if (t.building.artisan?.ready) return storageRoom(g)<t.building.artisan.outputCount?'仓已满':'待送筐';
+  }
   if (!connection(g,t,nodes)) return '未接仓';
   if (t.building.artisan?.ready) return storageRoom(g)<t.building.artisan.outputCount?'仓已满':'待入仓';
   if (t.building.artisan?.inputId) return '加工中';
@@ -250,7 +302,7 @@ export function orderStatus(g,t,nodes,scheduled={}) {
   if (storedUnits(g,out)+(scheduled[out]||0)+(r?.outputCount||1)>plan.target) return '已备足';
   if (!r) return '自动收取';
   const reserve=Math.max(plan.keep,plan.input==='rice'?(g.kitchen?.reserve||0):0);
-  if (storedUnits(g,plan.input)<=reserve) return reserve?'保留原料':'缺原料';
+  if (storedUnits(g,plan.input)-(reserved[plan.input]||0)<=reserve) return reserve?'保留原料':'缺原料';
   if (r.flower && !blossoms(sphere(g),t).has(r.flower)) return '缺花粉';
   return '待投料';
 }
@@ -259,9 +311,10 @@ export function orderStatus(g,t,nodes,scheduled={}) {
 export function dispatchOrders(g,load,collect) {
   const state=g.orchardWorks;
   if (!state || !hasSimulationAuthority(g)) return;
-  const world=sphere(g), work=[], scheduled={}, rows=Object.entries(state.lines);
-  if (!rows.length) return;
-  let nodes;
+  const world=sphere(g), work=[], scheduled={}, reserved={}, rows=Object.entries(state.lines);
+  if (!rows.length && !g.logisticsDrones?.some(d=>d.workshopTrip)) return;
+  let nodes, desk;
+  if (rows.some(([,l])=>l.plan?.bin) || g.logisticsDrones?.some(d=>d.workshopTrip)) desk=Freight.flightDesk(g);
   for(const [key,l] of rows) {
     const t=machineAt(world,l.x,l.y);
     if (!t && !getTile(world,l.x,l.y,false)) continue;
@@ -274,9 +327,13 @@ export function dispatchOrders(g,load,collect) {
     const job=t.building.artisan;
     if (l.toStore && !job?.outputId) closeJob(g,t);
     if (job?.ready && connection(g,t,nodes) && (l.toStore || (l.plan && storedUnits(g,job.outputId)<l.plan.target))) {
-      const res=collect(g,t.x,t.y,{toStore:true,nodes});
-      if (res.ok && g.activeLayer==='surface') {
-        g.spawnFloat?.((t.x+.5)*TILE_SIZE,t.y*TILE_SIZE,'入仓 '+ITEMS[res.itemId].name+' ×'+res.count,'#9de6b4');
+      const link=l.plan?.bin && Freight.route(g,t,l.plan.bin,nodes);
+      const docked=!l.plan?.bin || (link && Freight.binAt(g,link.box)===job.outputId &&
+        storageRoom(g)>=job.outputCount && desk.arrived(t,link,true,job.outputId));
+      const res=docked && collect(g,t.x,t.y,{toStore:true,nodes,delivered:true});
+      if (res?.ok && g.activeLayer==='surface') {
+        const dest=link?.box||t;
+        g.spawnFloat?.((dest.x+.5)*TILE_SIZE,dest.y*TILE_SIZE,(link?'入筐 ':'入仓 ')+ITEMS[res.itemId].name+' ×'+res.count,'#9de6b4');
       }
     }
     if (l.toStore && t.building.artisan?.outputId) {
@@ -287,10 +344,23 @@ export function dispatchOrders(g,load,collect) {
   }
   for(const t of work) {
     const l=lineOf(g,t);
-    if (!l?.plan || orderStatus(g,t,nodes,scheduled)!=='待投料') continue;
+    if (!l?.plan || orderStatus(g,t,nodes,scheduled,reserved)!=='待投料') continue;
+    if (l.plan.bin) {
+      const link=Freight.route(g,t,l.plan.bin,nodes);
+      if (!link) continue;
+      if (!desk.arrived(t,link,false,l.plan.input)) {
+        if (desk.reserved.has(where(t.x,t.y))) {
+          const r=resolveArtisanRecipe(l.id,l.plan.input,l.plan.mix);
+          scheduled[r.outputId]=(scheduled[r.outputId]||0)+r.outputCount;
+          reserved[l.plan.input]=(reserved[l.plan.input]||0)+1;
+        }
+        continue;
+      }
+    }
     const res=load(g,t.x,t.y,l.plan.input,{toStore:true,mix:l.plan.mix,nodes});
     if (res.ok) scheduled[res.outputId]=(scheduled[res.outputId]||0)+res.outputCount;
   }
+  desk?.finish();
 }
 
 // 从仓中余量与已排在途数量估算本机还能做几批。时间只计入本机后续批次。

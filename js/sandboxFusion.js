@@ -866,7 +866,7 @@ function hasActiveWorkshopAndCrafter(game) {
   if (crafters <= 0) return { ready: false, crafters: 0, hasStation: false };
   const sw = game?.worlds?.surface;
   let hasStation = false;
-  const stationIds = new Set(['alchemy_stove', 'alchemy_hall', 'sect_palace', 'furnace', 'assembler', 'academy', 'ferment_barrel', 'drying_rack']);
+  const stationIds = new Set(['alchemy_stove', 'alchemy_hall', 'sect_palace', 'furnace', 'assembler', 'academy', 'ferment_barrel', 'artisan_keg', 'drying_rack']);
   if (sw?._buildingCoords) {
     for (const key of sw._buildingCoords) {
       const [tx, ty] = key.split(',').map(Number);
@@ -1417,7 +1417,7 @@ export function brewAlchemyPot(game, slotItemIds) {
 export function hasColdPreservationFacility(game) {
   const sw = game?.worlds?.surface;
   if (!sw?._buildingCoords) return false;
-  const coldIds = new Set(['grand_warehouse', 'warehouse_grand', 'ferment_barrel', 'drying_rack', 'alchemy_hall']);
+  const coldIds = new Set(['grand_warehouse', 'warehouse_grand', 'ferment_barrel', 'artisan_keg', 'drying_rack', 'alchemy_hall']);
   for (const key of sw._buildingCoords) {
     const [tx, ty] = key.split(',').map(Number);
     const b = WorldMod.getTile?.(sw, tx, ty, false)?.building;
@@ -1482,7 +1482,7 @@ export function onNewDayFusion(game) {
     }
   }
   if (totalComposted > 0) {
-    game.addLog?.(`[灵粮保鲜] ${totalComposted} 份陈旧余粮自动沤制为【聚灵草木灰肥 ×${totalComposted}】，建造仙酿木桶、灵植烘干架或宗门巨仓可大幅保鲜！`, 'gold');
+    game.addLog?.(`[灵粮保鲜] ${totalComposted} 份陈旧余粮自动沤制为【聚灵草木灰肥 ×${totalComposted}】，建造酿酒桶、灵植烘干架或宗门巨仓可大幅保鲜！`, 'gold');
   }
 
   // 灵泉渔获殿圆满奖励：每晨自动润泽宗门核心周边 12 格内所有已垦灵田！
@@ -1881,7 +1881,7 @@ export function lookupItemUsages(itemId) {
   }
   const recipes = RECIPES.filter(r => r?.in && Object.prototype.hasOwnProperty.call(r.in, itemId)).slice(0, 10);
   const buildings = Object.values(BUILDINGS)
-    .filter(b => b?.cost && Object.prototype.hasOwnProperty.call(b.cost, itemId))
+    .filter(b => !b.legacyOnly && b?.cost && Object.prototype.hasOwnProperty.call(b.cost, itemId))
     .slice(0, 8);
   const equipment = [];
   for (const group of ['weapons', 'armors', 'relics']) {

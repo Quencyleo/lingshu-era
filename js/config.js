@@ -155,7 +155,7 @@ export const ITEMS = {
   star_cake:       { name: '仙桃桂花糕', icon: '糕', cat: 'food', price: 96, hunger: 68, hp: 55, sanity: 60, cult: 75, desc: '仙桃果配灵稻精制的国风宫廷点心，饱腹护心，亦是赠予门人快速升好感的雅礼！' },
   quantum_stew:    { name: '量子灵菌仙羹', icon: '羹', cat: 'food', price: 165, hunger: 95, hp: 120, qi: 160, sanity: 65, cult: 140, minUnlock: 'tech', desc: '量子灵菌与灵泉锦鲤慢火炖制的宗门国宴，全属性巨幅回复，门人最爱的顶级佳肴！' },
   cyber_noodles:   { name: '赛博灵能泡面', icon: '面', cat: 'food', price: 48, hunger: 58, hp: 18, sanity: 32, qi: 45, desc: '通宵修炼与巡夜必备快餐，高额恢复饱食、道心与灵气。' },
-  spirit_wine:     { name: '青云灵酒', icon: '酒', cat: 'food', price: 72, artisan: true, hunger: 24, sanity: 75, qi: 80, cult: 55, desc: '仙酿木桶精酿灵酒！饮用大幅安抚道心、暴涨灵气与修为，放进【宗门出货箱】更可享高价与品质溢价！' },
+  spirit_wine:     { name: '青云灵酒', icon: '酒', cat: 'food', price: 72, artisan: true, hunger: 24, sanity: 75, qi: 80, cult: 55, desc: '灵稻入酿酒桶制成的米酒。可交酒坊，也可再入桶陈化为百岁窖藏仙酿，出战前饮用能抵一次致命战击。' },
   dried_lingzhi:   { name: '金纹干芝', icon: '芝', cat: 'pill', price: 110, artisan: true, hp: 42, sanity: 28, qi: 45, cult: 68, desc: '烘干架风干精制的上品干芝！既可直接服用大补气血修为或作炼丹原料，投入【宗门出货箱】更能高价售出！' },
   iced_americano_qi:{ name: '续命灵能冰美式', icon: '饮', cat: 'food', price: 36, hunger: 18, sanity: 48, qi: 60, desc: '灵植萃取提神饮品，瞬间回蓝稳道心，夜战与赶工神器。' },
   bandage:         { name: '战术绷带', icon: '绷', cat: 'med', price: 18, hp: 35, cureBleed: true, desc: '战地止血急救包，立即回复 35 气血并清除【流血】负面状态。' },
@@ -552,7 +552,7 @@ export const RECIPES = [
   { id: 'cook_fish_feast',   name: '清蒸灵泉锦鲤宴',   cat: 'food',   out: { spirit_meal: 3 },       in: { fish: 2, rice: 1 }, desc: '以灵泉鲜鱼入膳，一次烹出3份灵米仙膳。' },
   { id: 'cook_cyber_noodles',name: '冲泡赛博灵能泡面', cat: 'food',   out: { cyber_noodles: 2 },     in: { cyberwheat: 1, ration: 1, spirit_stone: 1 }, desc: '末世加班与通宵渡劫神物！饱腹又回灵气与道心。' },
   { id: 'brew_qi_coffee',    name: '萃取续命灵能冰美式',cat:'food',   out: { iced_americano_qi: 2 }, in: { cyberwheat: 1, lingzhi: 1 }, desc: '现代打工魂与灵植融合，瞬间提神回蓝稳道心！' },
-  { id: 'brew_spirit_wine',  name: '酿造青云灵酒',     cat: 'food',   out: { spirit_wine: 2 },       in: { rice: 2, lingzhi: 1, icelotus: 1 }, desc: '古法灵酿，饮之大幅恢复道心、灵气并精进修为；亦可用仙酿木桶慢发酵量产。' },
+  { id: 'brew_spirit_wine',  name: '酿造青云灵酒',     cat: 'food',   out: { spirit_wine: 2 },       in: { rice: 2, lingzhi: 1, icelotus: 1 }, desc: '用灵芝与冰莲制酒两份。若不赶时间，可用酿酒桶只消耗灵稻。' },
   { id: 'craft_fertilizer',  name: '配制聚灵草木灰肥', cat: 'seed',   out: { fertilizer: 2 },        in: { wood: 4, stone: 2 }, desc: '以灵木草木灰与细碎灵石粉配制 2 份肥料，撒于灵田大幅提高银星/金星上品产出率！' },
   { id: 'craft_dried_lingzhi',name:'焙制金纹干芝',     cat: 'pill',   out: { dried_lingzhi: 1 },     in: { lingzhi: 2, coal: 3, wood: 2 }, desc: '炭火焙干制得上品金纹干芝（使用【烘干架】自然风干仅需 1 份鲜灵芝即可增值 2.5 倍！）。' },
   { id: 'cook_tea',          name: '冲泡安神清心茶',   cat: 'food',   out: { pill_sanity: 2 },       in: { rice: 1, lingzhi: 1 }, desc: '黑夜抗心魔神器，恢复大量道心。' },
@@ -784,9 +784,9 @@ export const BUILDINGS = {
     desc: '1×1 灵泉水闸！按 F 手动拨闸引流灌溉整行灵田，或关闸排干水分培育金星上品九叶灵芝！',
   },
   ferment_barrel: {
-    id: 'ferment_barrel', name: '仙酿木桶', cat: 'farming', icon: '桶', solid: true, isArtisanStation: true, isWorkshopStation: true,
+    id: 'ferment_barrel', name: '旧式仙酿木桶', legacyOnly: true, cat: 'farming', icon: '桶', solid: true, isArtisanStation: true, isWorkshopStation: true,
     sizeW: 1, sizeH: 1, hp: 180, cost: { wood: 16, iron: 4, stone: 4 },
-    desc: '1×1 田园精酿桶！投入普通灵稻或灵果慢发酵酿成高价【青云灵酒】，产值可达原料 3 倍！',
+    desc: '旧产线保留。接仓后自动消耗两份灵稻或一份仙桃果，不接受手投。新建请用酿酒桶。',
   },
   drying_rack: {
     id: 'drying_rack', name: '烘干架', cat: 'farming', icon: '架', solid: true, isArtisanStation: true, isWorkshopStation: true,
@@ -837,7 +837,7 @@ export const BUILDINGS = {
   },
   tesla_turret: {
     id: 'tesla_turret', name: '九霄雷电炮塔', cat: 'defense', icon: '雷', solid: true, light: 160, powerUse: 18,
-    hp: 380, range: 320, dmg: 52, fireRate: 0.75, cost: { iron: 16, copper: 12, chip: 4, spirit_stone: 6 }, reqTech: 'electric_qi', desc: '消耗电力释放连锁落雷，血月尸潮终结者！',
+    hp: 380, range: 320, dmg: 52, fireRate: 0.75, cost: { iron: 16, copper: 12, chip: 4, spirit_stone: 6 }, reqTech: 'electric_qi', desc: '释放连锁落雷。建在聚变炉四格内可接通工业力场，每处需电网富余24kW。',
   },
   spirit_pillar: {
     id: 'spirit_pillar', name: '护山阵基灵柱', cat: 'defense', icon: '阵', solid: true, light: 180, powerUse: 4,
@@ -924,7 +924,7 @@ export const BUILDINGS = {
   },
   spirit_reactor: {
     id: 'spirit_reactor', name: '聚灵核聚变炉', cat: 'factory', icon: '核', solid: true, powerGen: 180, light: 220,
-    hp: 450, cost: { iron: 30, chip: 10, spirit_stone: 20, mech_core: 1 }, reqTech: 'cyber_xianxia', desc: '终极灵能反应堆 (+180kW)，全天候支撑工业帝国。',
+    hp: 450, cost: { iron: 30, chip: 10, spirit_stone: 20, mech_core: 1 }, reqTech: 'cyber_xianxia', desc: '发电180kW。四格内有雷电炮塔且防御满供，每富余24kW可张开一处五格力场，拦下从外射入、威力不超过40的非爆炸弹。',
   },
   // === 宗门传世奇观 ===
   wonder_taiji: {

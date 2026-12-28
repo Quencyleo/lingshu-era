@@ -2,11 +2,14 @@
 import { cropBaseline } from './farming.js';
 import { ARTISAN_MACHINE_RULES, BUILDINGS, CROPS, ITEMS, TILE_SIZE } from './config.js';
 import { dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
-import { storedUnits, storageRoom, STOCK_REACH } from './coreOverhaul.js';
+import { storedUnits, storageRoom } from './coreOverhaul.js';
 import { getArtisanMachineStatus } from './artisanMachines.js';
 import * as Works from './orchardWorks.js';
+import * as Freight from './workshopFreight.js';
+import { held } from './workshopHands.js';
 
 const messages={
+  no_route:'需同一座通电机港覆盖工位与原木储物箱，半径十二格', wrong_bin:'请换一只空箱或同类成品筐',
   machine_busy:'还有一批在做，先交货再改投料', invalid_machine:'农机已拆除或不属于宗门',
   out_of_range:'请靠近这台农机', pack_full:'行囊放不下，成品仍留在设备里',
   warehouse_full:'仓满，成品仍留在设备里', no_warehouse:'仓路已断，接回仓库再取货',
@@ -35,37 +38,34 @@ function finish(g,x,y,r) {
     g.spawnFloat?.(wx,wy-14,name(r.outputId)+' · '+r.duration+'秒','#80e9de');
     g.toast?.('已开始加工'+name(r.outputId)+'，约 '+r.duration+' 秒','good');
   } else {
-    g.toast?.(r.stopped?'不再续单，剩余成品请手动取出':'排单已记下，接仓后自动补货','good');
+    g.toast?.(r.stopped?'不再续单，剩余成品请手动取出':r.bin?'已派机运单 · 成品送到筐内入仓':'排单已记下，接仓后自动补货','good');
   }
   g.ui?.renderHotbar?.();
   g.ui?.updateHud?.();
   if (g.ui?.currentModal==='orchard') g.ui.renderModal?.();
   return r;
 }
-export function request(g,t,cmd,args={}) {
+export function request(g,t,cmd,args={},after) {
   const {x,y}=t;
-  const onAck=r=>finish(g,x,y,r);
+  const onAck=r=>{
+    const result=finish(g,x,y,r);
+    after?.(result);
+    return result;
+  };
   const res=dispatchNetCommand(g,cmd,{tx:x,ty:y,...args},{onAck});
   if (!res.pending) return onAck(res);
   return res;
 }
 
-// 快捷栏可直接手投，成品就绪时直接收入行囊。其他情形打开工艺页。
-export function interact(g,t,x=t?.x,y=t?.y,inspect=false) {
+// 查看工位不消耗快捷栏物品，只有主动投料才扣除。
+export function interact(g,t,x=t?.x,y=t?.y) {
   const tile=Works.machineAt(g.worlds?.surface,x,y);
   if (!tile || g.activeLayer!=='surface') return {ok:false,reason:'invalid_machine'};
   const b=tile.building;
   const line=Works.lineOf(g,tile);
   const active=g.getActiveSlot?.();
-  if (!inspect && !line?.plan) {
-    if (b.artisan?.ready && !line?.toStore) return request(g,tile,'artisan:collect',{expect:b.artisan.outputId});
-    if (!b.artisan?.inputId && active?.type==='item' && Works.resolveArtisanRecipe(b.id,active.id) &&
-      (!g.coreOverhaul || g.coreOverhaul.pocket?.[active.id])) {
-      return request(g,tile,'artisan:load',{inputItemId:active.id});
-    }
-  }
   if (g.ui?.openModal) {
-    g.ui._orchard={x,y,id:b.id, selected:line?.plan?.input || b.artisan?.inputId || active?.id,
+    g.ui._orchard={x,y,id:b.id,pinned:!!(line?.plan||b.artisan),bin:line?.plan?.bin||'', selected:line?.plan?.input || b.artisan?.inputId || held(g) || active?.id,
       mix:line?.plan?.mix || b.artisan?.duration===Works.CROSS_TIME, target:line?.plan?.target ?? 4, keep:line?.plan?.keep ?? 2};
     g.ui.openModal('orchard',null,{bypassLock:true});
   }
@@ -73,9 +73,18 @@ export function interact(g,t,x=t?.x,y=t?.y,inspect=false) {
 }
 
 const style=`
+#modalBackdrop .scroll-shell:has(.ow-pane){width:min(820px,96vw);height:auto}
+#modalBackdrop .scroll-shell:has(.ow-pane) :is(#scrollFolderTabs,.modal-codex-btn){display:none}
+#modalWindow:has(.ow-pane){height:auto;max-height:89vh}
+#modalBody:has(> .ow-pane){padding:0;overflow:auto;min-height:0}
 .ow-pane{--muted:#bed2dc;--jade:#86e4c1;--gold:#f7d394;--line:#d3ae6238;color:var(--muted);font-size:13px;line-height:1.5;container-type:inline-size}
 .ow-pane *{box-sizing:border-box}
 .ow-pane b{color:var(--gold)}
+.ow-pane summary{color:var(--jade);cursor:pointer;padding:6px 0}
+.ow-pane .ow-options[open] summary{padding-bottom:9px}
+.ow-pane .ow-filter{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ow-pane .ow-filter button{font-size:12px;min-height:28px}
+.ow-pane .ow-forecast[hidden]{display:none}
 .ow-pane h3{font-size:17px;line-height:1.4;margin:0;color:var(--gold)}
 .ow-pane small{font-size:12px;display:block}
 .ow-pane button{cursor:pointer;line-height:1.4;height:auto;min-height:34px}
@@ -162,10 +171,16 @@ const icons={camp:'宗门本营',storage_chest:'储物箱',grand_warehouse:'大�
 function currentOffer(g,id,state) {
   const all=Object.keys(ITEMS).filter(k=>Works.resolveArtisanRecipe(id,k));
   const count=k=>carried(g,k)+storedUnits(g,k);
-  all.sort((a,b)=>Number(count(b)>0)-Number(count(a)>0));
-  if (!all.includes(state.selected)) state.selected=all[0];
+  const rank=k=>carried(g,k)>0?2:count(k)>0?1:0;
+  all.sort((a,b)=>rank(b)-rank(a));
+  const available=all.filter(k=>count(k)>0);
+  const choices=state.showAll?all:available.length?available:all.slice(0,3);
+  if (!choices.includes(state.selected)) {
+    if (all.includes(state.selected) && (state.pinned || state.showAll)) choices.unshift(state.selected);
+    else state.selected=choices[0];
+  }
   if (state.mix && !Works.resolveArtisanRecipe(id,state.selected,true)) state.mix=false;
-  return all;
+  return choices;
 }
 function showRecipe(g,ui,stage,controls,t,state,active) {
   const id=t.building.id;
@@ -184,7 +199,13 @@ function showRecipe(g,ui,stage,controls,t,state,active) {
       if (r.bottom>box.bottom) grid.scrollTop+=r.bottom-box.bottom+4;
     }
   };
-  el(stage,'b','','可投原料 · 随身 / 仓中');
+  const filter=el(stage,'div','ow-filter');
+  const available=all.some(k=>carried(g,k)+storedUnits(g,k)>0);
+  el(filter,'b','',state.showAll?'全部原料':available?'现有原料':'试试这些原料');
+  button(filter,'btn-secondary',state.showAll?'收起':'全部配方',()=>{
+    state.showAll=!state.showAll;
+    ui.renderModal();
+  });
   const grid=el(stage,'div','ow-grid');
   for (const k of all) {
     const btn=button(grid,'ow-material','',()=>refresh(k,false));
@@ -192,7 +213,7 @@ function showRecipe(g,ui,stage,controls,t,state,active) {
     const p=carried(g,k),w=storedUnits(g,k);
     pic(g,btn,k);
     el(btn,'span','',name(k));
-    el(btn,'small',p||w?'ow-green':'',p+' / '+w);
+    el(btn,'small',p?'ow-green':'',p?'随身 '+p:w?'仓中 '+w:'未备');
     btn.title=name(k)+' 可制 '+name(Works.resolveArtisanRecipe(id,k).outputId);
   }
   if (id==='seed_extractor') el(stage,'small','','借花育种 · 太古仙果、虚空星果、七彩晶果');
@@ -219,13 +240,16 @@ function showRecipe(g,ui,stage,controls,t,state,active) {
     el(box,'small',flowering?'ow-green':'ow-warn',(flowering?'可授粉':'尚缺花粉')+' · 五格内的'+name(recipe.flower)+'长至一半后可用，取粉不摘花。');
   } else {
     const origin=CROPS[item];
-    const note=id==='artisan_press' && uses[item] || origin && (origin.seasons.map(k=>seasons[k]).join('、')+'季种植 · '+cropBaseline(item).seconds+' 秒初熟') || ITEMS[output]?.desc;
+    const note=id==='artisan_press' && uses[item] || !carried(g,item) && !storedUnits(g,item) && origin &&
+      (origin.seasons.map(k=>seasons[k]).join('、')+'季种植 · '+cropBaseline(item).seconds+' 秒初熟') || ITEMS[output]?.desc;
     el(controls,'small','',note);
   }
   const direct=el(controls,'div','ow-options ow-switch');
   const hand=carried(g,item);
-  button(direct,'btn-primary btn-gold','手投一份',()=>request(g,t,'artisan:load',{inputItemId:item,mix:state.mix}),active||!hand||!flowering);
-  el(direct,'small','',hand?'随身有 '+hand+' 份':'行囊内没有'+name(item));
+  if (!active) {
+    button(direct,'btn-primary btn-gold','投一份'+name(item),()=>request(g,t,'artisan:load',{inputItemId:item,mix:state.mix}),!hand||!flowering);
+    el(direct,'small','',hand?'也可在背包举起，右键投料':storedUnits(g,item)?'请先从仓里装袋':'行囊内没有'+name(item));
+  }
   return output;
 }
 function passive(g,t,stage,controls) {
@@ -258,7 +282,7 @@ export function renderOrchard(ui,body) {
   if (!t || state.id!==t.building.id) {body.textContent=messages.invalid_machine;return;}
   const id=t.building.id,job=t.building.artisan;
   const line=Works.lineOf(g,t), plan=line?.plan, host=hasSimulationAuthority(g);
-  const linked=Works.connection(g,t), status=getArtisanMachineStatus(g,t.x,t.y);
+  const nodes=Works.supply(g), linked=Works.connection(g,t,nodes), status=getArtisanMachineStatus(g,t.x,t.y);
   const rule=ARTISAN_MACHINE_RULES[id];
   const section=el(body,'div','ow-pane');
   el(section,'style','',style);
@@ -272,12 +296,13 @@ export function renderOrchard(ui,body) {
   meter.setAttribute('role','progressbar');
   meter.setAttribute('aria-label','加工进度');
   meter.setAttribute('aria-valuenow',String(percent));
-  const route=plan ? (plan.input?name(plan.input)+' · ':'')+'补至 '+plan.target+' · '+Works.orderStatus(g,t) : '手工作业';
+  const route=plan ? (plan.input?name(plan.input)+' · ':'')+'补至 '+plan.target+' · '+Works.orderStatus(g,t,nodes) : rule.passive?'自行运转':'手工作业';
   el(header,'small','',route);
   if (job) {
     pic(g,hero,job.outputId);
     const can=Works.canClaim(g,t,g.multiplayer?.playerId,!host);
-    if (job.ready && can) {
+    if (job.ready && plan?.bin) el(hero,'small','ow-green','成品待送 · 停续单可手取');
+    else if (job.ready && can) {
       const args={expect:job.outputId};
       button(hero,'btn-primary btn-gold',line?.toStore?'成品入仓':'收进行囊',()=>request(g,t,'artisan:collect',args));
       if (linked && host && !line?.toStore) button(hero,'btn-secondary','收入仓库',()=>request(g,t,'artisan:collect',{...args,toStore:true}));
@@ -286,23 +311,70 @@ export function renderOrchard(ui,body) {
   const panes=el(section,'div','ow-panes');
   const stage=el(panes,'div'), controls=el(panes,'div');
   const out=rule.passive ? passive(g,t,stage,controls) : showRecipe(g,ui,stage,controls,t,state,!!job||!!plan);
-  const options=el(controls,'div','ow-options');
-  if (host) {
+  if (!host) {
+    el(controls,'small','','手投成品留给投料人，仓库由房主调度。');
+    return;
+  }
+  const links=rule.passive?[]:Freight.routes(g,t,nodes);
+  if (!plan && !rule.passive && !links.length) {
+    el(controls,'small','ow-options','以后在通电机港十二格内放工位和原木箱，就能让无人机接手。');
+    return;
+  }
+  const options=el(controls,'details','ow-options');
+  const legacy=plan && !plan.bin;
+  el(options,'summary','',rule.passive?'自动收取':plan?'管理排单':'让无人机接手');
+  options.open=state.expanded??!!plan;
+  options.addEventListener('toggle',()=>{state.expanded=options.open;});
+  {
     el(options,'b','','自仓补货 · '+name(out)+'现存 '+storedUnits(g,out)+' 份');
     const selects=el(options,'div','ow-switch');
     if (!rule.passive) select(selects,state,'keep','原料留足',Works.RESERVES);
     select(selects,state,'target','成品补至',Works.PICKS);
     const rev=g.orchardWorks?.rev||0;
-    const req=()=>request(g,t,'orchard:plan',{rev,id,input:rule.passive?'':state.selected,mix:!!state.mix,keep:state.keep,target:state.target});
+    const req=()=>request(g,t,'orchard:plan',{rev,id,input:rule.passive?'':state.selected,mix:!!state.mix,
+      keep:state.keep,target:state.target,bin:state.bin||''});
     const busy=!!job?.inputId && !line?.toStore;
-    button(selects,'btn-primary btn-gold',plan?'更改排单':'自动补货',req,busy);
+    const send=button(selects,'btn-primary btn-gold',plan?'更改排单':'自动补货',req,busy);
     if (plan) button(selects,'btn-secondary','停续单',()=>request(g,t,'orchard:plan',{rev,id,stop:true}));
     if (busy) el(options,'small','ow-warn','手投的原料还在设备里，取货后才能改为自动加工。');
-    else el(options,'small','','只从仓库投料，成品也入仓。停单后，当前批次仍可手取。');
-  } else el(options,'small','','仓库由房主调度。手投只用自己的原料，成品给投料人保留。');
-  if (host && !rule.passive) {
+    if (!rule.passive) {
+      const label=el(options,'label','','送货');
+      const select=el(label,'select');
+      select.setAttribute('aria-label','送货路线');
+      if (legacy) el(select,'option','','沿用旧排单').value='';
+      for (const link of links) {
+        const item=Freight.binAt(g,link.box);
+        const key=Freight.keyOf(link.box);
+        const opt=el(select,'option','','机运至 '+key+' · '+(item?name(item):'空箱'));
+        opt.value=key;
+        opt.disabled=!!item && item!==out;
+      }
+      if (state.bin && !links.some(r=>Freight.keyOf(r.box)===state.bin)) {
+        const lost=el(select,'option','','机运至 '+state.bin+' · 断线');
+        lost.value=state.bin;lost.disabled=true;
+      }
+      if (state.bin || legacy) select.value=state.bin||'';
+      const desc=el(options,'small');
+      const explain=()=>{
+        state.bin=select.value;
+        const link=links.find(r=>Freight.keyOf(r.box)===state.bin);
+        const invalid=!select.selectedOptions.length || select.selectedOptions[0].disabled;
+        send.disabled=busy||invalid;
+        send.textContent=state.bin?'机运补货':plan?'更改排单':'自动补货';
+        desc.className=invalid?'ow-warn':state.bin?'ow-green':'';
+        desc.textContent=invalid?'请检查供电、货签或换箱，原排单不会自动改为直送。':link?
+          (link.from===link.hub?'机港仓口':'仓 '+Freight.keyOf(link.from))+' → '+BUILDINGS[id].name+' → 成品筐 '+state.bin+'。到筐才入仓，右键取一份。':
+          '旧排单继续直接入仓。停单后，新增的自动投料改由无人机负责。';
+      };
+      select.addEventListener('change',explain);
+      explain();
+    } else el(options,'small','','成品收入宗门仓。停单后，当前批次仍可手取。');
+  }
+  if (!rule.passive) {
     const forecast=el(section,'div','ow-forecast');
     forecast.setAttribute('aria-live','polite');
+    forecast.hidden=!options.open;
+    options.addEventListener('toggle',()=>{forecast.hidden=!options.open;});
     const redraw=()=>{
       const f=Works.forecastOrder(g,t,state.selected,state.mix,state.target,state.keep);
       if (!f) return;
@@ -317,14 +389,11 @@ export function renderOrchard(ui,body) {
       metric(state.selected,'预计仓内余料','剩 '+f.left+' 份 · 留 '+f.floor);
       metric(id,'还需 '+f.required+' 批',!f.linked?'待接仓':!f.pollinated?'待授粉':'可做 '+f.batches+' 批');
       metric(f.output,'本轮另有 '+f.pending+' 件在途','再产 '+f.count+' 件');
-      metric('', '顺利交货所需时间', f.seconds?'约 '+f.seconds+' 秒':
+      metric('', state.bin?'加工时间（不含机运）':'顺利交货所需时间', f.seconds?'约 '+f.seconds+' 秒':
         !f.required?'按整批已备足':!f.linked?'待接仓':!f.pollinated?'待授粉':'待补料');
     };
     redraw();
     options.addEventListener('change',redraw);
   }
-  const foot=el(section,'div','ow-stock');
-  el(foot,'b',linked?'ow-green':'ow-warn',linked?'已接'+icons[linked.id]+' · '+Math.ceil(Math.sqrt(linked.d))+'格':'尚未接仓');
-  el(foot,'small','','本营或储物箱 '+STOCK_REACH.camp+' 格 · 大仓 '+STOCK_REACH.grand_warehouse+' 格 · 通电无人机港 '+STOCK_REACH.drone_hub+' 格');
-  if (host) el(foot,'small','','仓库还能放 '+storageRoom(g)+' 件');
+  if (!state.bin) el(options,'small',linked?'ow-green':'ow-warn',linked?'已接'+icons[linked.id]+' · 仓库余量 '+storageRoom(g)+' 件':'尚未接仓');
 }

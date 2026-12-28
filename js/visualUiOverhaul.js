@@ -692,9 +692,9 @@ export function renderGraphicalBuildVault(ui, bodyEl, tab) {
   const g = ui.game;
   const tp = g.factoryThroughput || { deliveredPerMin: 0, activeMachines: 0, droneCount: 0 };
   const list = Object.values(BUILDINGS).filter(b => {
-    if (b.hostileOnly) return false;
+    if (b.hostileOnly || b.legacyOnly) return false;
     if (b.minUnlock && !g._devGodMode && !g.isUnlocked?.(b.minUnlock)) return false;
-    return tab === 'survival' ? (b.cat === 'survival' || b.cat === 'farming') : b.cat === tab;
+    return tab === 'survival' ? (b.cat === 'basic' || b.cat === 'survival' || b.cat === 'farming') : b.cat === tab;
   });
 
   if (!ui._selectedBuildId || !list.some(b => b.id === ui._selectedBuildId)) {

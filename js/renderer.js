@@ -1,3 +1,4 @@
+import { drawGrid as drawShieldGrid } from './shieldGrid.js';
 import { arbalestFrame, drawBolt, drawSentryRange } from './defenseArt.js';
 import { drawPatient } from './infirmaryArt.js';
 import { drawHills } from './hillArt.js';
@@ -49,6 +50,8 @@ import * as BossPatterns from './bossPatterns.js';
 import * as CharAppearance from './characterAppearance.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { warehouseCounts } from './coreOverhaul.js';
+import { binAt } from './workshopFreight.js';
+import { drawHand, held as raisedItem } from './workshopHands.js';
 import * as CombatAnim from './combatAnim.js';
 import { getToolSweepOffsets, getToolTier, resolveHarvestTarget, TOOL_REACH, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
@@ -1826,6 +1829,7 @@ export class PixelRenderer {
     if (game.activeLayer==='cavern' && tram) drawRail(ctx,this.sprites,tram.points);
     const yTallProps = [];
     const beltPaint = {links:[],cargo:[],flags:[]};
+    drawShieldGrid(ctx,game,scanMinTx,scanMinTy,scanMaxTx,scanMaxTy);
     if(game.hoverTile&&game.activeLayer==='surface'&&!game.ui?.currentModal){
       const {tx,ty}=game.hoverTile;
       const preview=!!game.buildSelection;
@@ -2258,6 +2262,7 @@ export class PixelRenderer {
           const centerX = px + fpW * 0.5;
           const centerY = py + fpH * 0.5;
           const footBottomY = py + fpH;
+          const basket=game.activeLayer==='surface' && b.id==='storage_chest' && binAt(game,tile);
           const workshop = isWorkshopMachine(b.id);
           const inProduction = workshop && machineWorking(b, poweredIndustry, tile);
 
@@ -2350,6 +2355,7 @@ export class PixelRenderer {
                 this._shelvesFill = Math.min(4,Math.max(0,Math.ceil(ratio * 4)));
               }
               bSpr = this.sprites.buildings[b.id+'_'+this._shelvesFill] || this.sprites.buildings[b.id];
+              if (basket) bSpr=this.sprites.props?.street_prop_baskets||bSpr;
             } else if (b.id === 'med_bed') {
               bSpr = this.sprites.buildings[`med_bed_${animFrame2}`] || this.sprites.buildings.med_bed;
             } else if (b.id === 'auto_door') {
@@ -2812,10 +2818,15 @@ export class PixelRenderer {
                 ctx.fillStyle = feedRatio < 0.25 ? '#b85d56' : '#c8a464';
                 ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * feedRatio)), 2);
               }
+            } else if (basket) {
+              const cargo=this.sprites.items?.[basket];
+              if (cargo) ctx.drawImage(cargo,px+10,py-10,12,12);
             } else if (Object.hasOwn(ARTISAN_PROGRESS_COLORS, b.id)) {
               // v3.7.0 六大田园工坊加工进度条与成品上浮像素气泡（直接绘制 16×16 真实物品贴图，零 Emoji）
               const job = b.artisan;
-              if (job?.ready) {
+              const lifted=job?.ready && game.orchardWorks?.lines?.[tx+','+ty]?.plan?.bin &&
+                game.logisticsDrones?.some(d=>d.workshopTrip?.delivery && d.workshopTrip.stage>0 && d.workshopTrip.station===tx+','+ty);
+              if (job?.ready && !lifted) {
                 const bx = px + 6;
                 const by = Math.floor(py - 22 + Math.sin(elapsed * 4.2 + tx * 0.7 + ty * 0.9) * 2.2);
                 const isGoldOut = job.quality === 'gold';
@@ -2843,7 +2854,7 @@ export class PixelRenderer {
                   ctx.fillStyle = '#ffffff';
                   ctx.fillRect(bx + 16, by + 3, 1, 1);
                 }
-              } else if (job && Number.isFinite(job.duration) && job.duration > 0 && Number.isFinite(job.progress) && job.progress > 0) {
+              } else if (!lifted && job && Number.isFinite(job.duration) && job.duration > 0 && Number.isFinite(job.progress) && job.progress > 0) {
                 const artProg = Math.max(0, Math.min(1, job.progress / job.duration));
                 this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, artProg, ARTISAN_PROGRESS_COLORS[b.id]);
                 if (!lowFx) {
@@ -5951,7 +5962,8 @@ export class PixelRenderer {
     const drawPx = p.x + leanX + hitJoltX + (pRig.offsetX || 0);
     const drawPy = p.y + leanY + (pRig.offsetY || 0);
     const weaponOffsetY = offsetY + leanY - (ph > 48 ? 4 : 0);
-    const showHeldWeapon = hasDynamicHandEquip && !hasOrbit && !isToolAction;
+    const lifting=!isDowned && !isToolAction && !p.atkCd && raisedItem(game);
+    const showHeldWeapon = hasDynamicHandEquip && !hasOrbit && !isToolAction && !lifting;
     const drawWeaponBehind = showHeldWeapon && pDir === 'north' && !(p.atkCd > 0);
 
     // 面北待机/背身行走时，佩剑/法器先绘制于背影后方，避免贴在后脑/后背之上穿帮
@@ -6005,6 +6017,8 @@ export class PixelRenderer {
     // 工具挥动动画（挖矿/砍树/耕地/播种/浇水/收割）优先替代常规持剑，避免双手重影
     if (isToolAction) {
       this._drawActionToolSwing(ctx, drawPx, drawPy + offsetY + (ph > 48 ? 16 : 20), act, actProg, game);
+    } else if (lifting) {
+      drawHand(ctx,game,this.sprites,drawPx+(pDir==='west'?-13:13),drawPy+offsetY+4);
     } else if (showHeldWeapon && !drawWeaponBehind) {
       this._drawHeldWeapon(ctx, p, weaponDef, weaponOffsetY, elapsed, leanX, game, pDir);
     }
@@ -10068,7 +10082,8 @@ export class PixelRenderer {
       }
 
       // 携载物品（12×12 迷你像素图标 + 牵引青光丝，兼容 carryItem / carrying / item）
-      const cargo = dr.carryItem || dr.carrying || dr.item || dr.cargo || null;
+      const cargo = dr.carryItem || dr.carrying || dr.item || dr.cargo ||
+        (dr.workshopTrip?.stage===1 ? dr.workshopTrip.item : null);
       if (cargo) {
         const sling = this.sprites.units.drone_sling;
         if (sling) ctx.drawImage(sling,Math.floor(dx - 10),Math.floor(dy + 5),20,18);

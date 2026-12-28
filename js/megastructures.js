@@ -10,6 +10,8 @@
 // · Schema v5 严格深校验（validate / serialize / hydrate / reset），100% 兼容 v2.8/v2.9 旧档
 // ---------------------------------------------------------------------------------
 
+import { tryInterceptOrbitalStrike } from './formation.js';
+import { globalCover, fieldSites, previewFields, clearFields } from './shieldGrid.js';
 import { ITEMS, TILE_SIZE } from './config.js';
 import * as World from './world.js';
 import * as Kinship from './kinship.js';
@@ -88,7 +90,7 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
     stageWork: Object.freeze([12, 24, 12]),
     maxShieldCharge: 1000,
     shieldRegenPerSec: 36,
-    desc: '3×3 护界穹顶主塔。联动八卦护山大阵与四关镇山关楼，在高空半路拦截碎岳天基光矛与蒸海轨炮！',
+    desc: '3×3 星穹塔，每塔80kW。单塔保护周围42格。三塔竣工、防御满供时结成行星护盾，全球拦截轨道打击，共用盾能。',
   }),
   rocket_starport: Object.freeze({
     id: 'rocket_starport',
@@ -672,46 +674,12 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
   };
 }
 
-/**
- * 周天护界星穹塔拦截高空天基光矛（供 formation.js 与 orbitalDescent.js 调用）：
- * 优先消耗星穹塔护盾储量，半空拦截碎岳光矛与蒸海轨炮，保护大陆山川！
- */
+// 旧接口仍只查询塔，但不能再用第二份库存跨越射程或重复拦截。
 export function tryInterceptWithDome(game, tx, ty, dmg = 450) {
-  const st = ensureMegastructuresState(game);
-  const need = Math.max(120, Math.round(Number(dmg) || 450));
-  const dome = st.structures.find((m) =>
-    isMegastructureOperational(m) && m.kind === 'planetary_dome' && m.shieldCharge >= need * 0.55
-  );
-  if (!dome) return { intercepted: false, reason: 'no_charged_dome' };
-
-  const consumed = Math.min(dome.shieldCharge, need);
-  dome.shieldCharge = Math.max(0, dome.shieldCharge - consumed);
-  st.totalIntercepts += 1;
-  dome.beamAnim = {
-    x: (dome.anchorTx + dome.width / 2) * TILE_SIZE,
-    y: (dome.anchorTy + dome.height / 2) * TILE_SIZE,
-    targetX: (Number(tx) + 0.5) * TILE_SIZE,
-    targetY: (Number(ty) + 0.5) * TILE_SIZE,
-    timer: 1.4,
-    maxTimer: 1.4,
-    color: '#60a5fa',
-  };
-
-  if (game.activeLayer === 'surface') {
-    const px = (Number(tx) + 0.5) * TILE_SIZE;
-    const py = (Number(ty) + 0.5) * TILE_SIZE;
-    game.audio?.play?.('achievement');
-    game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 180, life: 0.85, maxLife: 0.85, color: '#60a5fa' });
-    game.spawnFloat?.(px, py - 28, '周天星穹塔半空拦截天基光矛！', '#93c5fd');
-  }
-  game.toast?.(`【周天护界星穹塔】张开护界光幕，半空截断高轨光矛（耗盾 ${Math.round(consumed)}）！`, 'good');
-
-  return {
-    intercepted: true,
-    megaId: dome.id,
-    consumed,
-    remainingShield: Math.round(dome.shieldCharge),
-  };
+  const r=tryInterceptOrbitalStrike(game,tx,ty,dmg,{domeOnly:true});
+  return {intercepted:r.intercepted,megaId:r.domeId,consumed:r.domeCost||0,
+    remainingShield:r.domeShield,remainingDmg:r.remainingDmg,
+    ...(!r.intercepted?{reason:'no_charged_dome'}:{})};
 }
 
 /** 向 5×3 破穹运载发射井装填合法轨道母舰模块（严格拦截生铁等非轨道原生原料，杜绝白嫖入轨启动包！） */
@@ -1157,6 +1125,14 @@ export function visibleMegastructures(game) {
     ? snapshot.view : noWorks;
 }
 
+// 星图、客机和命中都读取联防盾池，而非各塔独立的施工进度。
+export function shieldReadout(game) {
+  if (!hasSimulationAuthority(game)) return visibleMegastructures(game)?.screen;
+  const pd=game.sectFormation?.planetaryDome;
+  if(!pd?.domeCount) return null;
+  return [pd.domeCount,Math.ceil(pd.shield),Math.ceil(pd.maxShield),globalCover(game,pd)?1:0];
+}
+
 function worksPreview(game) {
   const st = game.megastructures;
   const rows = [];
@@ -1178,7 +1154,9 @@ function worksPreview(game) {
       flight ? units(flight.payload) : 0]);
     if (rows.length===64) break;
   }
-  return {live: rows.length && megastructurePowerRatio(game)>0 ? 1 : 0, rows};
+  const screen=shieldReadout(game), fields=fieldSites(game).slice(0,64).map(s=>[s.tx,s.ty]);
+  return {live: rows.length && megastructurePowerRatio(game)>0 ? 1 : 0, rows,
+    ...(screen?{screen}:{}),...(fields.length?{fields}:{})};
 }
 
 function receiveWorksPreview(game, data) {
@@ -1206,14 +1184,18 @@ function receiveWorksPreview(game, data) {
       rocketAnim:flight ? Object.freeze({active:true,timer:(duration-remaining)/100,duration:duration/100}) : null,
     }));
   }
-  const view = Object.freeze({structures:Object.freeze(structures),powerRatio:data.live});
+  const s=data.screen;
+  if(s!==undefined && (!Array.isArray(s)||s.length!==4||!s.every(n=>_isStrictInt(n)&&n>=0&&n<=1000000)||
+    s[1]>s[2]||s[3]>1)) return false;
+  if(!previewFields(game,data.fields)) return false;
+  const view = Object.freeze({structures:Object.freeze(structures),powerRatio:data.live,screen:s?Object.freeze([...s]):null});
   worksByRoom.set(game, {world:game.worlds?.surface,room:game.multiplayer?.roomId,view});
   return true;
 }
 
 registerSyncChannel('planet_works', {
   scope:'world', intervalSec:.75, serializeHost:worksPreview, hydrateGuest:receiveWorksPreview,
-  onHostMigrate:game=>{worksByRoom.delete(game);},
+  onHostMigrate:game=>{worksByRoom.delete(game);clearFields(game);},
 }, {source:'megastructures'});
 
 export function megastructurePowerRatio(game) {
@@ -1255,10 +1237,9 @@ export function updateMegastructures(game, dt) {
     if (mega.kind === 'orbital_railcannon' && hasPower) {
       const maxC = mega.maxCharge || def.maxCharge || 100;
       mega.charge = Math.min(maxC, (mega.charge || 0) + dt * (def.chargePerSec || 12.5) * powerRatio);
-    } else if (mega.kind === 'planetary_dome' && hasPower) {
-      const maxS = mega.maxShieldCharge || def.maxShieldCharge || 1000;
-      const formBoost = game.sectFormation?.active ? 1.35 : 1.0;
-      mega.shieldCharge = Math.min(maxS, (mega.shieldCharge || 0) + dt * (def.shieldRegenPerSec || 36) * powerRatio * formBoost);
+    } else if (mega.kind === 'planetary_dome') {
+      const pd=game.sectFormation?.planetaryDome;
+      if(pd?.maxShield>0) mega.shieldCharge = Math.round((mega.maxShieldCharge || def.maxShieldCharge) * pd.shield / pd.maxShield);
     }
 
     // 3. 光柱视觉倒计时

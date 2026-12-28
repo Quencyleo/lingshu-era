@@ -517,7 +517,7 @@ export const PASTORAL_ITEMS = {
   },
   artisan_aged_wine: {
     name: '百岁窖藏仙酿', icon: '酿', uiIcon: 'food', cat: 'food', artisan: true, price: 240, hunger: 30, hp: 60, sanity: 95, qi: 130, cult: 135,
-    desc: '将果酒或青云灵酒放回酿酒桶，慢慢陈化而成。酒色如琥珀，饮后可增长修为。',
+    desc: '果酒或青云灵酒再入桶陈化。饮后90秒内抵挡一次致命战击，回到25%气血并护身2秒。触发后120秒内不能再饮。',
   },
   artisan_dried_fruit: {
     name: '果干', icon: '干', uiIcon: 'food', cat: 'food', artisan: true, price: 82, hunger: 44, hp: 30, sanity: 28,
@@ -683,7 +683,7 @@ export const PASTORAL_ITEMS = {
   },
   dish_pumpkin_stew: {
     name: '南瓜浓汤', icon: '膳', uiIcon: 'food', cat: 'food', price: 108, hunger: 76, hp: 62, sanity: 40, qi: 45, buffId: 'dish_pumpkin_stew',
-    desc: '把炖软的南瓜压成泥，拌入牛奶小火煮稠。【磐石战意】提高防御和气血上限。',
+    desc: '南瓜加牛奶。恢复62气血、提高防御。气血不高于30%时，至少回复上限的35%并护身2秒（与琼宴共用45秒间隔）。',
   },
   dish_glazed_yam: {
     name: '蜜烤红薯', icon: '膳', uiIcon: 'food', cat: 'food', price: 74, hunger: 62, hp: 38, sanity: 44, buffId: 'dish_glazed_yam',
@@ -711,7 +711,7 @@ export const PASTORAL_ITEMS = {
   },
   dish_lavish_feast: {
     name: '九珍琼宴', icon: '膳', uiIcon: 'food', cat: 'food', price: 360, hunger: 100, hp: 180, sanity: 100, qi: 180, cult: 160, buffId: 'dish_lavish_feast',
-    desc: '虚空星果、羊奶酪、冰鲟和金壳鸡蛋同席。享用后获【九珍仙佑】，强化身法、攻防、气运、耕作与修炼。',
+    desc: '星果、羊奶酪、冰鲟、金壳鸡蛋同席。恢复180气血。气血不高于30%时，至少回复上限的60%并护身2秒（与南瓜浓汤共用45秒间隔）。',
   },
 };
 
@@ -748,7 +748,7 @@ export const PASTORAL_BUILDINGS = {
     id: 'artisan_keg', name: '酿酒桶', cat: 'farming', icon: '桶', uiIcon: 'craft',
     solid: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'keg',
     sizeW: 1, sizeH: 1, hp: 190, cost: { wood: 18, iron: 3, copper: 2 },
-    desc: '鲜果可以酿酒，蔬菜可以榨汁，山茶嫩叶可以制成绿茶。把果酒再放回桶里，还能陈化成百岁窖藏仙酿。',
+    desc: '灵稻酿米酒，鲜果酿果酒。成酒再入桶，可以慢慢陈化。',
   },
   artisan_jar: {
     id: 'artisan_jar', name: '腌制坛', cat: 'farming', icon: '坛', uiIcon: 'craft',
@@ -1215,6 +1215,9 @@ export const SEASONAL_FORAGE_POOL = Object.freeze({
 // 9. 田园仙膳与饮品限时增益表（PASTORAL_DISH_BUFFS）
 // ============================================================================
 export const PASTORAL_DISH_BUFFS = Object.freeze({
+  artisan_aged_wine: {
+    id: 'artisan_aged_wine', name: '窖藏续命·一次', durationSec: 90,
+  },
   dish_fried_egg: {
     id: 'dish_fried_egg', name: '晨起精力', durationSec: 120,
     speedMult: 1.08, farmSpeedMult: 1.10,
@@ -1233,7 +1236,7 @@ export const PASTORAL_DISH_BUFFS = Object.freeze({
   },
   dish_pumpkin_stew: {
     id: 'dish_pumpkin_stew', name: '磐石战意', durationSec: 220,
-    defBonus: 14, maxHpBonus: 35,
+    defBonus: 14, maxHpBonus: 35, rescueHeal: 0.35,
   },
   dish_glazed_yam: {
     id: 'dish_glazed_yam', name: '丰年瑞气', durationSec: 200,
@@ -1261,7 +1264,7 @@ export const PASTORAL_DISH_BUFFS = Object.freeze({
   },
   dish_lavish_feast: {
     id: 'dish_lavish_feast', name: '九珍仙佑', durationSec: 360,
-    speedMult: 1.18, combatDmgMult: 1.20, defBonus: 18, luckBonus: 0.35,
+    speedMult: 1.18, combatDmgMult: 1.20, defBonus: 18, luckBonus: 0.35, rescueHeal: 0.60,
     farmYieldMult: 1.25, qiRegenBonus: 3.5, cultMult: 1.25,
   },
   artisan_coffee: {
@@ -1370,12 +1373,12 @@ export const PASTORAL_RECIPES = [
   {
     id: 'craft_artisan_fruit_wine', name: '手酿·陈酿灵果酒', cat: 'food',
     out: { artisan_fruit_wine: 1 }, in: { sun_melon: 1, violet_grape: 1, coal: 1 },
-    desc: '手工调酿陈酿灵果酒（使用【聚灵酿酒桶】仅需 1 份鲜果即可高倍增值）。',
+    desc: '手工调酿陈酿灵果酒（使用【酿酒桶】仅需 1 份鲜果即可高倍增值）。',
   },
   {
     id: 'craft_artisan_juice', name: '手榨·百草清灵汁', cat: 'food',
     out: { artisan_juice: 1 }, in: { cauliflower_jade: 1, turnip_jade: 1 },
-    desc: '手工榨取百草清灵汁（使用【聚灵酿酒桶】单株时蔬即可自动产出）。',
+    desc: '手工榨取百草清灵汁（使用【酿酒桶】单株时蔬即可自动产出）。',
   },
   {
     id: 'craft_artisan_jam', name: '手熬·琥珀鲜果酱', cat: 'food',
@@ -1430,17 +1433,17 @@ export const PASTORAL_RECIPES = [
   {
     id: 'craft_artisan_green_tea', name: '手泡·青云玉露茶', cat: 'food',
     out: { artisan_green_tea: 1 }, in: { spirit_tea_leaf: 3 },
-    desc: '手工焙泡青云玉露茶（投入【聚灵酿酒桶】仅需 1 份云雾灵茶即可泡成）。',
+    desc: '手工焙泡青云玉露茶（投入【酿酒桶】仅需 1 份云雾灵茶即可泡成）。',
   },
   {
-    id: 'craft_artisan_coffee', name: '手焙·提神灵焙豆浆', cat: 'food',
+    id: 'craft_artisan_coffee', name: '手焙·现磨咖啡', cat: 'food',
     out: { artisan_coffee: 1 }, in: { golden_corn: 2, wild_hazelnut: 1 },
-    desc: '手工焙磨提神灵焙豆浆，饮之显著提速（投入【聚灵酿酒桶】更省料）。',
+    desc: '用烘香的玉米和榛子磨制谷物咖啡。喝下后走得更快。',
   },
   {
     id: 'craft_artisan_aged_wine', name: '手窖·百岁窖藏仙酿', cat: 'food',
     out: { artisan_aged_wine: 1 }, in: { artisan_fruit_wine: 2, spirit_stone: 2 },
-    desc: '以灵石封坛催熟百岁窖藏仙酿（使用【聚灵酿酒桶】慢陈化仅需 1 坛果酒）。',
+    desc: '以灵石封坛催熟百岁窖藏仙酿（使用【酿酒桶】慢陈化仅需 1 坛果酒）。',
   },
   {
     id: 'craft_artisan_dried_fruit', name: '手焙·蜜渍灵果干', cat: 'food',

@@ -1,8 +1,8 @@
 {
   "name": "lingshu-era",
   "productName": "LingShuEra",
-  "version": "6.2.2",
-  "releaseLine": "6.2.2",
+  "version": "6.2.3",
+  "releaseLine": "6.2.3",
   "schemaVersion": 5,
   "cssFiles": [
     "style.css",
@@ -154,6 +154,7 @@
     "scavengeMod.js",
     "sectLives.js",
     "sentries.js",
+    "shieldGrid.js",
     "siegeArt.js",
     "siegeCampaign.js",
     "siegeFront.js",
@@ -199,6 +200,8 @@
     "wonderPuzzles.js",
     "wonderScene.js",
     "wonderWorkshop.js",
+    "workshopFreight.js",
+    "workshopHands.js",
     "world.js",
     "worldDepthAndAi.js"
   ]
