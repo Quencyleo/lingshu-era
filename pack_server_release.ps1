@@ -147,6 +147,7 @@ $ExpectedCoreJsModules = @(
     "kitchenPanel.js",
     "landmarks.js",
     "landscapeArt.js",
+    "lanternStory.js",
     "livingWorld.js",
     "livingWorldSprites.js",
     "llm.js",

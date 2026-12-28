@@ -4196,6 +4196,70 @@ body #bottomHud .field-receipts {
   #hudQuestCompact .trail-line strong {font-size:12px;}
 }
 
+/* 留灯人 · 复用随行札记的位置和卷轴的开关、键盘焦点与暂停规则。 */
+#topLeftHud .lantern-link {
+  border:1px solid #a78d58; background:#473b2e; color:#ffe1a3;
+  font:inherit; font-size:11px; padding:3px 6px; line-height:1.15; border-radius:3px; white-space:nowrap;
+}
+#topLeftHud .lantern-link:hover { background:#715838; }
+#topLeftHud .lantern-ribbon .lantern-quote { color:#abd5cf; font:13px/1.6 var(--font-serif); }
+#topLeftHud .lantern-ribbon strong { display:block; margin:4px 0 2px; font-size:14px; color:#ffdfa6; }
+#topLeftHud .lantern-ribbon .qr-hint { margin-bottom:7px; white-space:normal; max-height:none; }
+#modalBackdrop .scroll-shell:has(.lantern-book) { width:min(790px,95vw); height:auto; }
+#modalBackdrop .scroll-shell:has(.lantern-book) :is(#scrollFolderTabs,#btnModalUiMode,#btnModalCodex,#modalTabs) { display:none; }
+#modalWindow:has(.lantern-book) {
+  width:100%; height:auto; max-height:92vh; border:1px solid #c7a365;
+  box-shadow:inset 0 0 0 3px #152e30,0 12px 48px #080c0ec7;
+}
+#modalWindow:has(.lantern-book) .modal-header { background:#162e33; padding:9px 18px; border-bottom:1px solid #bb995d66; }
+#modalWindow:has(.lantern-book) #modalTitle { color:#ffe2ac; font:700 18px/1.3 var(--font-serif); letter-spacing:.22em; }
+#modalBody:has(> .lantern-book) { padding:0; overflow:auto; background:#14272b; }
+#modalBody .lantern-book {
+  font-size:14px; line-height:1.65; color:#e3e2ce; padding:14px clamp(14px,3vw,32px);
+  background:radial-gradient(ellipse at 8% 42%, #31574c91, transparent 58%),linear-gradient(135deg,#132a2f,#172226);
+}
+.lantern-book :is(header,nav,footer,.lantern-foot,.lantern-buttons) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.lantern-book :is(header,.lantern-foot,footer) { justify-content:space-between; }
+.lantern-book header { color:#a8ccb9; font-size:12px; }
+#modalBody .lantern-book button {
+  cursor:pointer; background:#223c3b; border:1px solid #51736b; color:#cdf2d9;
+  padding:8px 14px; border-radius:3px; font:inherit; font-weight:600; line-height:1.5;
+}
+#modalBody .lantern-book nav button { padding:4px 8px; font-size:12px; }
+.lantern-book nav span { margin-right:5px; opacity:.75; font-family:monospace; }
+#modalBody .lantern-book :is(button[aria-current="step"],.lantern-buttons button:first-of-type) {
+  background:#efce92; color:#30291b; border-color:#ffe1a4;
+}
+#modalBody .lantern-book button:is(:hover,:focus-visible) { border-color:#ffdfa8; outline:1px solid #ffdfa8; outline-offset:2px; }
+.lantern-book section { display:grid; grid-template-columns:144px 1fr; align-items:center; gap:clamp(16px,3vw,32px); margin:16px 0; }
+.lantern-book figure { margin:0; text-align:center; color:#ffe1a3; }
+.lantern-book figure img { box-sizing:content-box; image-rendering:pixelated; display:block; width:128px; height:128px; padding:4px; margin:0 auto 10px; border:1px solid #c3a572; background:#102124; }
+.lantern-book figcaption { font:700 17px/1.5 var(--font-serif); }
+.lantern-book small { display:block; font:12px/1.5 var(--font-sans, sans-serif); opacity:.85; }
+.lantern-book .lantern-lines h3 { margin:0; font:700 23px/1.5 var(--font-serif); color:#ffe0a7; }
+.lantern-book p { margin:9px 0; }
+.lantern-book blockquote { margin:12px 0; padding:9px 12px; background:#0c191d66; border-left:2px solid #d7b574; font:600 16px/1.8 var(--font-serif); color:#fff0cf; }
+.lantern-book footer { padding:14px 0 4px; border-top:1px solid #beaf8161; }
+.lantern-next { flex:1 1 210px; font-size:13px; }
+.lantern-next b { display:block; color:#99e2cd; font-size:14px; }
+.lantern-notes { flex-basis:100%; color:#f0d29d; }
+.lantern-book .lantern-foot { font-size:12px; color:#99aea6; margin-top:10px; }
+#modalBody .lantern-foot button { background:transparent; color:#c4d8cf; border:0; padding:4px 0; }
+@media (max-width:600px), (max-height:580px) {
+  .lantern-book section { grid-template-columns:80px 1fr; gap:10px; margin:10px 0; }
+  .lantern-book figure img { width:64px; height:64px; }
+  .lantern-book .lantern-lines h3 { font-size:18px; }
+  .lantern-book blockquote { font-size:14px; line-height:1.6; }
+  .lantern-book nav span { display:none; }
+  #modalBody .lantern-book nav button { padding:3px 5px; }
+}
+@media (max-width:500px) {
+  .lantern-book section { display:block; }
+  .lantern-book figure { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .lantern-book figure img { margin:0; }
+  body #topLeftHud #questRibbonExpanded:has(.lantern-link:not(.hidden)) { width: min(242px,72vw); max-width:72vw; }
+}
+
 /* 地名随行，发现记录留在日志；保留中央视野供走位与机关预警。 */
 body #hudZoneBadge.town { color: #a1e5d6; }
 body #hudZoneBadge.town > span::before { background: #69d1c0; }

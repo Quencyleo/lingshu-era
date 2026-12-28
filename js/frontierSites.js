@@ -41,6 +41,14 @@ export function siteAt(g,tile) {
   return null;
 }
 
+// The old road can still be followed after a building has been dismantled.
+export function frontierBearing(g,id) {
+  const w=g.worlds?.surface;
+  if (!own(id) || !Number.isInteger(w?.spawnX) || !Number.isInteger(w?.spawnY)) return null;
+  const site=plans[id];
+  return {name:site.name,tx:w.spawnX+site.dx,ty:w.spawnY+site.dy};
+}
+
 export function frontierLocations(g,ctr) {
   const w=g.worlds?.surface;
   const out=[];

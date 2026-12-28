@@ -1,8 +1,8 @@
 {
   "name": "lingshu-era",
   "productName": "LingShuEra",
-  "version": "6.2.0",
-  "releaseLine": "6.2.0",
+  "version": "6.2.1",
+  "releaseLine": "6.2.1",
   "schemaVersion": 5,
   "cssFiles": [
     "style.css",
@@ -106,6 +106,7 @@
     "kitchenPanel.js",
     "landmarks.js",
     "landscapeArt.js",
+    "lanternStory.js",
     "livingWorld.js",
     "livingWorldSprites.js",
     "llm.js",

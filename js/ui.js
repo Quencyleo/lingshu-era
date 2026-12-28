@@ -18,6 +18,7 @@ import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 import * as Portraits from './portraits.js';
 import { cavernFoldTarget } from './world.js';
 import { renderTrail } from './trailJournal.js';
+import { renderLanternRibbon, renderLanternBook, fieldLesson } from './lanternStory.js';
 import * as World from './world.js';
 import * as Realm from './realm.js';
 import * as SpaceBattle from './spacebattle.js';
@@ -3146,6 +3147,7 @@ export class UIManager {
     const skipBtn = document.getElementById('btnSkipTutorial');
     const boxEl = document.getElementById('hudQuestCompact');
     if (!boxEl) return;
+    if (renderLanternRibbon(this,titleEl,boxEl,skipBtn)) return;
 
     if (!g.tutorialDone) {
       const chIdx = Math.min(TUTORIAL_CHAPTERS.length - 1, g.tutorialStep || 0);
@@ -3156,12 +3158,8 @@ export class UIManager {
       skipBtn?.classList.remove('hidden');
 
       let hintText = this._resolveDynamicHint(ch?.hint || '');
-      if (chIdx === 0 && prog.cur < 3) {
-        const seedK = typeof g.getHotbarKeyLabelFor === 'function'
-          ? g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')
-          : '[5]';
-        hintText = `按 ${seedK} 点东南灵田三格播种，再持灵锄浇水。东侧另有补给箱。`;
-      }
+      if (chIdx === 0 && prog.cur < 3 && g.activeLayer === 'surface' && g.worlds?.surface)
+        hintText = fieldLesson(g,true).hint;
 
       const reliefChk = typeof Strategy.canClaimTutorialReliefKit === 'function'
         ? Strategy.canClaimTutorialReliefKit(g)
@@ -3174,7 +3172,7 @@ export class UIManager {
       boxEl._tutorialSig = key;
       boxEl.onclick = null;
       boxEl.innerHTML = `
-        <div class="qr-line" title="${this._esc(this._resolveDynamicHint(ch?.hint || ''))}">
+        <div class="qr-line" title="${this._esc(hintText)}">
           <span class="qr-text">${this._esc(ch?.shortTitle || '启程')}</span>
           <span class="qr-count mono">${prog.cur}/${prog.target}</span>
         </div>
@@ -3677,8 +3675,10 @@ export class UIManager {
 
   openModal(name, tab = null, opts = {}) {
     if (this.game.activeEvent) return;
+    if (name === 'lantern') this._lanternMiss = false;
     if (this.hotkeyOverlayOpen) this.toggleHotkeyOverlay(false);
     const alwaysFree = name === 'inventory'
+      || name === 'lantern'
       || name === 'profile'
       || name === 'codex'
       || name === 'realm'
@@ -3947,6 +3947,9 @@ export class UIManager {
     } else if (name === 'quickload') {
       titleEl.textContent = '快速读档';
       this._renderQuickLoadConfirmBody(bodyEl);
+    } else if (name === 'lantern') {
+      titleEl.textContent = '留灯人';
+      renderLanternBook(this,bodyEl,getPortraitDataUrl);
     } else if (name === 'codex') {
       titleEl.textContent = '万象录';
       const tabs = [

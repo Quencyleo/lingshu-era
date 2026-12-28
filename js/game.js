@@ -95,6 +95,7 @@ import * as SiegeCampaign from './siegeCampaign.js';
 import * as SiegeView from './siegeView.js';
 import * as Armory from './armory.js';
 import { createEventBus, STANDARD_GAME_EVENTS } from './eventBus.js';
+import { listenForLanternStory, startLanternStory } from './lanternStory.js';
 import * as CoreRegistry from './coreRegistry.js';
 import * as SaveMigrator from './saveMigrator.js';
 
@@ -248,6 +249,7 @@ function siegeSpawnSlots(world) {
 export class LingShuGame {
   constructor() {
     this.events = createEventBus({ name: 'LingShuGame' });
+    listenForLanternStory(this);
     CoreRegistry.bindAppearanceCatalog(null, Portraits);
     Ranching.ensureRanchState(this);
     DwarfFortress.ensureFortressState(this);
@@ -1745,6 +1747,7 @@ export class LingShuGame {
     this.eternalFreeEra = false;
     this.ultimateQuest = null;
     this.trailJournal = null;
+    startLanternStory(this);
     this._trailBearing = null;
     this.npcDialogueOpen = false;
     this.unlockedTechs = [];

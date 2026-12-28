@@ -306,7 +306,7 @@ export function sowByDisciple(game, tile, cropId, till = false) {
 }
 const arable=new Set(['grass','rich_loam','jungle_moss','swamp_mud','savanna','desert_sand','red_sandstone',
   'taiga_floor','beach_sand','tundra','mountain','volcanic_ash','cursed','reclaimed_land']);
-const canTill=t=>t && arable.has(t.ground) && !t.tilled && !t.crop && !t.building && !t.buildingPartOf &&
+export const canTill=t=>t && arable.has(t.ground) && !t.tilled && !t.crop && !t.building && !t.buildingPartOf &&
   !t.ruin && !t.rock && !t.resource;
 
 export function tendSoil(game,tile,mode,offsets) {
