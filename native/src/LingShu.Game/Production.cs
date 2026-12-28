@@ -18,6 +18,11 @@ public sealed partial class Valley
             if (c.B == Block.Keg && c.Work > 0)
             {
                 c.Work += Rate[i];
+                if (c.Aging)
+                {
+                    if (c.Work >= AgingCost) { c.Work = 0; c.Count = 1; Effect(i, "仙酿已成"); Message("窖藏已成，空手右键收下。"); }
+                    continue;
+                }
                 if (c.Work >= 360)
                 {
                     c.Work = 0; c.Count = People.Any(p => p.Id == 3) ? 2 : 1;
@@ -69,7 +74,7 @@ public sealed partial class Valley
         if (bot.Cargo == 0)
         {
             bot.Reserved = -1; bot.To = -1;
-            int full = Nearest(Block.Keg, i => Tiles[i].Count > 0 && Free(i), bot.At);
+            int full = Nearest(Block.Keg, i => Tiles[i].Count > 0 && !Tiles[i].Aging && Free(i), bot.At);
             if (full >= 0 && Nearest(Block.Basket, _ => true, full) >= 0) { bot.To = full; bot.Task = "取酒"; }
             else
             {
@@ -100,7 +105,7 @@ public sealed partial class Valley
         {
             case Block.Store when t.Count >= 2: t.Count -= 2; bot.Cargo = -2; break;
             case Block.Keg when bot.Cargo < 0: t.Work = 1; bot.Cargo = 0; bot.Reserved = -1; Effect(u, "自动投米"); break;
-            case Block.Keg when bot.Cargo == 0: bot.Cargo = t.Count; t.Count = 0; break;
+            case Block.Keg when bot.Cargo == 0 && !t.Aging: bot.Cargo = t.Count; t.Count = 0; break;
             case Block.Basket: t.Count += bot.Cargo; Effect(u, "入筐 +" + bot.Cargo); bot.Cargo = 0; break;
         }
         bot.To = -1; bot.Step = 3;

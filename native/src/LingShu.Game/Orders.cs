@@ -21,6 +21,7 @@ public sealed partial class Valley
             return;
         }
         if (Away) { PortCommand(c); return; }
+        if (c.Op is Op.Cook or Op.Eat or Op.Toast) { Supper(c); return; }
         if (c.Op == Op.ReserveWine)
         {
             if (EmergencyWine)
@@ -108,8 +109,16 @@ public sealed partial class Valley
             else
             {
                 if (c.B == Block.Store) Pack[0] += c.Count;
-                if (c.B is Block.Keg or Block.Basket) Pack[5] += c.Count;
-                if (c.B == Block.Keg && c.Work > 0) Pack[0] += 2;
+                if (c.B == Block.Keg && c.Aging)
+                {
+                    if (c.Work > 0) Pack[5]++; else Vintage += c.Count;
+                    c.Aging = false;
+                }
+                else
+                {
+                    if (c.B is Block.Keg or Block.Basket) Pack[5] += c.Count;
+                    if (c.B == Block.Keg && c.Work > 0) Pack[0] += 2;
+                }
                 if (c.B == Block.Farm) Pack[0] += c.Count;
                 var plan = Book.Plans[c.B]; Pack[1] += (plan.Wood + 1) / 2; Pack[2] += plan.Stone / 2;
                 c.B = Block.None; c.Count = c.Work = c.Damage = 0;
@@ -137,6 +146,12 @@ public sealed partial class Valley
         if (item >= 0)
         {
             if (item > 6 || Pack[item] < 1) { Hint("背包中已无此物"); return; }
+            if (c.B == Block.Keg && item == (int)Item.Wine)
+            {
+                if (c.Work != 0 || c.Count != 0) { Hint("空桶才能窖藏"); return; }
+                Pack[5]--; c.Aging = true; c.Work = 1;
+                Effect(i, "封坛"); Hint("窖藏仙酿 · 室内满铺地板需 55 秒，熟后空手自取"); return;
+            }
             if (c.B == Block.Keg && item == 0)
             {
                 if (c.Work != 0 || c.Count != 0) { Hint("桶未空，等酒熟后空手取酒"); return; }
@@ -161,6 +176,11 @@ public sealed partial class Valley
             Hint("稻米可入酒桶或原料仓 · 右键空手操作请先按 Esc"); return;
         }
         if (c.B == Block.Store) { Pack[0] += c.Count; Effect(i, "米 +" + c.Count); c.Count = 0; return; }
+        if (c.B == Block.Keg && c.Aging)
+        {
+            if (c.Count == 0) { Hint("尚在窖藏"); return; }
+            Vintage++; c.Count = 0; c.Aging = false; Message("收得窖藏仙酿，去宗务里的膳房给门人饮用。"); return;
+        }
         if (c.B is Block.Keg or Block.Basket)
         {
             if (c.Count > 0) { Pack[5] += c.Count; Message("收下米酒 ×" + c.Count + "，可向邻国出售。"); Effect(i, "酒 +" + c.Count); c.Count = 0; }

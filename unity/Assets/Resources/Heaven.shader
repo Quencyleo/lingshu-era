@@ -7,6 +7,8 @@ Shader "LingShu/Heaven"
         _Day ("Daylight",Float)=0
         _Arcs ("Solar mirrors",Float)=0
         _Hour ("Valley clock",Float)=0
+        _Ward ("Ward",Float)=0
+        _Impact ("Impact",Float)=0
     }
     SubShader
     {
@@ -21,7 +23,7 @@ Shader "LingShu/Heaven"
             #include "UnityCG.cginc"
             struct Varying {float4 pos:SV_POSITION;float3 ray:TEXCOORD0;};
             sampler2D _Range;
-            float _Night,_Day,_Arcs,_Hour;
+            float _Night,_Day,_Arcs,_Hour,_Ward,_Impact;
             Varying vert(float4 v:POSITION)
             {
                 Varying o; o.pos=UnityObjectToClipPos(v);o.ray=v.xyz;return o;
@@ -106,6 +108,17 @@ Shader "LingShu/Heaven"
                     sky+=float3(.4,.78,1.)*.000022/(dot(spin-anchor,spin-anchor)+.000011);
                     sky+=float3(.78,.91,1.)*exp(-abs(1.-band)*27.)*pow(saturate(cos(theta-phase)),24.);
                     sky+=float3(.98,.7,.28)*exp(-abs(d-.114)*745.)*(.14+.031*_Arcs);
+                }
+                if(_Ward>.5)
+                {
+                    float2 grid=float2(az*cos(h),h)*6.72;
+                    float2 pitch=float2(1.,1.73205);
+                    float2 cell=abs(frac(grid/pitch+.5)-.5)*pitch;
+                    float2 alt=abs(frac(grid/pitch)-.5)*pitch;
+                    cell=dot(cell,cell)<dot(alt,alt)?cell:alt;
+                    float edge=smoothstep(.481,.5,max(cell.x,dot(cell,float2(.5,.866))));
+                    float scan=pow(frac(h*.64-_Time.y*.084),15.);
+                    sky+=float3(.136,.82,.87)*(.027+edge*(.13+.21*scan+.6*_Impact)+scan*.084)*smoothstep(.04,.22,h);
                 }
                 return float4(lerp(sky,unity_FogColor.rgb,saturate((-h-.025)*7)),1);
             }

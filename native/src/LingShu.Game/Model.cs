@@ -12,8 +12,8 @@ public enum Terrain { Grass, Water, Rock, Ore, Tree, Herb }
 public enum Base { Earth, Floor, Deck }
 public enum Ceiling { Auto, Covered, Open }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
-public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision, ReserveWine }
+public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof, Wind, Dome }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, RaiseArc, Outpost, Escort, Provision, ReserveWine, Cook, Eat, Toast }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -54,7 +54,9 @@ public static class Book
         [Block.Fix] = new("修灯", "立即恢复 30 点灯火", 3),
         [Block.Roof] = new("补顶", "沿墙四格可加盖；户外雨棚不算室内"),
         [Block.Skylight] = new("留空", "留出采光天井，格下作物能生长"),
-        [Block.AutoRoof] = new("自动", "按房间封闭情况自动铺顶或揭顶")
+        [Block.AutoRoof] = new("自动", "按房间封闭情况自动铺顶或揭顶"),
+        [Block.Wind] = new("风力机", "每台为两座护盾塔供能", 3, 1),
+        [Block.Dome] = new("护盾塔", "供电后守五格，三塔并网覆盖全境", 3, 2, 1)
     };
     public static int CostTick(this Block b) => b switch { Block.Keg => 360, Block.Farm => 480, Block.Altar => 640, _ => 0 };
     public static bool Relic(this Block b) => b is Block.Sword or Block.Pillar or Block.Ruin;
@@ -67,12 +69,13 @@ public struct Cell
     public Base F;
     public Block B;
     public int Count, Work, Damage;
-    public bool Mark;
+    public bool Mark, Aging;
     public Ceiling Roof;
 }
 public sealed record Person
 {
     public int Id, At, Prev = -1, Step, Dir, Hp = 100, Trust = 70, Level, Target = -1, Work, Cool, Down, Trip, Guard, Study;
+    public int VintageUntil, SoberAt, SafeUntil, MealReady;
     public Block Relic;
     public string Task = "待命", Memory = "初入山谷";
     [JsonIgnore] public string Name => Book.Cast[Id];
@@ -181,7 +184,9 @@ public sealed partial class Valley
 #else
         var v = JsonSerializer.Deserialize<Valley>(json, options) ?? throw new InvalidDataException();
 #endif
-        if (v.Network is null || !v.Network.Valid() || v.ArcPieces is < 0 or > ArcLimit || v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
+        if (v.Vintage < 0 || v.Banquets < 0 || v.Charge < 0 || v.Charge > MaxCharge ||
+          v.Tiles.Any(t => t.Aging && (t.B != Block.Keg || t.Work < 0 || t.Count < 0 || t.Count > 1 || (t.Work > 0) == (t.Count > 0))) ||
+          v.Network is null || !v.Network.Valid() || v.ArcPieces is < 0 or > ArcLimit || v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
           v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
           v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) ||
           v.Tiles.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");

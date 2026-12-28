@@ -49,12 +49,11 @@ namespace LingShu.Field
         readonly Dictionary<string,Material> materials=new Dictionary<string,Material>();
         readonly Dictionary<string,Surface> surfaces=new Dictionary<string,Surface>();
         readonly List<Mesh> transientMeshes=new List<Mesh>();
-        readonly List<Transform> greenery=new List<Transform>();
+        readonly List<Bounds> obstructions=new List<Bounds>();
         readonly List<(int cell,MeshRenderer sprite)> animated=new List<(int,MeshRenderer)>();
         readonly Dictionary<string,MeshRenderer> actors=new Dictionary<string,MeshRenderer>();
         readonly List<string> vanished=new List<string>();
         readonly HashSet<string> present=new HashSet<string>();
-        Mesh upright;
         Transform scenery,ceiling;
         LineRenderer outline;
         Light lampLight;
@@ -93,9 +92,6 @@ namespace LingShu.Field
         void InitArt()
         {
             jade=Resources.Load<Shader>("Jade");
-            var q=new Surface();
-            q.Face(new Vector3(-.5f,0,0),new Vector3(-.5f,1,0),new Vector3(.5f,1,0),new Vector3(.5f,0,0),Ink(0xffffff));
-            upright=q.Bake();
             lampLight=PointLight(transform, Pos3(Home,1.1f),new Color(.5f,1,.94f),4.6f);
             outline=new GameObject("Cell").AddComponent<LineRenderer>();
             outline.positionCount=4;outline.loop=true;outline.widthMultiplier=.046f;
@@ -116,21 +112,13 @@ namespace LingShu.Field
             r.shadowCastingMode=ShadowCastingMode.TwoSided;r.receiveShadows=true;
             return r;
         }
-        MeshRenderer Card(int i,string id,float width,float above=0)
-        {
-            var r=Draw(scenery,id,upright);
-            r.transform.position=Pos3(i,above);
-            var b=Picture(id);
-            r.transform.localScale=new Vector3(width,width*b.height/b.width,width);
-            greenery.Add(r.transform);
-            return r;
-        }
         bool Boundary(int x,int y) => x>=0&&x<W&&y>=0&&y<H&&game.Tiles[Pos(x,y)].B.Boundary();
         void Wall(int i,bool door)
         {
             int x=i%W,y=i/W;
             bool ew=Boundary(x-1,y)||Boundary(x+1,y),ns=Boundary(x,y-1)||Boundary(x,y+1);
             bool vert=ns&&!ew;
+            obstructions.Add(new Bounds(Pos3(i,.92f),new Vector3(vert?.6f:1.12f,1.95f,ns?1.12f:.6f)));
             void Part(float u,float z,float bottom,float w,float d,float height,int color,bool glow=false)
             {
                 var s=Layer(glow?"lamp":"solid");

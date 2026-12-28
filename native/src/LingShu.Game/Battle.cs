@@ -47,6 +47,14 @@ public sealed partial class Valley
             var target = People.Where(p => p.Able && Dist(e.At, p.At) <= 1).OrderBy(p => p.Id == 0 ? 0 : 1).FirstOrDefault();
             if (target != null)
             {
+                if (target.SafeUntil > Tick) { Effect(target.At, "护身"); e.Cool = 10; continue; }
+                if (target.Hp <= attack && target.VintageUntil > Tick)
+                {
+                    target.VintageUntil = 0; target.SoberAt = Tick + 1200;
+                    target.Hp = 25; target.SafeUntil = Tick + 20;
+                    Message("窖藏仙酿救下了" + target.Name + " · 余 25 血，护身两秒");
+                    Effect(target.At, "仙酿续命"); e.Cool = 10; continue;
+                }
                 target.Hp = Math.Max(0, target.Hp - attack); Effect(target.At, "−" + attack, 2, e.At);
                 if (target.Hp == 0 && EmergencyWine)
                 {
@@ -69,7 +77,7 @@ public sealed partial class Valley
             }
             if (next < 0) continue;
             ref Cell cell = ref Tiles[next];
-            if (cell.B is Block.Wall or Block.Tower or Block.Door)
+            if (cell.B is Block.Wall or Block.Tower or Block.Door or Block.Wind or Block.Dome)
             {
                 cell.Damage += attack; Effect(next, "破", 2, e.At); e.Cool = 9;
                 if (cell.Damage >= 38) { cell.B = Block.None; cell.Damage = 0; Rebuild(); }
@@ -101,6 +109,7 @@ public sealed partial class Valley
             if (Clock >= PortTicks) GoHome();
             return;
         }
+        DefenseTick();
         Caravan();
         if (Clock == Dark && Raid) Spawn();
         foreach (var p in People) { PersonTick(p); if (Event != null) break; }

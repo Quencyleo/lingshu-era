@@ -28,7 +28,7 @@ if($p.ExitCode -ne 0 -or $lines -match '^FAIL' -or $lines[-1] -ne 'DONE' -or !($
 if(Select-String -Path $log -Quiet -Pattern '(^|\s)\w+Exception:|Shader error|is not supported on this GPU|MissingReferenceException'){
     throw "Runtime error. Inspect $log"
 }
-foreach($n in 'start','roof','dawn','sky','courier','opened'){
+foreach($n in 'start','roof','dawn','sky','courier','opened','portrait','side','back','roster','craft','earth','banquet','ward','ship','lunar','port','treaty'){
     $file=Get-Item -LiteralPath (Join-Path $folder ($n+'.png'))
     if($file.Length -lt 4096){throw "Bad capture: $n"}
     Get-FileHash -LiteralPath $file.FullName

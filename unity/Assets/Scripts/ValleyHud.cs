@@ -43,6 +43,10 @@ namespace LingShu.Field
         }
         string Objective()
         {
+            if(game.Away)return $"停靠{Ports[game.Local]}，还有 {game.InPortSeconds} 秒。把酒装入船筐，按 G 交货或返航。";
+            if(moorFrom>=0)return "右键新船舵位置移泊，Esc 取消。";
+            if(game.Shipyard)return "归舟已就位。空格开工，G 走商，J 派船去月球，Tab 看宗务。";
+            if(hand==5)return "右键空桶窖藏，或右键门人赠酒。仙酿在宗务膳房饮用。";
             if(game.EmergencyWine)return "已留护命酒。下次致命一击自动保住一人，恢复到 35 血。";
             if(game.Bots.Count>0)return "给仓里存米。机关人会从仓库搬米、投桶、把成酒送入筐。";
             if(game.Pack[5]>0)return "卖一壶凑机关人，留作护命酒，或送同伴换信赖？";
@@ -71,6 +75,7 @@ namespace LingShu.Field
             if(game==null || (photo&&!Blocked))return;
             if(label==null)label=new GUIStyle(GUI.skin.label){font=font,wordWrap=true,richText=false,padding=new RectOffset(1,1,0,0)};
             GUI.matrix=Matrix4x4.Scale(new Vector3(Scale,Scale,1));
+            if(council>=0){Council();return;}
             float w=LogicalWidth,h=LogicalHeight,cx=w/2;
             GUI.enabled=!Blocked;
             Panel(new Rect(24,20,448,64));
@@ -83,11 +88,12 @@ namespace LingShu.Field
             for(int n=0;n<3;n++)if(Tap(new Rect(cx-45+n*61,30,55,36),(1<<n)+"×",game.Pace==(1<<n)))Act(new Cmd(Op.Speed,1<<n));
             float r=w-310;
             Panel(new Rect(r,20,286,144));
-            Type(new Rect(r+17,28,205,36),game.Produced==0?"第一壶米酒":"酒坊与守夜",20,Gold);
+            Type(new Rect(r+17,28,205,36),game.Away?Ports[game.Local]:game.Shipyard?"归舟与母港":game.Produced==0?"第一壶米酒":"酒坊与守夜",20,Gold);
             if(Tap(new Rect(r+218,31,53,29),"F1",false,14))guide=true;
             Type(new Rect(r+16,66,252,62),Objective(),16,Paper);
             Type(new Rect(r+16,127,253,27),$"门人  {game.People.Count}        日冕阵  {game.ArcPieces} / {ArcLimit}",14,Jade);
-            if(game.Pack[5]>0||game.EmergencyWine)
+            FastButtons();
+            if(!game.Away&&(game.Pack[5]>0||game.EmergencyWine))
             {
                 Panel(new Rect(r,172,286,99));
                 if(Tap(new Rect(r+10,183,125,35),$"卖酒  +{game.Price} 钱",false,15,game.CanTrade(0)))Act(new Cmd(Op.Trade,0));
@@ -101,7 +107,7 @@ namespace LingShu.Field
                     int i=prop.tile;
                     var c=game.Tiles[i];
                     if(c.B==Block.Keg && (c.Count>0||c.Work>0||hand==0||game.Produced==0))
-                        Mark(i,c.Count>0?"酒熟了":c.Work>0?$"酿造  {c.Work*100/360}%":"酒桶",Gold,.96f);
+                        Mark(i,c.Aging?(c.Count>0?"仙酿已成":$"窖藏 {c.Work*100/AgingCost}%"):c.Count>0?"酒熟了":c.Work>0?$"酿造  {c.Work*100/360}%":"酒桶",Gold,1.08f);
                     if(c.B==Block.Store && (game.Bots.Count>0 || hand==0))Mark(i,"仓 "+c.Count,Jade,.95f);
                     if(c.B==Block.Basket && (game.Bots.Count>0 || c.Count>0))Mark(i,"酒 "+c.Count,Gold,.95f);
                 }
@@ -121,7 +127,7 @@ namespace LingShu.Field
                 if(Tap(box,"",hand==i))
                 {
                     tool=Block.None;hand=hand==i||game.Pack[i]==0?-1:i;
-                    if(i==5)Show("右键赠给同伴，可增加 14 点信赖。");
+                    if(i==5)Show("右键空桶窖藏；右键赠给同伴，增加 14 点信赖。");
                 }
                 GUI.DrawTexture(new Rect(box.x+8,y+24,44,44),Picture(icons[i]),ScaleMode.ScaleToFit);
                 Type(new Rect(box.x+56,y+16,meter-58,29),Book.Items[i],15,hand==i?Coal:Quiet);
@@ -165,15 +171,16 @@ namespace LingShu.Field
                 }
                 else if(game.Victory!=0)
                 {
-                    Type(new Rect(cx-285,h/2-115,570,60),game.Victory>0?"七夜灯明":"归灯熄灭",30,Gold,true);
+                    Type(new Rect(cx-285,h/2-115,570,60),game.Victory==3?"日冕合拢 · 太阳系称雄":game.Victory==2?"归舟乘风":game.Victory>0?"七夜灯明":"归灯熄灭",30,Gold,true);
                     Type(new Rect(cx-285,h/2-38,570,48),$"酿酒 {game.Produced} 壶   /   售出 {game.Sales} 壶   /   击退 {game.Slain} 敌",18,Paper,true);
-                    if(Tap(new Rect(cx-180,h/2+37,360,48),"再试一局"))Enter(Valley.Start(Atlas.EarthSeed,-1));
+                    if(game.Victory>0 && Tap(new Rect(cx-180,h/2+25,360,45),"继续经营"))Act(new Cmd(Op.Continue));
+                    if(Tap(new Rect(cx-180,h/2+83,360,45),"再试一局")){Enter(Valley.Start(game.Seed,game.Site,game.Mode));HomeView();}
                 }
                 else
                 {
                     Type(new Rect(cx-274,h/2-156,548,48),"归灯谷   /   操作",25,Gold);
                     Type(new Rect(cx-274,h/2-103,548,190),
-                        "左键拿取或选人，右键投料、收获、建造。Esc 空手。\n左键拖动地面，中键拖动旋转、俯仰，滚轮缩放。\n空格启停，1 / 2 / 4 倍速。B 送日冕阵材。\nT 抬头，H 隐藏界面，Home 回家，F8 截图。\nF5 存档，F9 读取。守住七夜，别让归灯熄灭。",17,Paper);
+                        "左键拿取或选人，右键投料、收获、建造。Esc 空手。\n左键拖动地面，中键拖动旋转、俯仰，滚轮缩放。\n空格启停，1 / 2 / 4 倍速。B 送日冕阵材。\nT 抬头，H 隐藏界面，Home 回家，F8 截图。\nTab 宗务，F 近看，C 工造，G 走商，J 星路，M 选址。\nF5 保存，F9 读档，F6 只读导入上一版的本机存档。",17,Paper);
                     if(Tap(new Rect(cx-180,h/2+97,360,50),"回到山谷",true))guide=false;
                 }
             }
