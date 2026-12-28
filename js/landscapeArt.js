@@ -348,3 +348,296 @@ function ruin(kind) {
     }
   });
 }
+
+// 澄光是原地表的一种画法。只读当前帧的角色、日照和已经加载的格子，
+// 不生成地图，不参与模拟随机序列，不向存档或同步包添加字段。
+const bounded = n => Math.min(1, Math.max(0, n));
+const fieldLooks = new WeakMap();
+
+function viewSwitch(doc) {
+  let view = fieldLooks.get(doc);
+  if (view) return view;
+  const host = doc.defaultView;
+  const requested = new URLSearchParams(host.location.search).get('view');
+  view = { enabled: requested === 'light', optedIn: requested === 'light' };
+  fieldLooks.set(doc, view);
+  const btn = doc.createElement('button');
+  btn.id = 'switchFieldLight';
+  btn.type = 'button';
+  btn.className = 'clock-icon-btn';
+  btn.style.cssText = 'font:600 11px system-ui;min-width:21px;padding:0 2px;';
+  btn.textContent = 'F7';
+  const sync = () => {
+    btn.title = view.enabled ? '澄光 · 切回原画 [F7]' : '原画 · 开启澄光 [F7]';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', String(view.enabled));
+    btn.classList.toggle('active', view.enabled);
+    btn.style.color = view.enabled ? '#8cf7d5' : '#c3cbc2';
+    if (view.optedIn && !btn.isConnected) doc.querySelector('#clockPlaque .clock-util-group')?.prepend(btn);
+  };
+  const toggle = () => {
+    view.optedIn = true;
+    view.enabled = !view.enabled;
+    sync();
+  };
+  btn.addEventListener('click', () => { toggle(); btn.blur(); });
+  host.addEventListener('keydown', e => {
+    if (e.code !== 'F7' || e.defaultPrevented || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey ||
+        e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
+    if (!host.game?.running) return;
+    e.preventDefault();
+    if (!e.repeat) toggle();
+  });
+  sync();
+  return view;
+}
+
+// Sprite alpha is kept intact. Only the light, shadow and rim masks are cached.
+// No readback from the game framebuffer and no change to the sprite bank.
+function tintMask(doc, source, mode) {
+  const c = doc.createElement('canvas');
+  const w = c.width = source.width, h = c.height = source.height;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(source, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  if (mode === 'shadow') ctx.fillStyle = '#071d27';
+  else {
+    const light = ctx.createLinearGradient(w * .24, 0, w * .68, h * .86);
+    light.addColorStop(0, mode === 'moon' ? '#85edff' : '#fff5a6');
+    light.addColorStop(.33, mode === 'moon' ? '#508fce80' : '#ffc4705e');
+    light.addColorStop(.62, '#20577109');
+    light.addColorStop(1, '#14304294');
+    ctx.fillStyle = light;
+  }
+  ctx.fillRect(0, 0, w, h);
+  if (mode === 'rim') {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.drawImage(source, 2, 2);
+  }
+  return c;
+}
+
+function makeGleam() {
+  return art(32, 32, s => {
+    face(s, [15,2,18,12,29,15,18,18,15,29,12,18,2,15,12,12], '#efbd62', 1, MAT.NO_OUTLINE);
+    face(s, [15,8,18,14,22,15,17,17,15,24,13,17,7,15,13,13], '#fffac1', 2, MAT.NO_OUTLINE);
+  });
+}
+
+export class FieldLight {
+  constructor(doc) {
+    this.doc = doc;
+    this.view = viewSwitch(doc);
+    this.masks = new WeakMap();
+    this.active = false;
+  }
+
+  begin(g, cam, time, solar, lowFx, reducedFlash) {
+    this.active = Boolean(this.view.enabled && g.running && g.player && g.activeLayer === 'surface');
+    this.field = null;
+    if (!this.active) return;
+    this.lite = lowFx;
+    this.cam = cam;
+    this.time = reducedFlash || lowFx ? 0 : time;
+    const hour = g.timeOfDay ?? 12;
+    this.sun = bounded(Math.min(hour - 5, 19.6 - hour) / 1.7);
+    this.gold = this.sun * bounded((Math.abs(hour - 12) - .35) / 4);
+    this.cloud = g.weather?.rain || g.weather?.snow || g.bloodMoon ? .28 : 1;
+    this.slope = this.sun < .35 ? .35 : solar.dx * .103;
+    this.drop = this.sun < .35 ? .29 : .24 + this.gold * .33;
+    this.gleam ??= makeGleam();
+  }
+
+  // Share the exact same footprint test for the build ghost, construction and finished device.
+  fixture(bank, id, w, h, phase = 0) {
+    if (!this.active) return null;
+    const key = 'light_' + id + '_';
+    const spr = bank[key + phase] || (phase && bank[key + '0']);
+    return spr && spr.drawW === w && spr.drawH === h ? spr : null;
+  }
+
+  mask(s, key) {
+    let masks = this.masks.get(s);
+    if (!masks) { masks = {}; this.masks.set(s, masks); }
+    return masks[key] ??= tintMask(this.doc, s, key);
+  }
+
+  ground(ctx, trees, p) {
+    if (!this.active || this.lite) return;
+    ctx.save();
+    try {
+      ctx.globalAlpha = (.13 + .13 * this.sun) * this.cloud;
+      for (const t of trees) {
+        const spr = t.rSpr, w = spr.drawW || spr.width, h = spr.drawH || spr.height;
+        const x = t.px + 16, y = t.py + 30;
+        const wind = .018 * Math.sin(this.time * 1.45 + t.tx * .64 + t.ty);
+        const shade = this.mask(spr, 'shadow');
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.transform(1, 0, -this.slope + wind, -this.drop, 0, 0);
+        ctx.drawImage(shade, -w / 2, -h, w, h);
+        ctx.restore();
+      }
+      if (p && !p.stealth && !p.downed) {
+        const r = this.sun > .3 ? 76 : 105;
+        const aura = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        aura.addColorStop(0, this.sun > .3 ? '#ffeb94' : '#ffcb78');
+        aura.addColorStop(.42, this.sun > .3 ? '#ffd97762' : '#f2b15e66');
+        aura.addColorStop(1, '#dbb67800');
+        ctx.globalAlpha = .34 - this.sun * .14;
+        ctx.fillStyle = aura;
+        ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      }
+    } finally { ctx.restore(); }
+  }
+
+  // Sparkles stay on actual water tiles and do not alter the ripple timer.
+  ripple(ctx, tx, ty) {
+    if (!this.active || this.lite) return;
+    const phase = (tx * 17 + ty * 131) % 19;
+    const glow = Math.sin(tx * 1.4 + ty * .28 + this.time * 1.7);
+    if (glow < .28) return;
+    ctx.save();
+    ctx.globalAlpha = (.06 + .6 * glow * glow) * this.cloud;
+    ctx.drawImage(this.gleam, tx * 32 + 8 + phase * .5, ty * 32 + 12 - phase * .4, 9, 8);
+    ctx.restore();
+  }
+
+  trees(ctx, x, y, w, h, source, visibility) {
+    if (!this.active || this.lite || visibility < 1) return;
+    const mask = this.mask(source, this.sun < .42 ? 'moon' : 'day');
+    ctx.save();
+    ctx.globalAlpha = (.21 + this.gold * .14 + (1 - this.sun) * .13) * this.cloud;
+    ctx.drawImage(mask, x, y, w, h);
+    ctx.restore();
+  }
+
+  person(ctx, spr, x, y, w, h) {
+    if (!this.active || this.lite || !spr) return;
+    ctx.save();
+    ctx.globalAlpha *= .63;
+    ctx.drawImage(this.mask(spr, 'rim'), x, y, w, h);
+    ctx.restore();
+  }
+
+  // A small interrupted jade ring makes the controlled character distinct from allies.
+  locate(ctx, p, y) {
+    if (!this.active || p.downed || p.stealth) return;
+    ctx.save();
+    ctx.translate(Math.round(p.x * 2) / 2, Math.round(y * 2) / 2);
+    ctx.scale(1, .39);
+    for (let n = 0; n < 3; n++) {
+      const a = n * Math.PI * 2 / 3 + this.time * .28;
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, a, a + 1.82);
+      ctx.strokeStyle = '#123e3dc4'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.strokeStyle = n === 1 ? '#ffda87' : '#8cfbe0'; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Only a tile the regular renderer has seen and the chapter has highlighted can be a suggestion.
+  row(x, y, p) {
+    if (!this.active || !p) return;
+    const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (!this.field || d2 < this.field.d2) this.field = { x, y, d2 };
+  }
+
+  // Work in logical screen pixels. World positions use the renderer's own
+  // snapped transform, including camera shake. Never write a game coordinate.
+  finish(ctx, g, W, H, eff, dx, dy, dpr) {
+    if (!this.active) return;
+    const p = g.player, z = eff / dpr;
+    const X = x => Math.round((x * eff + dx) / dpr);
+    const Y = y => Math.round((y * eff + dy) / dpr);
+    const x = X(p.x), y = Y(p.y);
+    ctx.save();
+    try {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (!this.lite) this.sky(ctx, W, H, x, y, g);
+      if (g.controlMode !== 'rpg' || p.stealth || p.downed || g.ui?.currentModal ||
+          g.activeEvent || g.npcDialogueOpen || g.fishingMini?.active || g.multiplayer?.connected ||
+          g.multiplayer?.roomCode || g.ui?.radialWheelOpen || g.buildMode || g.buildSelection || g.boxSelect) return;
+      const baseline = y - Math.round((p.mountId || p.swordFlight ? 39 : 29) * z) - 14;
+      if (!p.atkCd && !p.actionAnim && !p.hitFlash && !p.chargeTime) {
+        this.tag(ctx, x, baseline, '掌门  ' + String(p.name || '').slice(0, 10), '#fff0b0', true);
+      }
+      if (this.field && !g.tutorialDone && g.tutorialProgress?.id === 'ch1_farm' && !g.mouse?.down) {
+        const f = this.field, u = X(f.x), v = Y(f.y), t = g.tutorialProgress;
+        const seed = g.backpackSlots?.[g.activeHotbar]?.id === 'seed_rice';
+        const k = g.backpackSlots?.findIndex(s => s?.id === 'seed_rice');
+        const label = seed ? '左键播种   ' + t.cur + '/' + t.target :
+          k >= 0 && k < 10 ? '按 ' + ((k + 1) % 10) + ' 选灵稻种' : '这里可以播种';
+        if (u > 77 && u < W - 77 && v > 80 && v < H - 88 && f.d2 > 26 * 26) {
+          const top = Math.round(v - z * 16 - 22 + 2 * Math.sin(this.time * 2));
+          this.tag(ctx, u, top, label, '#ffdc88', false);
+        }
+      }
+    } finally { ctx.restore(); }
+  }
+
+  tag(ctx, x, y, text, color, hero) {
+    ctx.font = (hero ? '600 14px' : '600 13px') + ' "Microsoft YaHei",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const r = Math.ceil(ctx.measureText(text).width / 2) + 10;
+    ctx.beginPath();
+    ctx.moveTo(x-r+5,y-12); ctx.lineTo(x+r-5,y-12); ctx.lineTo(x+r,y-7);
+    ctx.lineTo(x+r,y+6); ctx.lineTo(x+r-5,y+11); ctx.lineTo(x+4,y+11);
+    ctx.lineTo(x,y+15); ctx.lineTo(x-4,y+11); ctx.lineTo(x-r+5,y+11);
+    ctx.lineTo(x-r,y+6); ctx.lineTo(x-r,y-7); ctx.closePath();
+    ctx.fillStyle = hero ? '#0e2929eb' : '#342519e6'; ctx.fill();
+    ctx.strokeStyle = hero ? '#77d4b9dd' : '#ffcf70dd'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = color; ctx.fillText(text, x, y);
+  }
+
+  sky(ctx, W, H, x, y, g) {
+    const night = 1 - this.sun;
+    const near = Math.max(50, Math.min(W, H) * .14);
+    const shade = ctx.createRadialGradient(x, y, near, x, y, Math.max(W,H) * .63);
+    shade.addColorStop(0, '#0b283800');
+    shade.addColorStop(.56, night > .48 ? '#0c1a3a39' : '#14313c15');
+    shade.addColorStop(1, night > .48 ? '#05112b80' : '#12294468');
+    ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+    if (g.bloodMoon || g.weather?.rain || g.weather?.snow) return;
+    const t = this.time;
+    const side = this.slope >= 0 ? 1 : -1;
+    const az = Math.min(W*.54, H*.58) * side;
+    const span = Math.max(W,H);
+    const light = ctx.createRadialGradient(side > 0 ? 0 : W, 0, 4, side > 0 ? 0 : W, 0, span * .95);
+    light.addColorStop(0, night > .5 ? '#498de583' : '#ffd48b9e');
+    light.addColorStop(.58, night > .5 ? '#308bc41a' : '#ffc47224');
+    light.addColorStop(1, '#ffddb700');
+    ctx.globalAlpha = .48 + this.gold * .45;
+    ctx.fillStyle = light; ctx.fillRect(0, 0, W, H);
+    // Parallax sun shafts with a slow drift. No world RNG, framebuffer filters or blurs.
+    const width = Math.max(420, W*.74);
+    const shift = (this.cam.x * .37 - this.cam.y * az / H * .37) % width;
+    const beams = ctx.createLinearGradient(0, 0, 0, H);
+    beams.addColorStop(0, night > .5 ? '#70c6f6' : '#fff3bd');
+    beams.addColorStop(.47, night > .5 ? '#76a8ef6c' : '#fff7cf78');
+    beams.addColorStop(1, '#fff9e100');
+    ctx.fillStyle = beams;
+    for (let j = -2; j < 4; j++) {
+      const anchor = j * width - shift + Math.sin(t*.18 + j) * 23;
+      for (let b = 0; b < 4; b++) {
+        const a = anchor + [0, .11, .19, .47][b] * width;
+        const size = [.083, .022, .16, .05][b] * width;
+        if (a + Math.max(az,0) + size*2 < 0 || a + Math.min(az,0) - size > W) continue;
+        ctx.globalAlpha = (.021 + this.gold * .035 + night * .008) * (b === 2 ? .64 : 1);
+        ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a + size, 0);
+        ctx.lineTo(a + az + size * 1.4, H); ctx.lineTo(a + az - size * .2, H);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    if (night > 0 && !g.player.stealth) {
+      const lamp = ctx.createRadialGradient(x, y-12, 1, x, y-8, 128);
+      lamp.addColorStop(0, '#ffe8a427');
+      lamp.addColorStop(.5, '#ffc67412');
+      lamp.addColorStop(1, '#ffcb8500');
+      ctx.globalAlpha = night;
+      ctx.fillStyle = lamp; ctx.fillRect(x-132,y-145,264,276);
+    }
+    ctx.globalAlpha = 1;
+  }
+}

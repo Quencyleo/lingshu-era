@@ -4,6 +4,7 @@
 
 import { PALETTES, MAT, ramp, makeHdSprite } from './pixelKernel.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { box as plate, rivet, stroke as rail, face as cut } from './pixelCraft.js';
 import { registerMachineArt, drawOutputVent, drawSplitter, drawReceived } from './machineArt.js';
 
 const IRON = ramp('#4d5b6e', { warm: '#cad8e8', cool: '#151a28', contrast: 1.08 });
@@ -147,6 +148,7 @@ function drawStoneArch(s, cx, botY, archW, archH, stonePal = PALETTES.stone, par
 
 export function registerHdBuildingsIndustry(bank) {
   if (!bank || !bank.buildings || typeof document === 'undefined') return;
+  registerWorksView(bank.buildings);
 
   const ST = PALETTES.stone;
   const IK = PALETTES.ink;
@@ -1228,4 +1230,211 @@ export function registerFactoryKineticBehaviors() {
       ctx.fillRect(bx - 0.5, by - 0.5, 1, 1);
     },
   });
+}
+
+// 一格一个生产单元。白瓷漆机壳 / 深色作业面 / 琥珀色活动件 / 青色通电。
+// 统一留出一圈装配缝，成排摆放时也能看清哪一格在加工。
+function registerWorksView(out) {
+  const shell = {hi:'#fcffef',lt:'#e3e8dc',b:'#bbc8c6',md:'#819296',dk:'#475761'};
+  const iron = {hi:'#a4b6bf',lt:'#8095a1',b:'#526573',md:'#394856',dk:'#212d3b'};
+  const ochre = {hi:'#ffe4a0',lt:'#f7c254',b:'#e69835',md:'#995325',dk:'#492f29'};
+  const cyan = {hi:'#dcfff7',lt:'#7de7df',b:'#45bfbf',md:'#236473',dk:'#173f53'};
+  const steel = MAT.METAL;
+  function joint(s,x,y,r,part) {
+    s.disc(x,y,r,r,iron.dk,part,steel);
+    s.disc(x-1,y-1,r-1,r-1,shell.b,part,steel);
+    s.disc(x-1,y-1,r-2,r-2,shell.lt,part,steel);
+    s.disc(x,y,Math.max(1,r-4),Math.max(1,r-4),iron.md,part,steel);
+  }
+  function warning(s,x,y,n) {
+    s.rect(x,y,n*7+3,5,iron.dk,7);
+    for(let i=0;i<n;i++){
+      const a=x+7*i;
+      cut(s,[a+3,y,a+6,y,a+3,y+4,a,y+4],ochre.lt,7,steel);
+    }
+  }
+  function pan(s,f) {
+    for(const x of [6,46]) plate(s,x,52,12,9,iron,1,steel);
+    plate(s,3,10,58,49,iron,2,steel);
+    plate(s,3,6,58,48,shell,3,steel);
+    plate(s,8,9,48,40,iron,4,steel);
+    s.rect(11,12,41,34,'#253541',4);
+    s.rect(13,14,39,32,'#384854',4);
+    for(const x of [6,57])for(const y of [10,48])rivet(s,x,y,iron,5);
+    plate(s,17,51,30,8,iron,5,steel);
+    s.rect(21,53,13,2,iron.dk,6);
+    s.rect(21,53,f>0?4+f*2:2,2,f>0?cyan.lt:iron.lt,6,steel);
+    s.rect(39,53,4,2,f?cyan.hi:ochre.b,6,steel);
+    warning(s,6,52,1);warning(s,48,52,1);
+  }
+  function robot(s,f){
+    pan(s,f);
+    for (const x of [13,45]) {
+      plate(s,x,15,5,29,iron,8,steel);
+      s.rect(x+1,16,1,24,shell.b,8);
+    }
+    for(const y of [23,34])plate(s,20,y,22,4,iron,9,steel);
+    plate(s,23,26,17,10,iron,10,steel);
+    plate(s,27,26,10,8,cyan,11,steel);
+    plate(s,6,33,13,14,iron,12,steel);
+    joint(s,13,39,7,13);
+    const x=[19,18,23,29,21][f],y=[17,15,16,19,17][f];
+    const tip=[34,37,35,31,31][f],end=[23,22,26,28,25][f];
+    function arm(points,part,p){
+      rail(s,points,iron.dk,10,part,steel);
+      rail(s,points,p.md,8,part,steel);
+      rail(s,points,p.b,6,part,steel);
+      rail(s,points.map(v=>v-1),p.lt,3,part,steel);
+    }
+    arm([13,38,x,y],14,ochre);
+    arm([x,y,tip,end],15,shell);
+    joint(s,x,y,6,16);
+    joint(s,tip,end,4,17);
+    rail(s,[tip-3,end+2,tip-5,end+6,tip-1,end+8],ochre.lt,2,18,steel);
+    if(f===3)s.disc(32,34,2,2,cyan.hi,19,MAT.SPARKLE);
+    plate(s,40,4,16,10,shell,20,steel);
+    for(let i=0;i<4;i++)s.rect(43+i*3,6,1,5,iron.md,20);
+  }
+  function lab(s,f){
+    pan(s,f);
+    for(const x of [12,29,46])plate(s,x,7,6,14,iron,8,steel);
+    plate(s,7,3,50,18,shell,9,steel);
+    s.rect(10,6,43,11,cyan.dk,10);
+    for(let i=0;i<12;i++){
+      const h=1+Math.round(5*(.5+.5*Math.sin(i*1.6+f)));
+      s.rect(13+i*2,15-h,1,h,f?cyan.lt:cyan.b,11,steel);
+    }
+    for(let i=0;i<3;i++)s.rect(41,8+i*3,[9,6,8][i],1,cyan.b,11);
+    plate(s,11,21,41,6,shell,12,steel);
+    plate(s,16,31,22,12,shell,13,steel);
+    for(let k=0;k<3;k++)for(let j=0;j<6;j++)s.rect(18+j*3,33+k*3,2,2,iron.b,14);
+    plate(s,40,30,9,12,iron,14,steel);
+    s.disc(44,34,3,3,cyan.b,15,steel);s.px(43,33,cyan.hi,15,steel);
+    plate(s,5,36,9,11,ochre,16,steel);
+    s.rect(7,37,4,4,shell.lt,16);
+  }
+  function drone(s,f){
+    pan(s,f);
+    s.disc(32,28,20,17,iron.dk,8);
+    s.disc(32,28,18,15,f?cyan.b:iron.lt,8);
+    s.disc(32,28,16,13,iron.md,8);
+    for(const a of [0,1,2,3]){
+      const radians=a*Math.PI/2+f*.35;
+      const x=32+Math.round(Math.cos(radians)*18),y=28+Math.round(Math.sin(radians)*15);
+      s.disc(x,y,2,2,shell.hi,9,steel);
+    }
+    for(const i of [-1,1])for(const j of [-1,1]){
+      const x=32+i*10,y=28+j*8;
+      rail(s,[32,28,x,y],shell.b,3,10,steel);
+      joint(s,x,y,5,11);
+    }
+    plate(s,26,20,13,16,shell,12,steel);
+    plate(s,28,22,9,7,cyan,13,steel);
+    s.rect(29,31,6,2,ochre.b,14,steel);
+    warning(s,7,6,2);warning(s,40,6,2);
+  }
+  function kiln(s,f){
+    pan(s,f);
+    for(const x of [10,41]){
+      plate(s,x,4,13,12,iron,8,steel);
+      for(let j=0;j<3;j++)s.rect(x+2,6+j*3,8,1,iron.dk,9);
+    }
+    plate(s,9,16,46,29,iron,10,steel);
+    plate(s,12,14,40,28,shell,11,steel);
+    s.rect(16,19,31,18,'#472d30',12);
+    s.rect(18,21,27,13,f?'#db5124':'#6e4637',12);
+    for(let i=0;i<7;i++){
+      const h=f?5+((i*5+f*3)%7):3;
+      s.rect(19+i*4,34-h,2,h,f?'#ffb032':'#a35b34',13);
+      if(f)s.rect(19+i*4,30,2,4,'#ffe58d',13,MAT.SPARKLE);
+    }
+    warning(s,17,41,4);
+    for(const x of [5,53])for(let i=0;i<3;i++)plate(s,x,20+i*7,6,5,ochre,14,steel);
+  }
+  function drill(s,f){
+    pan(s,f);
+    s.disc(32,37,16,10,iron.dk,8);
+    s.disc(32,38,11,6,'#101e26',8);
+    for(const x of [12,46]){
+      plate(s,x,10,6,33,shell,9,steel);
+      plate(s,x-2,34,10,10,ochre,10,steel);
+    }
+    const d=[0,1,4,7,3][f];
+    cut(s,[24,18+d,40,18+d,35,33+d,31,38+d,27,32+d],iron.lt,11,steel);
+    for(let i=0;i<4;i++)rail(s,[24+i,23+i*3+d,39-i,20+i*3+d],iron.dk,2,12,steel);
+    plate(s,14,6+d,36,15,iron,13,steel);
+    plate(s,21,4+d,22,15,ochre,14,steel);
+    for(let x=24;x<39;x+=4)s.rect(x,7+d,2,8,iron.md,14);
+    warning(s,19,46,3);
+  }
+  // 核心和炉膛共用检修底盘，轮廓不同：环形磁阱 / 横向电极和两侧感应线圈。
+  function torus(s,f){
+    pan(s,f);
+    for(const x of [7,46])for(const y of [7,38]){
+      plate(s,x,y,11,12,shell,8,steel);
+      rivet(s,x+5,y+5,iron,9);
+    }
+    for(const [r,p] of [[24,iron.dk],[22,iron.b],[21,shell.lt],[18,shell.md],[17,iron.dk],[15,f?cyan.b:iron.b],[13,cyan.dk]])
+      s.disc(32,28,r,r-2,p,10,steel);
+    for(let j=0;j<8;j++){
+      const a=j*Math.PI/4, x=32+Math.round(19*Math.cos(a)),y=28+Math.round(17*Math.sin(a));
+      const lateral=(j&2)===0;
+      plate(s,x-3,y-3,lateral?8:7,lateral?7:8,j%2?iron:shell,11,steel);
+      s.rect(x-1,y-1,3,2,j%2?ochre.lt:iron.b,12,steel);
+      const b=a+f*Math.PI/16;
+      if(f)s.disc(32+Math.round(14*Math.cos(b)),28+Math.round(12*Math.sin(b)),1,1,cyan.hi,12);
+    }
+    s.disc(32,28,10,10,iron.dk,13);
+    s.disc(32,27,9,9,f?'#198cb5':iron.b,14);
+    s.disc(31,26,8,8,f?'#3ccbe2':iron.lt,14);
+    s.disc(30,25,6,6,f?'#8bf5ff':shell.b,14);
+    s.disc(29,24,4,3,f?cyan.hi:shell.lt,14);
+    s.rect(26,21,4,2,shell.hi,14,MAT.SPARKLE);
+    warning(s,5,4,2);warning(s,42,4,2);
+  }
+  function induction(s,f,hot=false){
+    const p=hot?ochre:cyan;
+    pan(s,f);
+    plate(s,6,5,52,13,shell,8,steel);
+    for(const x of [10,43]){
+      plate(s,x,4,11,45,iron,9,steel);
+      for(let j=0;j<5;j++){
+        plate(s,x-1,12+j*6,13,6,ochre,10,steel);
+        s.rect(x+2,13+j*6,3,2,ochre.hi,10);
+      }
+    }
+    plate(s,21,5,22,44,iron,11,steel);
+    s.rect(24,12,16,29,iron.dk,11);
+    for(const y of [8,36]){
+      plate(s,22,y,20,11,shell,12,steel);
+      for(let j=0;j<4;j++)s.rect(25+j*4,y+1,2,6,iron.md,12);
+    }
+    for(const y of [17,34])s.rect(26,y,12,3,p.b,13,steel);
+    s.rect(26,20,12,14,hot?'#7d3925':cyan.dk,14);
+    for(let i=0;i<6;i++){
+      const d=(f?Math.round(2*Math.cos(i*1.3+f*1.57)):0);
+      s.rect(26+2*i,24+d,2,6,f?p.lt:p.md,14);
+      if(f)s.rect(26+2*i,26+d,2,2,p.hi,14,MAT.SPARKLE);
+    }
+    warning(s,20,4,3);
+    for(const x of [9,48])plate(s,x,43,7,6,shell,15,steel);
+  }
+  function solar(s){
+    plate(s,9,38,46,23,iron,1,steel);
+    plate(s,4,7,56,46,shell,2,steel);
+    for(let i=0;i<3;i++)for(let j=0;j<4;j++){
+      const x=7+j*13,y=10+i*13;
+      s.rect(x,y,12,12,'#193955',3);
+      s.rect(x,y,11,11,j<2?'#3264a2':'#295284',3);
+      for(let k=1;k<11;k+=3)s.rect(x,y+k,11,1,'#4984bc',3);
+      s.rect(x+4,y,1,11,'#77acc4',3);s.rect(x+5,y,1,11,'#517fa8',3);
+    }
+    plate(s,24,51,16,7,iron,4,steel);s.rect(27,53,8,1,cyan.lt,5);
+  }
+  for(const [id,paint] of Object.entries({
+    assembler:robot, hi_tech_research_bench:lab, drone_hub:drone, furnace:kiln, drill, solar_bagua:solar,
+    spirit_reactor:torus, resonance_furnace:induction, resonance_furnace_overclock:(s,f)=>induction(s,f,true)
+  })){
+    for(let f=0;f<=(paint===solar?0:4);f++)out['light_'+id+'_'+f]=mkBuilding(64,64,s=>paint(s,f));
+  }
 }

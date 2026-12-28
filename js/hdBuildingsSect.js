@@ -6,6 +6,7 @@
 //   4. 严格自发光预算：全文件仅 spirit_lamp、wonder_taiji、wonder_stargate 三座建筑启用稀疏 MAT.EMISSIVE
 
 import { registerTramArt } from './tramArt.js';
+import { box as joinery, stroke as brush, face as panel, gem as inlay } from './pixelCraft.js';
 import { registerCourtyardArt } from './courtyardArt.js';
 import { PALETTES, MAT, ramp, makeHdSprite } from './pixelKernel.js';
 
@@ -236,6 +237,7 @@ function crownSongRidge(s, x, y, w, roofH, ridgePal, partRidge) {
 export function registerHdBuildingsSect(bank) {
   if (!bank || !bank.buildings || typeof document === 'undefined') return;
   const B = bank.buildings;
+  registerScholarsCourt(B);
 
   // 清理旧版 1x 子帧残留，确保 getBuildingSprite(id, frame) 直通新版 2x Hi-Bit 资产
   delete B.spirit_lamp_0;
@@ -1854,4 +1856,242 @@ export function registerHdBuildingsSect(bank) {
     });
   }
   B.spirit_arena = B.spirit_arena_0;
+}
+
+// 修行器具：案是案，鼎是鼎。以榫接、压边、金属耳和瓷釉区别器物，
+// 只在丹坊的北边保留一排出檐，不用一座屋顶盖住整个工作面。
+function registerScholarsCourt(out) {
+  const wood={hi:'#f4b66c',lt:'#ce8254',b:'#97492c',md:'#682f22',dk:'#381f20'};
+  const blue={hi:'#b4e4d1',lt:'#68b4a2',b:'#377a73',md:'#22535a',dk:'#192f3a'};
+  const brass={hi:'#ffdf94',lt:'#ecb863',b:'#b17337',md:'#72422c',dk:'#452b26'};
+  const pale={hi:'#fff8cf',lt:'#f7e6bd',b:'#d7cca5',md:'#91836e',dk:'#4d4541'};
+  const red={hi:'#ffad6b',lt:'#ea6638',b:'#bf352b',md:'#892635',dk:'#411823'};
+  const jade={hi:'#e8fff3',lt:'#91ffda',b:'#45bd9c',md:'#257573',dk:'#17404a'};
+  function taper(s,c,y,w,h,p,part){
+    const l=c-w,r=c+w;
+    panel(s,[l+2,y,r-2,y,r,y+h-1,l,y+h-1],p.md,part);
+    s.rect(l+3,y,2*w-6,h-2,p.b,part);
+    s.rect(l+3,y,2*w-6,2,p.lt,part);
+    s.rect(l+3,y,2,h-3,p.hi,part);
+  }
+  function eaves(s,x,y,w,h) {
+    for(let i=0;i<w;i++){
+      const edge=Math.abs(2*i/(w-1)-1);
+      const top=y+Math.round(4*(1-edge**4));
+      const height=h-Math.round(4*edge**4);
+      s.rect(x+i,top,1,height,[blue.md,blue.b,blue.b,blue.lt,blue.b,blue.dk][i%6],22);
+      s.rect(x+i,top+height,1,2,brass.lt,23,LOCK_METAL);
+      s.rect(x+i,top+height+2,1,2,wood.dk,23);
+    }
+    crownSongRidge(s,x+2,y+3,w-4,h,brass,24);
+  }
+  function urn(s,c,y,p,k) {
+    s.disc(c,y+5,5,2,wood.dk,k);
+    s.disc(c,y,5,6,p.md,k+1);
+    s.disc(c-1,y-1,4,5,p.b,k+1);
+    s.disc(c-2,y-2,2,3,p.lt,k+1);
+    s.rect(c-3,y-7,7,3,p.dk,k+2);s.rect(c-3,y-7,6,1,p.hi,k+2);
+    s.rect(c-1,y-6,2,2,red.lt,k+2);
+  }
+  function lamp(s,x,y,k){
+    s.rect(x-1,y-9,2,22,brass.md,k);
+    s.disc(x,y,6,7,red.md,k);
+    s.disc(x-1,y-1,5,6,red.b,k+1);
+    s.disc(x-1,y,3,6,red.lt,k+1);
+    s.rect(x-2,y-5,2,9,'#ffe28a',k+1,MAT.SPARKLE);
+    s.rect(x-3,y-7,6,2,brass.lt,k+2);s.rect(x-3,y+6,6,2,brass.b,k+2);
+    s.rect(x-1,y+9,3,5,red.b,k+2);
+  }
+  function desk(s) {
+    for(const x of [6,50]){
+      joinery(s,x,25,8,36,wood,1);
+      joinery(s,x-1,54,10,5,brass,2,LOCK_METAL);
+    }
+    joinery(s,4,14,56,37,wood,3);
+    s.rect(7,16,50,29,'#ab5b37',3);
+    for(let i=0;i<4;i++)s.rect(7,19+i*7,49,1,'#874129',3);
+    for(const x of [5,48]){
+      brush(s,[x,44,x,39,x+8,39,x+8,42,x+4,42],brass.lt,1,4,LOCK_METAL);
+      s.rect(x,47,9,1,brass.b,5);
+    }
+    // 青瓷笔筒，中间的绢轴，右侧端砚和朱印。
+    s.rect(18,20,21,18,pale.lt,6);
+    for(const x of [15,38]){
+      s.rect(x+1,16,2,27,brass.dk,7);
+      s.rect(x,18,4,23,pale.b,8);s.rect(x,18,2,21,pale.hi,8);
+    }
+    for(let j=0;j<4;j++){
+      const x=34-4*j;
+      s.rect(x,23,1,5+j,IK.b,9);s.rect(x,31,1,3-j,wood.md,9);
+    }
+    s.rect(22,32,3,3,red.b,9);
+    joinery(s,45,30,10,9,IK,10);
+    s.disc(49,34,3,2,'#111e26',11);
+    brush(s,[42,37,53,23],brass.lt,2,12);
+    for(const j of [-1,0,1])brush(s,[10,20,10+j*4,6+j],j?brass.lt:pale.hi,2,12);
+    urn(s,10,22,blue,13);
+    for(let i=0;i<3;i++){
+      joinery(s,39+i,17-i*4,17,7,i===1?red:blue,16+i);
+      s.rect(41+i,19-i*4,9,2,pale.lt,16+i);
+    }
+  }
+  function burner(s,c,y){
+    for(const d of [-1,1]){
+      const x=c+d*12;
+      brush(s,[x,y+6,x+d*2,y+19,x+d*4,y+20],brass.md,5,6);
+      brush(s,[x-1,y+8,x+d*2-1,y+19],brass.lt,2,6,LOCK_METAL);
+      brush(s,[x,y-5,c+d*23,y-14,c+d*24,y-3,c+d*16,y+4],brass.dk,6,7);
+      brush(s,[x,y-6,c+d*23,y-15,c+d*24,y-4,c+d*16,y+3],brass.lt,3,7,LOCK_METAL);
+    }
+    s.disc(c,y,19,15,brass.dk,8);
+    s.disc(c-1,y-1,18,14,blue.md,8);
+    s.disc(c-3,y-3,16,12,blue.b,8);
+    s.disc(c-10,y-5,5,6,blue.lt,8);
+    for(let i=-16;i<=16;i++){
+      const bend=Math.round(4-i*i/67);
+      s.rect(c+i,y+bend+3,1,2,brass.b,9,LOCK_METAL);
+      s.rect(c+i,y+bend-6,1,2,brass.lt,9,LOCK_METAL);
+    }
+    for(let i=-2;i<=2;i++){
+      const x=c+i*6,cy=y+2-Math.abs(i);
+      brush(s,[x-3,cy,x,cy+3,x+3,cy],brass.lt,1,10);
+    }
+    inlay(s,c,y+2,4,jade,12,false);
+    s.disc(c,y-9,19,6,brass.b,13,LOCK_METAL);
+    s.disc(c,y-11,18,5,brass.lt,13,LOCK_METAL);
+    s.disc(c,y-12,15,4,brass.dk,14);
+    s.disc(c,y-12,12,3,'#f98b32',14);s.disc(c-2,y-13,7,2,'#ffdd73',14,MAT.SPARKLE);
+    s.disc(c,y-17,13,5,blue.dk,15);
+    s.disc(c-1,y-18,12,5,blue.b,15);
+    s.disc(c-4,y-19,7,3,blue.lt,15);
+    s.disc(c,y-23,6,2,brass.lt,16,LOCK_METAL);
+    inlay(s,c,y-26,4,jade,17,false);
+  }
+  function stove(s){
+    fillOctagonFlat(s,5,35,54,26,7,ST,1);
+    fillOctagonFlat(s,6,33,52,23,7,DARK_WOOD,2);
+    s.disc(32,46,21,8,wood.dk,3);
+    s.disc(32,49,10,5,red.lt,4);
+    s.disc(32,48,6,4,'#ffe68c',4,MAT.SPARKLE);
+    burner(s,32,35);
+  }
+  function monument(s){
+    fillOctagonFlat(s,8,41,48,20,6,ST,1);
+    fillOctagonFlat(s,12,38,40,16,4,ROOF_TEAL,2);
+    taper(s,32,28,13,20,ST,3);
+    joinery(s,21,10,22,31,wood,6);
+    joinery(s,24,13,16,29,brass,7,LOCK_METAL);
+    s.rect(26,15,11,25,blue.dk,8);
+    brush(s,[31,18,28,25,31,34,35,25,31,18],jade.b,2,9);
+    inlay(s,31,25,4,jade,10,false);
+    for(const x of [14,49])lamp(s,x,27,11);
+    eaves(s,6,4,52,11);
+  }
+  // 立于阵眼的抱鼓石柱。莲瓣托起一枚玉璧，内圈的符点随供能状态亮起。
+  function ward(s,f){
+    const p=f?jade:blue;
+    fillOctagonFlat(s,8,43,48,18,6,ST,1);
+    fillOctagonFlat(s,10,40,44,14,6,ROOF_TEAL,2);
+    fillOctagonFlat(s,14,38,36,12,4,BZ,3,LOCK_METAL);
+    s.disc(32,42,14,6,wood.dk,4);
+    taper(s,32,24,9,22,blue,5);
+    for(const x of [22,39])joinery(s,x,24,4,20,brass,6,LOCK_METAL);
+    for(let d of [-1,1]){
+      panel(s,[32,44,32+d*18,33,32+d*15,42,32+d*10,47,32,47],blue.lt,7);
+      brush(s,[32+d*16,35,32+d*10,44,32,46],brass.lt,2,8,LOCK_METAL);
+    }
+    for(const [r,color] of [[16,brass.dk],[15,brass.lt],[14,blue.dk],[12,blue.lt],[10,blue.b],[8,brass.lt],[7,blue.dk]])
+      s.disc(32,20,r,r,color,9);
+    for(let j=0;j<8;j++){
+      const a=j*Math.PI/4,x=32+Math.round(11*Math.cos(a)),y=20+Math.round(11*Math.sin(a));
+      s.disc(x,y,1,2,f&&j%4===f-1?p.hi:p.lt,10);
+    }
+    inlay(s,32,20,5,p,11,false);
+    inlay(s,32,42,3,p,12,false);
+    for(const x of [15,49]){
+      s.rect(x-1,19,2,9,brass.lt,13,LOCK_METAL);
+      s.disc(x,28,2,2,brass.hi,13);
+      s.rect(x-1,30,3,5,red.b,13);
+    }
+  }
+  function gallery(s) {
+    joinery(s,7,34,114,88,ST,1);
+    for(let j=0;j<4;j++)for(let i=0;i<5;i++)
+      joinery(s,10+i*22,40+j*19,21,18,(i+j)%2?wood:TM,2);
+    joinery(s,13,17,102,27,wood,4);
+    for(let x=17;x<111;x+=14) {
+      s.rect(x,22,11,18,'#f6cd85',5);
+      for(const j of [2,7])s.rect(x+j,21,1,19,wood.md,5);
+      s.rect(x,28,11,1,wood.md,5);
+    }
+    for(const x of [11,92]){
+      joinery(s,x,43,25,56,wood,6);
+      for(let i=0;i<2;i++)for(let j=0;j<4;j++){
+        joinery(s,x+2+11*i,47+j*11,10,10,TM,7);
+        s.rect(x+5+11*i,51+j*11,4,2,brass.lt,8,LOCK_METAL);
+      }
+      urn(s,x+6,46,pale,10);urn(s,x+18,45,blue,10);
+    }
+    joinery(s,38,47,52,66,red,4);
+    joinery(s,41,50,46,60,brass,5);
+    s.rect(43,52,41,55,red.md,5);
+    s.disc(64,81,25,19,wood.dk,6);s.disc(64,79,23,17,brass.b,6);s.disc(64,78,21,16,blue.md,6);
+    burner(s,64,68);
+    for(const x of [13,103]){
+      taper(s,x+5,79,5,32,wood,17);joinery(s,x-1,100,13,12,ST,18);
+      lamp(s,x+5,84,19);
+    }
+    eaves(s,5,5,118,17);
+    joinery(s,48,23,32,13,brass,25,LOCK_METAL);
+    s.rect(50,25,27,8,blue.dk,26);
+    for(const x of [56,64,72])inlay(s,x,29,2,brass,27,false);
+    for(let j=0;j<3;j++)joinery(s,41-j*2,111+j*5,46+j*4,5,ST,28);
+    for(const x of [26,101])lamp(s,x,29,29);
+  }
+  function court(s){
+    fillOctagonFlat(s,6,11,180,178,43,ST,1);
+    fillOctagonFlat(s,6,6,180,176,43,ROOF_TEAL,2);
+    fillOctagonFlat(s,10,10,172,168,41,BZ,3,LOCK_METAL);
+    fillOctagonFlat(s,12,12,168,164,40,ST,4);
+    for(let k=0;k<8;k++){
+      const a=k*Math.PI/4,dx=Math.cos(a),dy=Math.sin(a);
+      brush(s,[96+dx*56,95+dy*56,96+dx*85,95+dy*82].map(Math.round),ST.dk,2,4);
+    }
+    for(const [r,c] of [[76,blue.dk],[73,brass.lt],[71,blue.md],[51,brass.b],[49,blue.dk],[44,brass.lt],[42,blue.b],[38,ST.dk]])
+      s.disc(96,94,r,r-2,c,5,LOCK_METAL);
+    // 乾、巽、坎、艮、坤、震、离、兑；分爻只在该爻正中断开。
+    const signs=[7,6,2,4,0,1,5,3];
+    for(let k=0;k<8;k++){
+      const a=k*Math.PI/4-Math.PI/2,dx=Math.cos(a),dy=Math.sin(a);
+      const pt=(r,u)=>[Math.round(96+r*dx-u*dy),Math.round(94+(r-1)*dy+u*dx)];
+      for(let j=0;j<3;j++){
+        const r=55+j*5;
+        const segments=(signs[k]&(1<<j))?[[-11,11]]:[[-11,-3],[3,11]];
+        for(const [u,v] of segments)brush(s,[...pt(r,u),...pt(r,v)],'#fed98f',3,6,LOCK_METAL);
+      }
+      inlay(s,...pt(46,0),3,jade,7,false);
+    }
+    s.disc(96,94,35,35,'#192e37',8);
+    for(let dy=-34;dy<=34;dy++){
+      const len=Math.floor(Math.sqrt(35*35-dy*dy));
+      s.rect(96-len,94+dy,len+1,1,'#ebdeb9',8);
+    }
+    s.disc(96,77,17,17,'#ebdeb9',8);s.disc(96,111,17,17,'#192e37',8);
+    s.disc(96,77,6,6,'#192e37',9);s.disc(96,111,6,6,'#ebdeb9',9);
+    for(const x of [30,162])for(const y of [30,158]){
+      fillOctagonFlat(s,x-13,y-7,26,21,5,ST,10);
+      taper(s,x,y-13,9,17,wood,11);
+      lamp(s,x,y-15,12);
+      eaves(s,x-13,y-26,26,6);
+    }
+    for(let j=0;j<3;j++)joinery(s,72-j*3,175+j*5,48+j*6,4,ST,16);
+  }
+  for(const [id,w,fn] of [['research_bench',64,desk],['alchemy_stove',64,stove],['array_pillar',64,monument],['alchemy_hall',128,gallery],['spirit_arena',192,court]]){
+    const sprite=out['light_'+id+'_0']=mkBld(w,w,fn);
+    if(id==='alchemy_hall')sprite.lamplights=[[26,29],[101,29],[18,84],[108,84]];
+    if(id==='array_pillar')sprite.lamplights=[[14,27],[49,27]];
+  }
+  for(let f=0;f<=4;f++){
+    out['light_spirit_pillar_'+f]=mkBld(64,64,s=>ward(s,f));
+  }
 }

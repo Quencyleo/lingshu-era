@@ -21,7 +21,7 @@ import { drawBearing } from './fieldAtlas.js';
 import { megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
 import { drawBelt, finishBelts, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
-import { treeSprite } from './landscapeArt.js';
+import { treeSprite, FieldLight } from './landscapeArt.js';
 import { isOldTree, cupState, undergrowth } from './forestry.js';
 import { districtPaving } from './districtArt.js';
 import { groundPattern } from './meadowArt.js';
@@ -1499,6 +1499,13 @@ export class PixelRenderer {
     const ruinBuildings = [];
     const p = game.player || null;
     const sunShadow = getSunShadowVec(game);
+    // Optional presentation is deliberately local to this canvas. No second world or input mode.
+    if (this._fieldLight === undefined && game.running && this.canvas?.ownerDocument?.defaultView) {
+      try { this._fieldLight = new FieldLight(this.canvas.ownerDocument); }
+      catch (err) { this._fieldLight = null; console.warn('[澄光] 原画回退', err); }
+    }
+    this._fieldLight?.begin(game, cam, elapsed, sunShadow, lowFx, reducedFlash);
+    const lit = this._fieldLight?.active ? this._fieldLight : null;
     const edges = this.sprites.terrainEdges || {};
     const aoSprites = this.sprites.ao || {};
     const passVis = game.activeLayer === 'surface' ? this._getPassVisuals(world) : null;
@@ -1640,6 +1647,7 @@ export class PixelRenderer {
         if (tx < minTx || tx > maxTx || ty < minTy || ty > maxTy) continue;
         const px = tx * TILE_SIZE, py = ty * TILE_SIZE;
         if (at.ground === 'water') {
+          lit?.ripple(ctx, tx, ty);
           if (!lowFx) {
             const waveSh = Math.sin(elapsed * 2.1 + tx * 0.9 + ty * 1.3);
             if (waveSh > 0.62 && posMod(tx * 7 + ty * 11, 4) === 0) {
@@ -1874,6 +1882,7 @@ export class PixelRenderer {
           const sx0 = world.spawnX ?? 44;
           const sy0 = world.spawnY ?? 44;
           if (tx >= sx0 - 1 && tx <= sx0 + 5 && ty >= sy0 && ty <= sy0 + 6) {
+            if (tile.watered && !tile.building && !tile.resource) lit?.row(px+16, py+16, p);
             const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + tx * 0.7 + ty * 0.9);
             ctx.save();
             ctx.fillStyle = gPulse > 0.5 ? 'rgba(250, 204, 21, 0.22)' : 'rgba(250, 204, 21, 0.13)';
@@ -2268,9 +2277,10 @@ export class PixelRenderer {
 
           if (isBlueprint) {
             // 门人自动施工蓝图：支持 1×1 与 2×2 / 3×2 / 3×3 真多格建筑完整占地虚影 + 蓝金虚线围栏 + 实时施工进度条
-            const bpSpr = b.id === 'belt'
+            const planned = !world.operation && !b.hostile && !b.townOwned && lit?.fixture(this.sprites.buildings, b.id, fpW, fpH);
+            const bpSpr = planned || (b.id === 'belt'
               ? (this.sprites.buildings[`belt_${b.dir ?? 1}_0`] || this.sprites.buildings.belt_1_0)
-              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(b.id, 0, bDef?.cat === 'wonder') : this.sprites.buildings[b.id]);
+              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(b.id, 0, bDef?.cat === 'wonder') : this.sprites.buildings[b.id]));
             const isLegacy1x1Palace = (b.id === 'sect_palace' || b.id === 'palace') && !isMultiTile;
             const bw = bpSpr?.drawW || (isMultiTile ? (bpSpr ? bpSpr.width : fpW) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE)));
             const bh = bpSpr?.drawH || (isMultiTile ? (bpSpr ? bpSpr.height : fpH) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE)));
@@ -2464,6 +2474,20 @@ export class PixelRenderer {
 
             // 太初宗门大殿：登座统筹时的璀璨宗主金辉光环（兼容 3×3 真多格与老存档 1×1！）
             if (world.operation) bSpr = siegeDefenseSprite(world,tile,this.sprites) || bSpr;
+            // Only replace the drawing. Keep the original for towns, enemies, older
+            // footprints or absent art. Working frames follow the existing power/job flags.
+            if (lit && bSpr && !world.operation && !b.hostile && !b.townOwned) {
+              const resonant = b.id === 'resonance_furnace';
+              const hot = resonant && (b.mode === 'overclock' || b.overclocked || b.furnaceMode === 'overclock');
+              const busy = !b.dormant && b.opStatus !== 'no_power' && (inProduction ||
+                (resonant && machineWorking(b, poweredIndustry, tile)) ||
+                (b.id === 'spirit_reactor' && b.hp > 0) ||
+                (b.id === 'spirit_pillar' && poweredOn && b.hp > 0) ||
+                (b.id === 'drone_hub' && poweredOn) ||
+                (b.id === 'hi_tech_research_bench' && poweredOn && game.research?.activeTechId));
+              const phase = !busy ? 0 : lowFx || reducedFlash ? 1 : 1 + (Math.floor(clock * 6) & 3);
+              bSpr = lit.fixture(this.sprites.buildings, hot ? 'resonance_furnace_overclock' : b.id, fpW, fpH, phase) || bSpr;
+            }
             const isPalace = b.id === 'sect_palace' || b.id === 'palace';
             const isLegacy1x1Palace = isPalace && !isMultiTile;
             const seatedHere = isPalace && !!game.player?.seatedAtPalace;
@@ -3088,7 +3112,9 @@ export class PixelRenderer {
 
     // 1.5 灵能电网动态能量连线（物流图层关闭时由基础电网层绘制，开启时由 logisticsOverlay 统一接管防重绘！）
     const logisticsOverlayOn = game.activeLayer === 'surface' && isLogisticsOverlayActive(game);
-    if (game.activeLayer === 'surface' && !logisticsOverlayOn) {
+    // 走动时给工作台让出视野。建造、统筹、物流检视仍显示线路，停机诊断徽记始终保留。
+    const walking = lit && game.controlMode === 'rpg' && !game.buildSelection && !game.buildMode && !world.operation;
+    if (game.activeLayer === 'surface' && !logisticsOverlayOn && !walking) {
       this._renderPowerLines(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, powerRatio);
     }
 
@@ -3366,6 +3392,7 @@ export class PixelRenderer {
 
     drawables.sort((a, b) => a.y - b.y);
 
+    lit?.ground(ctx, yTallProps, p);
     if (game.hillSigils?.target) drawHills(ctx,game,this.sprites);
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
@@ -3535,9 +3562,10 @@ export class PixelRenderer {
 
           // 预览建筑半透明合并大精灵（完整居中贴合 sizeW × sizeH 占地！）
           if (bSelId !== '__demolish__') {
-            const pSpr = bSelId === 'belt'
+            const planned = !world.operation && lit?.fixture(this.sprites.buildings, bSelId, fpW, fpH);
+            const pSpr = planned || (bSelId === 'belt'
               ? this.sprites.buildings[`belt_${game.buildDir ?? 1}_0`]
-              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bSelId, 0, bDef?.cat === 'wonder') : this.sprites.buildings[bSelId]);
+              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bSelId, 0, bDef?.cat === 'wonder') : this.sprites.buildings[bSelId]));
             if (pSpr) {
               ctx.save();
               ctx.globalAlpha = canBuildHere ? 0.68 : 0.42;
@@ -3758,6 +3786,7 @@ export class PixelRenderer {
 
     // 5. 季节色调 + 血月红雾 + 动态黑夜挖空光照层 + 像素雨雪
     this._renderAtmosphereAndLighting(ctx, game, W, H, lightSources, dt, elapsed);
+    lit?.finish(ctx, game, W, H, eff, worldTx, worldTy, dpr);
     if (game.activeLayer === 'surface' || game.activeLayer === 'cavern') {
       ctx.save();
       ctx.setTransform(eff, 0, 0, eff, worldTx, worldTy);
@@ -4581,7 +4610,7 @@ export class PixelRenderer {
     const p = game?.player;
     let canopyAlpha = 1;
     if (p && p.y < py + TILE_SIZE - 4 && p.y > dy + 2 && Math.abs(p.x - (px + 16)) < (w * 0.5 + 4)) {
-      canopyAlpha = 0.62;
+      canopyAlpha = this._fieldLight?.active && !p.stealth ? 0.27 : 0.62;
     }
 
     if (shaking || flashing) {
@@ -4635,6 +4664,7 @@ export class PixelRenderer {
       ctx.drawImage(rSpr, dx, dy, w, h);
     }
 
+    if (!shaking && !flashing) this._fieldLight?.trees(ctx, dx, dy, w, h, rSpr, canopyAlpha);
     if (FELLABLE_TREE_TYPES.has(rType)) {
       const props=this.sprites.props;
       if (rType==='spirit_tree' && props.spirit_mote && this._frameDarkness>.03) {
@@ -5964,6 +5994,7 @@ export class PixelRenderer {
     const weaponOffsetY = offsetY + leanY - (ph > 48 ? 4 : 0);
     const lifting=!isDowned && !isToolAction && !p.atkCd && raisedItem(game);
     const showHeldWeapon = hasDynamicHandEquip && !hasOrbit && !isToolAction && !lifting;
+    if (this._fieldLight?.active && game.controlMode === 'rpg') this._fieldLight.locate(ctx, p, p.y + 10);
     const drawWeaponBehind = showHeldWeapon && pDir === 'north' && !(p.atkCd > 0);
 
     // 面北待机/背身行走时，佩剑/法器先绘制于背影后方，避免贴在后脑/后背之上穿帮
@@ -5992,6 +6023,7 @@ export class PixelRenderer {
       const hSquashY = Math.abs(rawSquashY - 1) < 0.02 ? 1 : rawSquashY;
       ctx.scale((is4DirPlayerSpr ? 1 : (faceLeft ? -1 : 1)) * hSquashX, hSquashY);
       ctx.drawImage(playerSpr, -pHalfW, -ph + pFootPad, pw, ph);
+      if (!isStealth) this._fieldLight?.person(ctx, playerSpr, -pHalfW, -ph + pFootPad, pw, ph);
       const pFlashAlpha = Math.max(hitFlash > 0 ? Math.min(0.85, (hitFlash / 0.22) * 0.75) : 0, pRig.flashAlpha || 0);
       const pFlashColor = (pRig.flashAlpha || 0) > 0.01 ? (pRig.flashColor || '#ff4d4d') : '#ff4d4d';
       if (pFlashAlpha > 0.02) {
@@ -6162,6 +6194,11 @@ export class PixelRenderer {
     ctx.save();
     ctx.translate(Math.round((p.x + leanX + anchorDx) * 2) * 0.5, Math.round((p.y + offsetY + anchorDy) * 2) * 0.5);
 
+    // Keep bulky idle grips clear of the local hero's face. Aiming and hit tests stay unchanged.
+    if (this._fieldLight?.active && p === game?.player && wDef.id === 'fire_dragon_nest' && atkRatio < 0 && pDir !== 'north') {
+      ctx.translate((anchorDx < 0 ? -1 : 1) * 4, 3);
+      ctx.scale(.83, .83);
+    }
     if (drawArsenalGrip(ctx, this.sprites, wDef, ang, atkRatio, p.comboCount || 0, elapsed, anchorDx)) {
       ctx.restore();
       return;
@@ -6814,6 +6851,16 @@ export class PixelRenderer {
     const clearAim=combatAim && Math.hypot(m.x-game.mouse.worldX,m.y-game.mouse.worldY)<135;
     if (!clearAim && this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
       const label = stripCanvasEmoji(m.name || '游商').slice(0, 10) || '游商';
+      // 放大工作面时名牌保持屏幕尺寸，不再跟着格子放大遮住炉口。
+      if (this._fieldLight?.active) {
+        const zoom = this._fieldLight.cam.zoom;
+        ctx.save();
+        ctx.translate(m.x, mDrawY);
+        ctx.scale(1 / zoom, 1 / zoom);
+        this._fieldLight.tag(ctx, 0, -15, label, near ? '#7de8d2' : '#f3e8d2', false);
+        ctx.restore();
+        return;
+      }
       ctx.font = 'bold 9px Microsoft YaHei';
       ctx.textAlign = 'center';
       const tw = Math.ceil(ctx.measureText(label).width) + 10;
@@ -12202,14 +12249,15 @@ export class PixelRenderer {
       ctx.fillStyle = ok ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.38)';
       ctx.fillRect(hx, hy, fpW, fpH);
 
-      const pSpr = bId === 'belt'
+      const planned = !world.operation && this._fieldLight?.fixture(this.sprites.buildings, bId, fpW, fpH);
+      const pSpr = planned || (bId === 'belt'
         ? (this.sprites.buildings[`belt_${dir}_0`] || this.sprites.buildings.belt_1_0)
-        : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bId, 0, BUILDINGS[bId]?.cat === 'wonder') : this.sprites.buildings[bId]);
+        : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bId, 0, BUILDINGS[bId]?.cat === 'wonder') : this.sprites.buildings[bId]));
       if (pSpr) {
         ctx.save();
         ctx.globalAlpha = ok ? 0.70 : 0.45;
-        const bw = pSpr.width;
-        const bh = pSpr.height;
+        const bw = planned ? pSpr.drawW : pSpr.width;
+        const bh = planned ? pSpr.drawH : pSpr.height;
         ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
         ctx.restore();
       }
