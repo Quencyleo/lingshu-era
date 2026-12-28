@@ -85,6 +85,8 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     }
     public void Key(Keys key)
     {
+        if (OnChart) { SolarKey(key); return; }
+        if (AtGround) { SkyKey(key); return; }
         if (page == "study") { StudyKey(key); return; }
         if (page != "")
         {
@@ -98,6 +100,8 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (key == Keys.Escape) { if (tool != Block.None || hand >= 0 || helm >= 0) Clear(); else if (roofs) ToggleRoof(); else Open("menu"); return; }
         switch (key)
         {
+            case Keys.J: SolarOpen(); break;
+            case Keys.T: SkyOpen(); break;
             case Keys.G: OpenPassage(); break;
             case Keys.F: if (!world.Away) SelectShip(); else OpenPassage(); break;
             case Keys.V: if (!world.Away) Inspect(); break;
@@ -144,8 +148,11 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (hand >= 0 && v.Pack[hand] <= 0) hand = -1;
         if (!v.People.Any(p => p.Id == selected) && v.People.Count > 0) selected = v.People[0].Id;
         if (seen != v.Notice) { if (seen != -1) Show(v.Note); seen = v.Notice; }
+        if (OnChart && (v.Victory != 0 || v.Event != null)) page = "";
+        if (AtGround) { SkyDraw(); return; }
         if (page == "study") { Study(); return; }
-        if (page == "landing") { Landing(); }
+        if (OnChart) { SolarDraw(); }
+        else if (page == "landing") { Landing(); }
         else
         {
             Map(); Header(); Side(); Bar();
@@ -174,5 +181,5 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             ItemPic(hand, mouse.X + 30, mouse.Y - 3, 36);
         }
     }
-    public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); globe.Dispose(); }
+    public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); globe.Dispose(); ReleaseSky(); }
 }

@@ -138,6 +138,12 @@ public sealed partial class Valley
         }
         if (Rep[0] >= 50) { Pack[0] += 4; Message("岚泽盟赠米四份。"); }
         if (Rep[1] >= 50) { Pack[3] += 2; Message("玄铁庭赠灵石两枚。"); }
+        if (ArcPieces == ArcLimit)
+        {
+            int old = Lamp;
+            Lamp = Math.Min(100, Lamp + 20);
+            if (Lamp > old) Message($"日冕阵回照山谷 · 灯火 +{Lamp - old}");
+        }
         mods?.Run(this);
         Message($"晨食 {food - shortage} 米 · 床位 {beds}/{food} · 灯火 {Lamp}");
     }

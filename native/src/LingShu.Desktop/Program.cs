@@ -20,16 +20,17 @@ static class Program
         }
         try
         {
+            bool sky = args is ["--sky"];
             bool study = args is ["--showcase"]; bool yard = args is ["--shipyard"];
-            Session.Root = Path.Combine(Session.Root, "Voyages");
+            Session.Root = Path.Combine(Session.Root, sky ? "SkyStudy" : "Solar");
             if (yard) Session.Root = Path.Combine(Session.Root, "Shipyard");
             if (study) Session.Root = Path.Combine(Session.Root, "Courtyard");
-            using var unique = new Mutex(true, yard ? @"Local\LingShu.GuiDeng_Voyages_Shipyard" : study ? @"Local\LingShu.GuiDeng_Voyages_Study" : @"Local\LingShu.GuiDeng_Voyages_01", out bool owned);
+            using var unique = new Mutex(true, sky ? @"Local\LingShu.GuiDeng_Solar_Sky" : yard ? @"Local\LingShu.GuiDeng_Solar_Shipyard" : study ? @"Local\LingShu.GuiDeng_Solar_Study" : @"Local\LingShu.GuiDeng_Solar_01", out bool owned);
             if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
-            using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard, args is ["--earth"]);
+            using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard, args is ["--earth"] || args.Length == 0, sky);
             Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
             AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
-            Application.Run(new Window(session, study, yard)); return 0;
+            Application.Run(new Window(session, study, yard, sky)); return 0;
         }
         catch (Exception e) { MessageBox.Show(e.Message, "灵枢纪元"); return 1; }
     }
@@ -159,6 +160,22 @@ static class Program
         Verify(!v.Away && v.Site == homeSite && v.Clock == 44 && v.Voyages == 1 && v.Pace == 0, "return button restores origin, brew and time");
         scene.Key(Keys.G); Shot(); Click(1000, 584); Wait(34); Shot("stone-port");
         Verify(v.Away && v.Local == 1 && v.Origin == homeSite, "second destination is playable");
+        v = Valley.SkyStudy(); scene.DockView(); scene.Move(-1, -1); Shot();
+        scene.Key(Keys.T); Shot("sky-controls");
+        scene.Key(Keys.H); Shot("sky"); scene.Key(Keys.Q); scene.Key(Keys.W); Shot("sky-shift");
+        int count = v.ArcPieces; int stone = v.Pack[2]; scene.Key(Keys.Home); scene.Key(Keys.H);
+        scene.Key(Keys.B); Shot(); Verify(v.ArcPieces == count + 1 && v.Pack[2] == stone - 2, "perspective view submits a funded mirror");
+        scene.Key(Keys.T); Shot(); Verify(!scene.AtGround && v.Speed == 0, "ground camera leaves simulation paused");
+        v = Valley.Flotilla(Atlas.EarthSeed, -1, 0); scene.DockView(); Shot(); ms += 4600; Shot("solar-home");
+        scene.Key(Keys.T); Shot("sky-yard"); scene.Key(Keys.V); Shot(); Verify(scene.InModel, "T -> V switches to the same room");
+        scene.Key(Keys.T); Shot(); scene.Key(Keys.T); Shot(); Verify(scene.Live && v.Speed == 0, "V -> T -> overhead returns to the same valley");
+        scene.Move(-1, -1); scene.Key(Keys.J); Shot("solar"); Click(1150, 406);
+        Verify(v.Network.Target == 1 && v.Speed == 1, "launch a real Moon mission from the Earth shipyard"); Wait(31);
+        Verify(v.Network.Linked(1), "Moon online after flight");
+        scene.Key(Keys.B); Shot(); scene.Key(Keys.Right); Shot(); Click(1150, 406); Wait(45);
+        scene.Move(-1, -1); Shot("solar-linked");
+        Verify(v.Network.Linked(2) && v.ArcPieces == 1, "Venus uses lunar link and constructed solar array");
+        scene.Key(Keys.J); Shot();
         File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
     }
 }

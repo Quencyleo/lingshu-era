@@ -22,6 +22,8 @@ public sealed partial class Valley
         }
         if (Away) { PortCommand(c); return; }
         if (c.Op == Op.Sail) { Sail(c.Tile, c.Arg); return; }
+        if (c.Op is Op.Outpost or Op.Escort or Op.Provision) { SolarOrder(c); return; }
+        if (c.Op == Op.RaiseArc) { RaiseArc(); return; }
         var p = People.FirstOrDefault(x => x.Id == c.Who);
         if (c.Op == Op.Trade) { if (c.Arg >= 6) Sign(c.Arg - 6); else Trade(c.Arg); return; }
         if (c.Op == Op.Cancel) { Focus = -1; return; }

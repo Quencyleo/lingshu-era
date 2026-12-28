@@ -20,12 +20,12 @@ sealed class Session : IDisposable
     {
         try { lock (gate) File.AppendAllText(logPath, $"{DateTime.Now:O} {s}{Environment.NewLine}"); } catch (IOException) { }
     }
-    public Session(string? dll, bool study = false, bool yard = false, bool earth = false)
+    public Session(string? dll, bool study = false, bool yard = false, bool earth = false, bool sky = false)
     {
         Directory.CreateDirectory(Path.Combine(Root, "logs"));
         logPath = Path.Combine(Root, "logs", DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
-        w = yard ? Valley.Demonstration() : Valley.Start(earth && Atlas.HasEarth ? Atlas.EarthSeed : study ? 2728 : Random.Shared.Next(100000, 999999), -1);
-        if (yard) begun = true;
+        w = sky ? Valley.SkyStudy() : yard ? Valley.Demonstration() : Valley.Start(earth && Atlas.HasEarth ? Atlas.EarthSeed : study ? 2728 : Random.Shared.Next(100000, 999999), -1);
+        if (yard || sky) begun = true;
         if (study)
         {
             w.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); w.Fx.Clear();
@@ -40,14 +40,14 @@ sealed class Session : IDisposable
             }
         }
         Engine = new(Execute, () => w.Freeze(), Tick, () => w.Speed, Log);
-        Log($"START 0.1.3 runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
+        Log($"START 0.1.4 runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
     }
     void Save(int n)
     {
         try
         {
             Disk.Commit(Slot(n), w.Serialize());
-            Log($"SAVED slot={n} tick={w.Tick} site={w.Site} away={w.Away} voyages={w.Voyages} unloaded={w.Unloaded}");
+            Log($"SAVED slot={n} tick={w.Tick} site={w.Site} away={w.Away} voyages={w.Voyages} unloaded={w.Unloaded} arcs={w.ArcPieces} active={w.Network.Active} streak={w.Network.Streak}");
             if (n == 1) w.Hint("已保存手动档");
         }
         catch (Exception e) { Log("SAVE ERROR " + e); w.Hint("保存失败，请查看日志"); }
@@ -77,14 +77,14 @@ sealed class Session : IDisposable
                 bool away = w.Away;
                 int sold = w.Unloaded;
                 w.Apply(c);
-                if (away != w.Away || sold != w.Unloaded) Save(0);
+                if (begun && (away != w.Away || sold != w.Unloaded || c.Op is Op.RaiseArc or Op.Outpost or Op.Provision or Op.Escort)) Save(0);
                 break;
         }
     }
     void Tick()
     {
         int before = w.Day; bool away = w.Away; w.Advance(mods);
-        if (w.Day != before || away != w.Away) Save(0);
+        if (w.Day != before || away != w.Away || w.Victory == 3) Save(0);
         if (w.Notice != last || w.Tick % 100 == 0)
         {
             Log($"TICK {w.Tick} site={w.Site} away={w.Away} day={w.Day} people={w.People.Count} foes={w.Foes.Count} lamp={w.Lamp} bots={w.Bots.Count} event={w.Event?.Title} note={w.Note}");
@@ -113,11 +113,11 @@ sealed class Window : Form
     Rectangle area;
     bool full;
     Rectangle normal;
-    public Window(Session s, bool study = false, bool yard = false)
+    public Window(Session s, bool study = false, bool yard = false, bool sky = false)
     {
         session = s; view = new(s.Engine.Send, Session.Exists) { Exit = Close };
-        if (study) view.Showcase(); if (yard) view.DockView();
-        Text = yard ? "灵枢纪元  ·  飞舟工坊    0.1.3    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.3    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.3"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        if (study) view.Showcase(); if (yard) view.DockView(); if (sky) view.SkyPreset();
+        Text = yard ? "灵枢纪元  ·  飞舟工坊    0.1.4    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.4    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.4"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(958, 634);
         var bounds = Screen.PrimaryScreen!.WorkingArea;
         float scale = Math.Min(1.12f, Math.Min((bounds.Width - 40) / 1440f, (bounds.Height - 80) / 900f));

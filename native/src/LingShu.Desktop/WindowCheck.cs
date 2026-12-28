@@ -20,7 +20,7 @@ static class WindowCheck
         {
             try
             {
-                if (clock.ElapsedMilliseconds > 32000) throw new TimeoutException("phase " + step + " " + session.Engine.Fault);
+                if (clock.ElapsedMilliseconds > 44000) throw new TimeoutException("phase " + step + " " + session.Engine.Fault);
                 // Synchronous paint keeps the same hit map even in a non-composited test desktop.
                 using var image = new Bitmap(win.Width, win.Height);
                 win.DrawToBitmap(image, new Rectangle(Point.Empty, win.Size));
@@ -93,6 +93,24 @@ static class WindowCheck
                         var harbor = Valley.Read(File.ReadAllText(Session.Slot(0) + ".bak"));
                         if (saved.Away || !harbor.Away || saved.Site != harbor.Origin || harbor.Unloaded != 1) throw new Exception("travel saves");
                         report.Add("PASS real window landing -> G -> 4x dockside brewing -> market click -> return & two recoverable saves");
+                        win.TestClick(930, 798); break;
+                    case 37: win.TestKey(Keys.B); break;
+                    case 38: if (v.ArcPieces != 1) return; win.TestKey(Keys.Q); break;
+                    case 39: win.TestKey(Keys.V); break;
+                    case 40: if (!win.InModel) throw new Exception("sky -> study"); win.TestKey(Keys.V); break;
+                    case 41:
+                        if (win.InModel || v.Speed != 0) throw new Exception("failed to restore 2D");
+                        report.Add("PASS real window 2D -> ground via toolbar -> B -> Q -> V -> overhead with same arc");
+                        win.TestClick(1021, 798); break;
+                    case 42: win.TestClick(1150, 407); break;
+                    case 43: if (v.Network.Target != 1) return; win.TestKey(Keys.D4); break;
+                    case 44: if (!v.Network.Linked(1)) return; win.TestKey(Keys.Space); break;
+                    case 45: if (v.Pace != 0) return; win.TestKey(Keys.J); break;
+                    case 46: win.TestKey(Keys.F5); break;
+                    case 47:
+                        var campaign = Valley.Read(File.ReadAllText(Session.Slot(1)));
+                        if (!campaign.Network.Linked(1) || campaign.ArcPieces != 1 || campaign.Site != selectedSite) return;
+                        report.Add("PASS real window Earth dock -> J -> lunar station -> 4x -> J -> saved network and arc");
                         timer.Stop(); win.Close(); return;
                 }
                 report.Add($"phase={step++} tick={v.Tick} rice={v.Pack[0]} wine={v.Pack[5]} rate={v.Rate[Pos(17, 11)]}");
@@ -102,6 +120,6 @@ static class WindowCheck
         timer.Start(); Application.Run(win);
         File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
         if (failure != null) throw failure;
-        if (step != 36) throw new Exception("Window exited prematurely");
+        if (step != 47) throw new Exception("Window exited prematurely");
     }
 }

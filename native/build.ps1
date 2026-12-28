@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Offline,[switch]$WindowCheck,[switch]$Courtyard,[switch]$Shipyard,[switch]$Voyage)
+param([switch]$Offline,[switch]$WindowCheck,[switch]$Courtyard,[switch]$Shipyard,[switch]$Voyage,[switch]$Horizon)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -18,7 +18,7 @@ try {
     }
     Step 'build' 'dotnet' @('build','LingShu.slnx','-c','Release','-v','minimal')
     Step 'trial' 'dotnet' @('checks\Trial\bin\Release\net10.0\Trial.dll','sample\Spring\bin\Release\net10.0\Spring.dll')
-    $target = if ($Voyage) {'out\voyage'} elseif ($Shipyard) {'out\shipyard'} elseif ($Courtyard) {'out\courtyard'} else {'out\win-x64'}
+    $target = if ($Horizon) {'out\horizon'} elseif ($Voyage) {'out\voyage'} elseif ($Shipyard) {'out\shipyard'} elseif ($Courtyard) {'out\courtyard'} else {'out\win-x64'}
     $flags=@('publish','src\LingShu.Desktop\LingShu.Desktop.csproj','-c','Release','-r','win-x64','--self-contained','true',
       '-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',
       '-p:DebugType=None','-o',$target,'-v','minimal')

@@ -133,8 +133,17 @@ sealed partial class View
             Button(498, Bottom + 8, 99, 32, "屋顶  R", ToggleRoof, roofs, "检查与规划每一格屋顶，不遮挡门人和家具", 15);
             Button(604, Bottom + 8, 90, 32, "走商  G", OpenPassage, v.Shipyard && v.Voyages == 0, "查看航线，把整座船坊开到客港", 15);
             Button(702, Bottom + 8, 90, 32, "移泊  F", SelectShip, helm >= 0, "选最近的船舵，右键指定新落点", 15);
-            string info = helm >= 0 ? "右键移泊 · Esc 取消" : hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用    ·    空格暂停";
-            d.Text(info, 798, Bottom + 7, 268, 32, 14, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
+            if (helm < 0 && hand < 0 && tool == Block.None)
+            {
+                Button(800, Bottom + 8, 84, 32, "观筑 V", Inspect, false, "转动三维剖面查看酒坊", 14);
+                Button(891, Bottom + 8, 83, 32, "望天 T", SkyOpen, false, "在田边抬头看日冕阵", 14);
+                Button(981, Bottom + 8, 86, 32, "星图 J", SolarOpen, false, "地球开局 · 经营太阳系航线", 14);
+            }
+            else
+            {
+                string info = helm >= 0 ? "右键移泊 · Esc 取消" : hand >= 0 ? "手持 " + Book.Items[hand] + "   /   右键使用   ·   Esc 放下" : tool != Block.None ? "右键放置 " + Book.Plans[tool].Name + "   /   Esc 收起" : "左选右用    ·    空格暂停";
+                d.Text(info, 798, Bottom + 7, 268, 32, 14, hand >= 0 || tool != Block.None ? Gold : Dim, 2);
+            }
         }
         int n = tab == 0 ? 7 : groups[tab].Length, w = (Edge - 22) / n;
         for (int k = 0; k < n; k++)

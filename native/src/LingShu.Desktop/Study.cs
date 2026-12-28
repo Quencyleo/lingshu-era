@@ -26,6 +26,7 @@ sealed partial class View
             case Keys.Right: case Keys.E: viewAngle = (viewAngle + 15) % 360; break;
             case Keys.Up: tilt = Math.Min(64, tilt + 9); break;
             case Keys.Down: tilt = Math.Max(19, tilt - 9); break;
+            case Keys.T: InvalidateStudy(); SkyOpen(); return;
             case Keys.R: section = !section; break;
             case Keys.Escape: case Keys.V: Close(); break;
             default: return;
@@ -44,6 +45,7 @@ sealed partial class View
         d.Text("独立视角  ·  暂停模拟  ·  不改存档", 61, 95, 525, 32, 16, Dim);
         d.Text($"方位 {viewAngle}°     俯角 {tilt}°", 1020, 56, 355, 37, 17, Dim, 2);
         d.Text(world.Rooms[center] > 0 ? "本局酒坊    /    R  切换剖面" : "未封闭    /    回平面补齐墙体", 740, 96, 635, 35, 16, Mint, 2);
+        Button(20, 816, 135, 46, "T  望天", () => StudyKey(Keys.T));
         Button(165, 816, 176, 46, "Q   左转", () => StudyKey(Keys.Q));
         Button(351, 816, 176, 46, "E   右转", () => StudyKey(Keys.E));
         Button(537, 816, 214, 46, section ? "R   盖回屋顶" : "R   切开屋顶", () => StudyKey(Keys.R), true);

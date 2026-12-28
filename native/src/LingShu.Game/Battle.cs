@@ -109,6 +109,8 @@ public sealed partial class Valley
             Victory = -1; Message(Lamp <= 0 ? "归灯熄灭，山谷失守。" : "谷中再无守灯人。"); return;
         }
         if (Event == null) Plot();
+        if (Event == null) NetworkTick();
+        if (Victory != 0) return;
         if (Clock >= DayTicks && Foes.Count == 0 && Event == null)
         {
             if (Day >= 7 && !Endless) { Victory = 1; Message("第七夜尽，灯火未熄。"); return; }

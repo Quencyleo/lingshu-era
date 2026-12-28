@@ -45,7 +45,7 @@ sealed partial class View
     void End()
     {
         var v = world;
-        Card(371, 230, 698, 423, v.Victory == 2 ? "归舟万里" : v.Victory > 0 ? "七夜归灯" : "灯火将息");
+        Card(371, 230, 698, 423, v.Victory == 3 ? "称霸太阳系" : v.Victory == 2 ? "归舟万里" : v.Victory > 0 ? "七夜归灯" : "灯火将息");
         d.Text(v.History.FirstOrDefault() ?? "", 404, 327, 600, 56, 22, White);
         d.Text($"第 {v.Day} 日   ·   {v.People.Count} 人    /    酿酒 {v.Produced} 壶    /    击退 {v.Slain} 人", 405, 399, 626, 48, 18, Mint);
         Button(405, 490, 296, 57, "重新择址", () => { page = "landing"; atlas = null; chosen = -1; });

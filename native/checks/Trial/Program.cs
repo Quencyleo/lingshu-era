@@ -191,6 +191,70 @@ Ok(!v.Away && v.Clock == 209 && v.Pace == 0 && v.Voyages == 1 && v.Event == null
 v.Advance(); Ok(v.Event?.Title == "西桥的铃声", "home event not skipped by a voyage");
 v = Demonstration(); v.Pack[3] = 1; v.Apply(new(Op.Sail, 1, helm));
 Ok(!v.Away && v.Pack[3] == 1, "no stranding when fuel runs short");
+var sky = SkyStudy();
+int stoneBefore = sky.Pack[2], jadeBefore = sky.Pack[3];
+for (int i = 0; i < 8; i++) sky.Apply(new(Op.RaiseArc));
+Ok(sky.ArcPieces == 12 && sky.Pack[2] == stoneBefore - 8 && sky.Pack[3] == jadeBefore - 4, "completed ring spends exactly four more segments and ignores extra orders");
+sky = Read(sky.Serialize()); sky.Clock = 599; sky.Advance();
+Ok(sky.Lamp == 94 && sky.ArcPieces == 12, "completed orbital array repairs the real lamp at dawn after reload");
+var expedition = Flotilla(Atlas.EarthSeed, -1, 0);
+var storeBefore = expedition.Pack.ToArray();
+expedition.Apply(new(Op.Outpost, 8)); expedition.Apply(new(Op.Outpost, 1, 1));
+Ok(expedition.Pack.SequenceEqual(storeBefore) && expedition.Network.Target == 0, "no skipping relays or signing an unfunded charter");
+expedition.Apply(new(Op.Outpost, 1)); expedition.Apply(new(Op.Outpost, 1));
+Run(expedition, 12);
+var midflight = expedition.Freeze();
+expedition = Read(expedition.Serialize()); Run(expedition, 18);
+Ok(midflight.Network.Remaining == 18 && expedition.Network.Linked(1) && expedition.Pack[2] == storeBefore[2] - 2 &&
+    expedition.Network.Supply == 9, "one flight, one deduction, snapshot isolation and in-flight save");
+expedition.Apply(new(Op.RaiseArc)); expedition.Pack[5] = 1; var cash = expedition.Pack[6]; expedition.Apply(new(Op.Outpost, 2, 1));
+Run(expedition, 42);
+Ok(expedition.Network.Linked(2) && expedition.Pack[5] == 0 && expedition.Pack[6] == cash - 4, "wine charter opens the Venus trade route");
+expedition.Network.Threat = 1; expedition.Network.PeriodTick = 199; expedition.Advance();
+Ok(expedition.Network.Cut(1) && !expedition.Network.Linked(2) && expedition.Network.Own(2), "unescorted lunar loss suspends downstream production but preserves stations");
+expedition.Network.Supply = 0; expedition.Apply(new(Op.Outpost, 1)); Run(expedition, 20);
+Ok(expedition.Network.Linked(2), "repair from Earth reconnects the chain even at zero supply");
+expedition.Apply(new(Op.Escort, 1)); expedition.Network.Threat = 1; expedition.Network.PeriodTick = 199; expedition.Advance();
+Ok(expedition.Network.Linked(1) && expedition.Network.Supply == 1, "assigned escort prevents raid and supply is settled");
+var independent = Demonstration(); independent.Apply(new(Op.Outpost, 1));
+Ok(independent.Network.Bases == 1 && independent.Network.Target == 0, "procedural star has no accidental Earth network");
+var campaign = Flotilla(Atlas.EarthSeed, -1, 0);
+campaign.Apply(new(Op.Trade, 1)); campaign.Apply(new(Op.Trade, 4));
+void AdvanceNetwork(Valley game, int ticks)
+{
+    for (int i = 0; i < ticks && game.Victory == 0; i++)
+    {
+        var n = game.Network;
+        if (game.Event != null) game.Apply(new(Op.Decide, 2));
+        if (n.Threat > 0 && n.Guard != n.Threat) game.Apply(new(Op.Escort, n.Threat));
+        if (n.Supply < 6) game.Apply(new(Op.Provision));
+        game.Advance();
+    }
+}
+// No injected currency or privileged progression. Every station is bought through the order path.
+for (int i = 1; i <= 8; i++)
+{
+    for (int j = campaign.ArcPieces; j < SolarNetwork.Nodes[i].Mirrors; j++) campaign.Apply(new(Op.RaiseArc));
+    campaign.Apply(new(Op.Outpost, i));
+    if (campaign.Network.Target != i) throw new Exception("Blocked at " + i + ": " + campaign.Note + " " + string.Join(",", campaign.Pack));
+    // Story decisions pause the network for one tick; wait for the real arrival, not the estimate.
+    for (int wait = 0; campaign.Network.Target != 0 && wait < 110; wait++) AdvanceNetwork(campaign, 1);
+    if (campaign.Network.Target != 0) throw new Exception("Flight failed to arrive at " + i);
+}
+Ok(campaign.Network.Active == 8 && campaign.Victory == 0 && campaign.Network.Streak == 0, "all eight links from starting stock, no instant victory");
+AdvanceNetwork(campaign, SolarNetwork.Period - campaign.Network.PeriodTick);
+campaign.Apply(new(Op.RaiseArc)); campaign.Apply(new(Op.RaiseArc));
+Ok(campaign.ArcPieces == 12, "final two mirrors funded through the live supply loop");
+var shortage = Read(campaign.Serialize());
+shortage.Network.Threat = 0; shortage.Network.Supply = 0; shortage.Network.PeriodTick = 199; shortage.Network.Streak = 2;
+shortage.Advance();
+Ok(shortage.Victory == 0 && shortage.Network.Streak == 0 && shortage.Network.Cut(8), "supply deficit breaks the outer route and resets the victory streak");
+AdvanceNetwork(campaign, 400);
+Ok(campaign.Network.Streak == 2 && campaign.Victory == 0, "two protected periods do not win");
+campaign = Read(campaign.Serialize()); AdvanceNetwork(campaign, 200);
+Ok(campaign.Network.Crowned && campaign.Victory == 3 && campaign.Network.Streak == 3, "solar victory: eight stable links and three continuous supplied periods across reload");
+campaign.Apply(new(Op.Continue)); AdvanceNetwork(campaign, 205);
+Ok(campaign.Victory == 0 && campaign.Network.Crowned, "solar victory is not re-awarded after continuing");
 if (args.Length > 0)
 {
     var mods = new ModHub(); var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
