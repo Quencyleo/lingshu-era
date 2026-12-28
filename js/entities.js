@@ -5809,7 +5809,7 @@ export function updateDisciples(game, dt) {
       else if (typeof d.state === 'string' && d.state.startsWith('激战')) line = '看招！休伤我宗门！';
       else if (typeof d.state === 'string' && d.state.startsWith('搀扶')) line = Math.random() < 0.5 ? '坚持住！我扶你去疗伤！' : '同门别怕，有我在！';
       else if (d.state === '篝火夜话') {
-        const fireLines = ['围炉夜话真暖和呀~', '烤灵米真香！', '靠着聚灵篝火，夜寒全消♪', '今日宗门又壮大不少呢', '听游商说明日有好货！'];
+        const fireLines = ['围炉夜话真暖和呀~', '烤灵米真香！', '靠着聚灵篝火，夜寒全消~', '今日宗门又壮大不少呢', '听游商说明日有好货！'];
         line = fireLines[Math.floor(Math.random() * fireLines.length)];
       } else if (d.state === '屋檐避雨') {
         line = Math.random() < 0.5 ? '下雨啦，在屋檐下躲会儿雨~' : '戴上斗笠也不怕灵雨淋湿！';
@@ -5821,7 +5821,7 @@ export function updateDisciples(game, dt) {
       else if (d.state === '打理灵田') line = '今年灵稻长势喜人！';
       else if (d.state === '采伐灵材') line = '这批灵材成色真棒！';
       else if (d.elderTitle) line = '本座定护宗门千秋基业！';
-      else if (d.mood > 86) line = Math.random() < 0.5 ? '在宗门的日子真舒心♪' : '跟着掌门前途无量！';
+      else if (d.mood > 86) line = Math.random() < 0.5 ? '在宗门的日子真舒心~' : '跟着掌门前途无量！';
       if (line) d.bubble = { text: line, timer: 3.6 };
     }
 
