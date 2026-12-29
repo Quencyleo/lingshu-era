@@ -45,10 +45,11 @@ namespace LingShu.Field
             if(stopped||booting){
                 Fill(full,Coal);Fill(new Rect(529,380,382,1),Gold);
                 Type(new Rect(220,275,1000,92),"灵 枢 纪 元    /    万 象 宗 门",37,Gold,true);
-                Type(new Rect(202,406,1036,89),hint,21,Paper,true);
+                Type(new Rect(202,406,1036,89),!stopped&&site!=null&&booting?$"正在铺设地表   {builtSectors} / {builtSectors+workQueue.Count}":hint,21,Paper,true);
                 Type(new Rect(244,745,952,48),stopped?"未载入其他世界，原档未改":"山 河 如 故    ·    掌 门 归 宗",17,Quiet,true);
                 return;
             }
+            if(Frozen&&!Classic)GUI.DrawTexture(full,frozen,ScaleMode.StretchToFill,false);
             if(!viewHidden&&!Classic&&live.a!=null&&!live.modal&&!help){
                 foreach(var a in live.a){
                     if(a.kind==2||a.kind==6||!figures.TryGetValue(a.id,out var f))continue;
@@ -66,11 +67,15 @@ namespace LingShu.Field
                     if(id!="")LabelAt(Centre(aimed.x,aimed.y)+Vector3.up*1.47f,id,Paper);
                 }
             }
-            if(paneVersion>0&&(!viewHidden||live.modal||Classic))GUI.DrawTexture(full,pane,ScaleMode.StretchToFill,true);
-            if(!viewHidden&&!live.modal&&!Classic&&!help){
+            if(!ShowPane&&live.modal&&!Classic){
+                var wait=new Rect(587,422,266,53);Panel(wait);
+                Type(wait,live.menu=="inventory"?"正在打开行囊…":"正在打开…",16,Paper,true);
+            }
+            if(ShowPane&&(!viewHidden||live.modal||Classic))GUI.DrawTexture(full,pane,ScaleMode.StretchToFill,true);
+            if(!viewHidden&&!live.modal&&!Classic&&!help&&(!FieldHUD||palette)){
                 var r=new Rect(506,808,428,29);
                 Fill(r,Shadow);
-                Type(r,palette?"左键逐格营造　·　Tab 统筹可派工　·　Ins 收起":"F1 操作　·　Ins 营造　·　Home 看山门　·　F7 原画",14,Gold,true);
+                Type(r,palette?"逐格营造　·　Tab 统筹派工　·　Ins 收起":live.speed==0&&!PlayVisible?"已暂停　·　空格继续　·　Ins 营造":"F1 操作　·　Ins 营造　·　Home 归位　·　F7 原画",14,Gold,true);
                 if(palette){
                     Panel(bar);
                     for(int n=0;n<plansLive.Length;n++)
@@ -81,6 +86,8 @@ namespace LingShu.Field
                     Type(new Rect(348,765,743,26),"炼丹房：丹灶 · 丹药工单 +30%　　　工业车间：装配机 / 熔炉 · 生产 +30%",15,Gold,true);
                 }
             }
+            if(FieldHUD&&!help&&!viewHidden)GroundRibbon();
+            PlayBar();
             if(!viewHidden&&Time.unscaledTime<hudUntil){
                 Fill(new Rect(359,114,722,37),Shadow);
                 Type(new Rect(361,114,718,37),hint,16,Gold,true);
@@ -93,7 +100,7 @@ namespace LingShu.Field
                     "行囊　E 原背包，数字键选快捷栏，I 制作，P 宗门，M 地图。\n"+
                     "统筹　Tab 切换，框选门人、下蓝图；再按 Tab 回到同一位掌门。\n"+
                     "建造　Insert 快捷施工，B 原营造，End 显隐屋顶。Esc 放下工具。\n"+
-                    "时间　空格开始。游戏中保留原翻滚键，反引号或 Pause 可暂停。\n"+
+                    "时间　首次可按 WASD 出发，或空格开始。行走时空格翻滚，Pause 暂停。\n"+
                     "镜头　中键拖动旋转俯仰，滚轮缩放，Shift + 中键移动。Home 看基地或归位。\n"+
                     "画面　F6 隐藏界面，F7 切回同一局原版画面，F8 截图。\n"+
                     "存档　F5 存入独立进度，重启时读取。原来的第 40 天档保持不变。\n"+

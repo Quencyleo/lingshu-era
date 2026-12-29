@@ -20,33 +20,130 @@ namespace LingShu.Field
         static Vector2Int TilePos(Vector3 p)=>new Vector2Int(Mathf.FloorToInt(p.x),Mathf.FloorToInt(-p.z));
         string[] CellAt(int x,int y)=>patch.TryGetValue(new Vector2Int(x,y),out var info)?info:null;
         static bool On(string[] info,int mask)=>info!=null&&(Number(info[4])&mask)!=0;
+        // The 52x44 window is a transport snapshot, not a request to rebuild the world.
+        // Keep immutable meshes in world-aligned sectors and track a one-cell halo for
+        // connected walls, roof slopes, soil colour and machine/floor neighbours.
+        const int SectorSide=6;
+        sealed class LiveSector
+        {
+            public Transform root,roof;
+            public readonly List<Mesh> meshes=new List<Mesh>();
+            public readonly List<(int cell,MeshRenderer renderer)> grove=new List<(int,MeshRenderer)>();
+            public readonly List<(Transform t,int style)> movers=new List<(Transform,int)>();
+            public readonly string[] cells=new string[SectorSide*SectorSide];
+            public bool dirty;
+            public void Release(){
+                if(root!=null){root.gameObject.SetActive(false);UnityEngine.Object.Destroy(root.gameObject);}
+                foreach(var mesh in meshes)UnityEngine.Object.Destroy(mesh);
+                meshes.Clear();grove.Clear();movers.Clear();root=roof=null;
+            }
+        }
+        readonly Dictionary<Vector2Int,LiveSector> sectors=new Dictionary<Vector2Int,LiveSector>();
+        readonly List<Vector2Int> workQueue=new List<Vector2Int>(),evicted=new List<Vector2Int>();
+        readonly Surface roofBuffer=new Surface(),wireBuffer=new Surface();
+        Mesh wireMesh;
+        MeshRenderer wires;
+        int lastLeft=int.MinValue,lastTop;
+        int builtSectors,sitePackets,lastEdits,sectorPeak;
+        double worstSector;
+        static int StartOf(int i)=>i-((i%SectorSide+SectorSide)%SectorSide);
+        void Taint(int x,int y)
+        {
+            for(int j=StartOf(y-1);j<=y+1;j+=SectorSide)
+            for(int i=StartOf(x-1);i<=x+1;i+=SectorSide)
+                if(sectors.TryGetValue(new Vector2Int(i,j),out var block))block.dirty=true;
+        }
         void RebuildSite()
         {
-            if(scenery!=null)Destroy(scenery.gameObject);
-            foreach(var mesh in transientMeshes)Destroy(mesh);
-            transientMeshes.Clear();surfaces.Clear();patch.Clear();forest.Clear();turning.Clear();seals.Clear();
-            scenery=new GameObject("Surface / "+site.ox+", "+site.oy).transform;
-            scenery.SetParent(sceneRoot,false);
-            for(int i=0;i<site.cells.Length;i++){
-                if(string.IsNullOrEmpty(site.cells[i]))continue;
-                var info=site.cells[i].Split('|');
-                if(info.Length>=16)patch.Add(new Vector2Int(site.ox+i%site.cols,site.oy+i/site.cols),info);
+            int x0=site.ox,y0=site.oy,x1=x0+site.cols,y1=y0+site.rows;
+            // Discard sectors outside the new window plus one sector for short reversals.
+            if(x0!=lastLeft||y0!=lastTop){
+                lastLeft=x0;lastTop=y0;evicted.Clear();
+                foreach(var key in sectors.Keys)
+                    if(key.x+SectorSide<=x0-SectorSide||key.x>=x1+SectorSide||
+                       key.y+SectorSide<=y0-SectorSide||key.y>=y1+SectorSide)evicted.Add(key);
+                foreach(var key in evicted){
+                    sectors[key].Release();sectors.Remove(key);
+                    for(int j=0;j<SectorSide;j++)for(int i=0;i<SectorSide;i++)
+                        patch.Remove(new Vector2Int(key.x+i,key.y+j));
+                }
             }
+            seals.Clear();lastEdits=0;sitePackets++;
+            for(int by=StartOf(y0);by<y1;by+=SectorSide)
+            for(int bx=StartOf(x0);bx<x1;bx+=SectorSide){
+                var key=new Vector2Int(bx,by);
+                if(!sectors.TryGetValue(key,out var block))sectors.Add(key,block=new LiveSector());
+                for(int ty=Math.Max(by,y0);ty<Math.Min(by+SectorSide,y1);ty++)
+                for(int tx=Math.Max(bx,x0);tx<Math.Min(bx+SectorSide,x1);tx++){
+                    string raw=site.cells[(ty-y0)*site.cols+tx-x0];
+                    int slot=(ty-by)*SectorSide+tx-bx;
+                    if(string.IsNullOrEmpty(raw))raw=null;
+                    if(!string.Equals(block.cells[slot],raw,StringComparison.Ordinal)){
+                        block.cells[slot]=raw;
+                        var pos=new Vector2Int(tx,ty);
+                        var info=raw?.Split('|');
+                        if(info!=null&&info.Length>=16)patch[pos]=info;else patch.Remove(pos);
+                        lastEdits++;
+                        if(!block.dirty||tx==bx||ty==by||tx==bx+SectorSide-1||ty==by+SectorSide-1)
+                            Taint(tx,ty);
+                    }
+                    if(raw!=null&&raw.Contains("|spirit_pillar|")){
+                        var t=CellAt(tx,ty);
+                        if(t!=null&&t[3]=="spirit_pillar"&&!On(t,1))seals.Add(Centre(tx,ty));
+                    }
+                }
+            }
+            workQueue.Clear();
+            foreach(var block in sectors)if(block.Value.dirty)workQueue.Add(block.Key);
+            // Pop nearest first. Keep the old renderer alive until its replacement is complete.
+            int Cost(Vector2Int k){
+                int a=k.x*2+SectorSide-x0-x1,b=k.y*2+SectorSide-y0-y1;
+                return a*a+b*b;
+            }
+            workQueue.Sort((a,b)=>Cost(b).CompareTo(Cost(a)));
+            RebuildLinks();
+            sectorPeak=Math.Max(sectorPeak,sectors.Count);
+        }
+        void DrainSectors(bool initial=false)
+        {
+            if(workQueue.Count==0)return;
+            double at=NowMS;
+            do{
+                int i=workQueue.Count-1;
+                var key=workQueue[i];workQueue.RemoveAt(i);
+                var block=sectors[key];
+                BuildSector(key,block);
+                block.dirty=false;
+                builtSectors++;
+            }while(workQueue.Count>0&&NowMS-at<(initial?6.0:2.0));
+            if(!initial){
+                double ms=NowMS-at;worstSector=Math.Max(worstSector,ms);
+                if(sampling)sectorMS.Add(ms);
+            }
+        }
+        void BuildSector(Vector2Int key,LiveSector block)
+        {
+            block.Release();
+            foreach(var layer in surfaces.Values)layer.Clear();
+            forest.Clear();turning.Clear();roofBuffer.Clear();
+            scenery=new GameObject("Tiles "+key.x+", "+key.y).transform;
+            scenery.SetParent(sceneRoot,false);block.root=scenery;
             var solid=Layer("solid");var lit=Layer("lamp");
-            var decks=new Surface(); bool raised=false;
-            foreach(var item in patch){
-                int tx=item.Key.x,ty=item.Key.y;
-                var c=item.Value;
+            var turf=Layer("meadow");var decks=roofBuffer;bool raised=false;
+            for(int ty=key.y;ty<key.y+SectorSide;ty++)
+            for(int tx=key.x;tx<key.x+SectorSide;tx++){
+                var c=CellAt(tx,ty);
+                if(c==null)continue;
                 var p=Centre(tx,ty);
                 float x=p.x,z=p.z;
-                int seed=Atlas.Hash(tx,ty,287),q=seed%grasses.Length;
-                string land=c[0],biome=c[1],res=c[2],b=c[3];
+                int seed=Atlas.Hash(tx,ty,287);
+                string land=c[0],res=c[2],b=c[3];
                 bool water=land=="water",rock=res=="mountain_rock",path=land=="stone_floor"||land=="siege_stone",ground=On(c,2)||c[5]!="";
-                int hue=land=="beach_sand"||land=="desert_sand"?0xe4bc74:land=="tundra"?0x91b2ad:land=="courtyard"?0x8f9c7e:land=="glassed_crater"?0x472a53:rock?0x515465:land=="mountain"?0x657165:0;
+                int hue=land=="tundra"?0x91b2ad:land=="courtyard"?0x8f9c7e:land=="glassed_crater"?0x472a53:rock?0x515465:0;
                 void Flat(Surface s,float h,int ink){
                     s.Face(new Vector3(x-.5f,h,z-.5f),new Vector3(x-.5f,h,z+.5f),new Vector3(x+.5f,h,z+.5f),new Vector3(x+.5f,h,z-.5f),Ink(ink));
                 }
-                if(water)Flat(Layer("water_"+seed%4),-.024f,0xffffff);
+                if(water)Flat(Layer("water_"+seed%4),0,0xffffff);
                 else if(ground)Flat(Layer("tilled_wet"),0,0xffffff);
                 else if(path)Flat(Layer("path"),0,0xffffff);
                 else if(hue!=0){
@@ -55,105 +152,44 @@ namespace LingShu.Field
                         int t=Atlas.Hash(tx,ty,j);
                         solid.Box(x-.41f+(t%78)*.01f,z-.37f+((t/99)%74)*.01f,0,.041f+.017f*j,.041f,.009f,hue+0x0b0b0b);
                     }
-                }else Flat(Layer("grass_"+grasses[q]),0,biome=="bamboo"?0xc7eada:0xffffff);
+                }else Glade(turf,tx,ty,seed,b==""&&res==""&&!On(c,4),IsDune(land));
                 if(On(c,4))Flat(Layer("bridge"),.024f,0xffffff);
                 if(rock)Outcrop(solid,x,z,.61f+.047f*(seed%14),seed,false);
-                else if(res=="pine"||res=="tree"||res=="oak"||res=="bamboo"||res.Contains("tree")||res.Contains("blossom")){
-                    int kind=res=="pine"?1:res=="bamboo"?3:res=="oak"?0:2;
-                    Tree(ty*site.cols+tx,kind,p,c[12]!=""?1.22f:kind==3?2.15f:2.22f+seed%16*.058f,seed);
-                }else if(res.Contains("mushroom")||res.Contains("shroom")){
-                    float v=res.Contains("giant")?1.35f:.62f;
-                    for(int j=0;j<3;j++){
-                        float d=j==0?v:v*.6f,u=x+j*.24f-.16f,w=z-(j==1?.23f:0);
-                        solid.Box(u,w,0,.109f,.109f,.33f*d,0xfce2ba);
-                        solid.Box(u,w,.286f*d,.42f*d,.43f*d,.177f*d,0xad3837);
-                        solid.Box(u,w,.46f*d,.28f*d,.28f*d,.064f*d,0xfb7954);
-                        lit.Box(u+.075f*d,w,.52f*d,.073f*d,.079f*d,.025f,0xffcf7d);
-                    }
+                else if(res.Contains("pine")||res=="tree"||res=="oak"||res=="bamboo"||res.Contains("tree")||res.Contains("blossom")){
+                    int kind=res.Contains("pine")?1:res=="bamboo"?3:res=="oak"?0:2;
+                    Orchard(ty*site.cols+tx,kind,p,c[12]!=""?1.22f:kind==3?2.09f+seed%7*.088f:2.26f+seed%16*.057f,seed);
                 }else if(res.Contains("ore")||res.Contains("stone")||res.Contains("crystal")){
                     Outcrop(solid,x,z,.32f,seed,true);Crystal(p+Vector3.up*.24f,seed);
-                }else if(res=="berry_bush"){
-                    for(int j=-1;j<=1;j++){
-                        solid.Box(x+j*.204f,z,.014f,.361f,.45f,.3f+.12f*(1-j*j),0x325f3b);
-                        for(int k=-1;k<=1;k+=2)solid.Box(x+j*.218f,z+.098f*k,.276f+.12f*(1-j*j),.109f,.097f,.105f,0xec5259);
-                    }
-                }else if(res!="")Sprig(p,seed,.78f);
-                if(c[5]!=""){
-                    for(int h=-1;h<=1;h++)for(int j=-1;j<=1;j++){
-                        float a=x+.234f*h,e=z+.232f*j,v=.145f+(Atlas.Hash(tx+h,ty+j,seed)%14)*.017f;
-                        solid.Box(a,e,0,.047f,.046f,v,0x789840);
-                        solid.Box(a+.047f,e,v*.57f,.14f,.056f,.076f,0x97b345);
-                        solid.Box(a-.05f,e,v,.124f,.072f,.099f,c[5]=="rice"?0xffc454:0xe37058);
-                    }
-                }
-                if(land=="spirit_rift"||c[10]!="")Portal(solid,lit,p);
-                if(c[15]!=""&&c[9]!=""&&b!=""&&b!="stone_floor"&&!On(c,1)){
-                    // Finished furniture has a plinth; it does not grant a floor speed buff.
-                    solid.Box(x,z,.003f,.99f,.99f,.047f,c[15]=="industry"?0x445668:0x755643);
-                    solid.Box(x,z,.045f,.914f,.914f,.028f,c[15]=="industry"?0x728792:0xad8562);
-                }
-                if(c[11]!=""){
-                    bool metal=c[11]=="plate";
-                    solid.Box(x,z,.003f,1,1,.037f,metal?0x283541:0x51464b);
-                    solid.Box(x,z,.04f,.965f,.968f,.027f,metal?0x91a6b4:0xb8aa90);
-                    if(metal){
-                        solid.Box(x,z,.067f,.854f,.862f,.008f,0x718899);
-                        for(int j=-1;j<=1;j+=2)for(int k=-1;k<=1;k+=2)
-                            solid.Box(x+.385f*j,z+.385f*k,.076f,.045f,.045f,.012f,0x273e51);
-                        bool beside(int ax,int ay)=>CellAt(ax,ay)?[3]=="assembler";
-                        if(beside(tx,ty+1)||beside(tx,ty-1)||beside(tx-1,ty)||beside(tx+1,ty)){
-                            float ax=beside(tx+1,ty)?.407f:beside(tx-1,ty)?-.407f:0;
-                            float az=beside(tx,ty-1)?.407f:beside(tx,ty+1)?-.407f:0;
-                            for(int k=0;k<8;k++)solid.Box(x+ax+(ax==0?.12f*(k-3.5f):0),z+az+(az==0?.12f*(k-3.5f):0),.085f,.119f,.119f,.011f,k%2==0?0xecab43:0x283041);
-                        }
-                    }else{
-                        for(int j=-1;j<=1;j+=2){
-                            solid.Box(x+.406f*j,z+.41f*j,.066f,.143f,.054f,.008f,0xe8c589);
-                            solid.Box(x+.45f*j,z+.356f*j,.066f,.054f,.153f,.008f,0xe8c589);
-                        }
-                        solid.Box(x,z,.067f,.952f,.019f,.007f,0x7b766d);
-                    }
-                }
+                }else if(res!="")Herbs(p,res,seed);
+                if(c[5]!="")Planting(p,c[5],seed);
+                if(land=="spirit_rift"||c[10]!="")RuneStone(solid,lit,p);
+                bool atelier=c[9]!=""&&(c[15]=="alchemy"||c[15]=="industry");
+                if(!On(c,1)&&(b=="stone_floor"||atelier&&b!=""))
+                    ShopFloor(tx,ty,c[15]=="industry",b!="stone_floor",seed);
                 if(c[12]!=""){
                     raised=true;
                     bool steel=c[12]=="metal";
-                    int ridge=Number(c[14]);
-                    float h=steel?1.68f:1.68f+ridge*.165f;
-                    decks.Box(x,z,1.36f,1,1,h-1.36f,steel?0x25394d:0x173848);
-                    if(steel){
-                        decks.Box(x,z,h,.968f,.963f,.07f,0x8296a4);
-                        decks.Box(x,z,h+.07f,.87f,.86f,.026f,0x526b7f);
-                        if(b=="assembler"||b.Contains("furnace")){
-                            for(int k=-3;k<=3;k++)decks.Box(x,z+k*.103f,h+.103f,.78f,.063f,.046f,0xbfcacf);
-                        }else decks.Box(x,z,h+.09f,.86f,.837f,.024f,0x91a7b4);
-                        if(On(c,48)){
-                            bool vertical=CellAt(tx,ty+1)?[15]=="industry"&&CellAt(tx,ty+1)?[3]=="brick_wall";
-                            decks.Box(x,z,h+.112f,vertical?.11f:.73f,vertical?.73f:.11f,.047f,0x384553);
-                            foreach(int k in new[]{-1,1})decks.Box(x+(vertical?0:k*.268f),z+(vertical?k*.268f:0),h+.16f,.073f,.073f,.025f,0xe6c173);
-                        }else if(b=="stone_floor"&&ridge==1){
-                            decks.Box(x,z,h+.117f,.894f,.568f,.056f,0x273a4e);
-                            for(int k=-1;k<=1;k++)decks.Box(x+k*.27f,z,h+.169f,.235f,.46f,.033f,0x477ea0);
-                        }
-                    }else{
-                        decks.Box(x,z,h,1,1,.076f,0x205064);
-                        for(int a=-3;a<=3;a++)decks.Box(x+a*.143f,z,h+.071f,.055f,1,.062f,0x3e7681);
-                        if(ridge==0){
-                            int dir=CellAt(tx,ty+1)?[12]=="tile"?1:-1;
-                            decks.Box(x,z+dir*.48f,h-.071f,1,.086f,.091f,0xd09851);
-                            decks.Box(x,z+dir*.507f,h+.044f,1,.102f,.061f,0x45808a);
-                        }
-                        if(ridge>0&&Number(CellAt(tx,ty+1)?[14])<ridge&&Number(CellAt(tx,ty-1)?[14])<=ridge){
-                            decks.Box(x,z,h+.125f,1,.231f,.138f,0x183547);
-                            decks.Box(x,z,h+.263f,1,.162f,.06f,0x599697);
-                            foreach(int k in new[]{-1,1})if(CellAt(tx+k,ty)?[12]!="tile"){
-                                for(int j=0;j<4;j++)decks.Box(x+k*(.274f+j*.084f),z,h+.289f+j*j*.021f,.105f,.193f,.104f,0xc28c4c);
-                                decks.Box(x+k*.515f,z,h+.584f,.115f,.126f,.084f,0xf4ce80);
-                            }
-                        }
-                    }
+                    if(On(c,48))FullWall(decks,tx,ty,steel,On(c,32));
+                    if(steel)MillRoof(decks,tx,ty,c);
+                    else GlazedRoof(decks,tx,ty);
                 }
                 if(b!="")BuildLive(p,c,solid,lit);
             }
+            foreach(var kv in surfaces){
+                if(kv.Value.Empty)continue;
+                var mesh=kv.Value.Bake();block.meshes.Add(mesh);Draw(scenery,kv.Key,mesh);
+            }
+            if(raised){
+                var roof=decks.Bake();block.meshes.Add(roof);
+                block.roof=Draw(scenery,"slate",roof).transform;
+                block.roof.gameObject.SetActive(!openRoof);
+            }
+            block.grove.AddRange(forest);block.movers.AddRange(turning);
+            forest.Clear();turning.Clear();
+        }
+        void RebuildLinks()
+        {
+            wireBuffer.Clear();var lit=wireBuffer;
             if(seals.Count>=3){
                 var center=Vector3.zero;foreach(var s in seals)center+=s;center/=seals.Count;
                 seals.Sort((l,r)=>Mathf.Atan2(l.z-center.z,l.x-center.x).CompareTo(Mathf.Atan2(r.z-center.z,r.x-center.x)));
@@ -164,22 +200,12 @@ namespace LingShu.Field
                     lit.Face(a+d,b+d,b-d,a-d,Ink(0x438980));
                 }
             }
-            foreach(var kv in surfaces){
-                var m=kv.Value.Bake();transientMeshes.Add(m);Draw(scenery,kv.Key,m);
+            if(wires!=null)Destroy(wires.gameObject);
+            if(wireMesh!=null)Destroy(wireMesh);
+            if(!lit.Empty){
+                wireMesh=lit.Bake();
+                wires=Draw(sceneRoot,"lamp",wireMesh);
             }
-            surfaces.Clear();
-            ceiling=null;
-            if(raised){var roof=decks.Bake();transientMeshes.Add(roof);ceiling=Draw(scenery,"solid",roof).transform;}
-            Debug.Log($"[Wanxiang] mapped {patch.Count} live tiles, grove={forest.Count}, pillars={seals.Count}");
-        }
-        static void Portal(Surface s,Surface l,Vector3 p)
-        {
-            s.Box(p.x,p.z,.01f,1.42f,1.42f,.145f,0x28213c);
-            for(int i=0;i<18;i++){
-                float a=i*.349f;
-                l.Box(p.x+Mathf.Sin(a)*.68f,p.z+.68f*Mathf.Cos(a),.173f,.18f,.157f,.041f,i%3==0?0xffcc6f:0x854dc4);
-            }
-            l.Box(p.x,p.z,.18f,.32f,.32f,.076f,0x70ffea);
         }
         void BuildLive(Vector3 p,string[] tile,Surface s,Surface l)
         {
@@ -200,6 +226,7 @@ namespace LingShu.Field
                 }
                 return;
             }
+            if(WorkshopPiece(tx,ty,b,tile))return;
             bool fence=b.Contains("fence");
             if(fence||On(tile,16|32)||b.EndsWith("_wall")||b=="auto_door"){
                 bool edge(int xx,int yy){
@@ -266,32 +293,11 @@ namespace LingShu.Field
                 Box(0,.262f,.325f,.53f,.244f,.097f,0xffedbf);
                 Box(0,.455f,.228f,.77f,.073f,.286f,0x7f442b);return;
             }
-            if(b=="spirit_pillar"){
-                seals.Add(p);
-                Box(0,0,0,.78f,.78f,.126f,0x4e546a);Box(0,0,.122f,.626f,.621f,.11f,0xb69c68);
-                Box(0,0,.232f,.434f,.41f,.648f,0x396671);Box(0,0,.87f,.658f,.664f,.082f,0xd39342);
-                Box(0,0,.946f,.521f,.546f,.078f,0x325367);
-                for(int i=0;i<4;i++)Box(0,-.222f,.305f+i*.131f,.092f+i*.024f,.031f,.07f,0xf8ca74,true);
-                var gem=Model("pillar-jade",r=>r.Box(0,0,-.122f,.242f,.241f,.244f,0x5ce6d7),1.312f,true);
-                turning.Add((gem,1));return;
-            }
+            if(b=="artisan_press"){PressAt(p);return;}
+            if(b=="spirit_sluice"||b=="sprinkler_quality"){Millstone(p);return;}
+            if(b=="spirit_pillar"){Pillar(p);return;}
             if(b=="spirit_reactor"||b=="resonance_furnace"||b=="furnace"){
-                bool reactor=b=="spirit_reactor";
-                Box(0,0,0,.924f,.932f,.173f,0x2c3648);Box(0,0,.17f,.791f,.795f,.143f,0xc0a46a);
-                Box(0,0,.3f,.711f,.737f,.59f,0x243945);
-                for(int j=0;j<4;j++){
-                    float dx=j%2==0?.36f:-.36f,dz=j<2?.363f:-.363f;
-                    Box(dx,dz,.18f,.146f,.13f,.906f,0x97acb4);
-                    Box(dx,dz,1.05f,.166f,.166f,.079f,0xf8b03e);
-                }
-                Box(0,0,.942f,.831f,.805f,.101f,0x904931);
-                Box(0,-.372f,.435f,.415f,.066f,.25f,reactor?0x4dbfc7:0xec6826,true);
-                Box(0,0,1.03f,.595f,.593f,.155f,0x313e51);
-                var core=Model("reactor/"+b,r=>{
-                    for(int j=0;j<10;j++)r.Box(Mathf.Sin(j*.62832f)*.27f,Mathf.Cos(j*.62832f)*.27f,0,.109f,.108f,.151f,j%2==0?0x4f8091:0xcfa05a);
-                    r.Box(0,0,.008f,.331f,.342f,.25f,reactor?0x5dfbe3:0xff9d43);
-                },1.18f,true);turning.Add((core,2));
-                PointLight(scenery,p+Vector3.up*1.56f,reactor?new Color(.26f,1,.82f):new Color(1,.42f,.18f),2.9f);return;
+                Kiln(p,b=="spirit_reactor");return;
             }
             if(b=="memorial_stele"){
                 Box(0,0,0,.831f,.661f,.136f,0x454150);Box(0,0,.126f,.51f,.302f,.882f,0x69747e);
@@ -357,12 +363,7 @@ namespace LingShu.Field
                         foreach(int d in new[]{-1,1})foreach(int k in new[]{-1,1})s.Box(.49f*d,.412f*k,.024f,.173f,.456f,.466f,0x39363b);
                         return;
                     }
-                    s.Box(0,0,.19f,.51f,.713f,.426f,0x3b6f73);s.Box(0,-.383f,.362f,.441f,.392f,.422f,0x6da394);
-                    foreach(int d in new[]{-1,1}){
-                        foreach(int k in new[]{-1,1})s.Box(.166f*d,.259f*k,0,.114f,.129f,.268f,0x214347);
-                        s.Box(.119f*d,-.592f,.56f,.093f,.044f,.073f,0x172c38);
-                        s.Box(.158f*d,-.365f,.78f,.085f,.097f,.273f,0xc99a52);
-                    }
+                    Horned(s);
                 });
                 things[a.id]=tr=Draw(sceneRoot,a.kind==6?"lamp":"solid",mesh).transform;tr.position=pt;
             }
@@ -374,17 +375,17 @@ namespace LingShu.Field
             liveUnits.Clear();
             float delta=Time.unscaledDeltaTime;
             float sunFactor=Mathf.SmoothStep(0,1,Mathf.Clamp01(.51f+.75f*Mathf.Cos((live.time-12)*.262f)));
-            sun.transform.rotation=Quaternion.Euler(41+sunFactor*20,117+live.time*6,0);
-            sun.intensity=.63f+.48f*sunFactor;sun.color=Color.Lerp(new Color(.525f,.667f,1),new Color(1,.93f,.829f),sunFactor);
-            RenderSettings.ambientSkyColor=Color.Lerp(new Color(.43f,.51f,.735f),new Color(.65f,.69f,.88f),sunFactor);
-            RenderSettings.ambientEquatorColor=Color.Lerp(new Color(.34f,.425f,.521f),new Color(.64f,.59f,.619f),sunFactor);
+            sun.transform.rotation=Quaternion.Euler(42+sunFactor*17,139,0);
+            sun.intensity=.57f+.188f*sunFactor;sun.shadowStrength=.62f;sun.color=Color.Lerp(new Color(.525f,.667f,1),new Color(1,.93f,.829f),sunFactor);
+            RenderSettings.ambientSkyColor=Color.Lerp(new Color(.43f,.51f,.735f),new Color(.49f,.54f,.63f),sunFactor);
+            RenderSettings.ambientEquatorColor=Color.Lerp(new Color(.34f,.425f,.521f),new Color(.48f,.445f,.426f),sunFactor);
             RenderSettings.ambientGroundColor=new Color(.26f,.214f,.27f);
             RenderSettings.fogColor=Color.Lerp(new Color(.071f,.136f,.202f),new Color(.688f,.806f,.875f),sunFactor);
-            RenderSettings.fogDensity=Mathf.Lerp(.04f,.011f,Mathf.InverseLerp(20,48,pitch));
+            RenderSettings.fogDensity=Mathf.Lerp(.032f,.005f,Mathf.InverseLerp(20,48,pitch));
             heavens.SetFloat("_Night",1-sunFactor);heavens.SetFloat("_Day",sunFactor);heavens.SetFloat("_Hour",live.time/24);
-            if(ceiling!=null)ceiling.gameObject.SetActive(!openRoof);
+            foreach(var block in sectors.Values)if(block.roof!=null&&block.roof.gameObject.activeSelf==openRoof)block.roof.gameObject.SetActive(!openRoof);
             if(!live.paused)liveTime+=live.speed*delta;
-            foreach(var m in turning)m.t.localRotation=Quaternion.Euler(m.style==1?38:0,m.style==3?Mathf.Sin(liveTime*4)*41:liveTime*27,m.style==1?42:0);
+            foreach(var group in sectors.Values)foreach(var m in group.movers)m.t.localRotation=Quaternion.Euler(m.style==1?38:0,m.style==3?Mathf.Sin(liveTime*4)*41:liveTime*27,m.style==1?42:0);
             shotFlash=Mathf.Max(0,shotFlash-delta);
             foreach(var a in live.a){
                 liveUnits.Add(a.id);
@@ -392,7 +393,7 @@ namespace LingShu.Field
                 if(a.kind==2||a.kind==4||a.kind==6){Thing(a,at);continue;}
                 if(!figures.TryGetValue(a.id,out var f)){
                     int id=a.kind==0?3:a.kind==3?6:a.kind==5?8:a.look;
-                    f=figures[a.id]=MakeFigure(id,at,a.kind==0?.057f:.046f);f.root.name=a.name;
+                    f=figures[a.id]=a.kind==0?SectLeader(at):MakeFigure(id,at,.046f);f.root.name=a.name;
                 }
                 var diff=at-f.root.position;
                 bool moving=diff.sqrMagnitude>.008f;
@@ -425,7 +426,7 @@ namespace LingShu.Field
             foreach(var f in things)if(!liveUnits.Contains(f.Key))vanished.Add(f.Key);
             foreach(string key in vanished){Destroy(things[key].gameObject);things.Remove(key);}
             var avatar=FromWorld(live.a[0].x,live.a[0].y,.69f);
-            foreach(var row in forest){
+            foreach(var group in sectors.Values)foreach(var row in group.grove){
                 var v=row.renderer.transform.position-avatar;
                 var side=Vector3.Dot(v,eye.transform.right);
                 float z=Vector3.Dot(v,eye.transform.forward);

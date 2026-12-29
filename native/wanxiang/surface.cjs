@@ -1,7 +1,9 @@
 'use strict';
 // Evaluated in an isolated copy of the actual game. Do not replace player,
 // inventory, room detection, bill settlement, time stepping or save migration.
-module.exports=async function install(proof){
+module.exports=async function install(options){
+ const proof=options===true||!!options?.proof;
+ const native=!!options?.field;
  const g=window.game;
  const [W,C,R,S]=await Promise.all(['world','config','realm','spacebattle'].map(s=>import('/js/'+s+'.js')));
  const originHero=g.player,originWorld=g.worlds.surface;
@@ -17,6 +19,20 @@ module.exports=async function install(proof){
    const dist=(x-originWorld.spawnX)**2+(y-originWorld.spawnY)**2;
    if(b?.id==='alchemy_stove'&&!b.blueprint&&dist<best){best=dist;base.x=x;base.y=y}
  }
+ // The simulation and DOM stay live. Do not draw the hidden second world.
+ // Leaving the surface, a special scene or F7 uses the untouched full renderer.
+ const renderer=g.renderer;
+ const draw=renderer.render;
+ let miniAt=0;
+ renderer.render=function(subject,dt){
+   if(subject!==g||lastView==='canvas'||!lastView||!g.running||g.activeLayer!=='surface')
+     return draw.call(this,subject,dt);
+   const now=performance.now();
+   if(lastView!=='field'&&now>=miniAt&&this.minimap&&this.mctx&&g.player&&this._renderMinimap){
+     miniAt=now+250;
+     this._renderMinimap(g,g.worlds.surface,g.getCurrentEnemies());
+   }
+ };
  const note=t=>events.push(t);
  function worldPointer(c){
   const x=(c.wx-g.camera.x)*g.camera.zoom+(g.renderer?._viewW||innerWidth)/2;
@@ -59,19 +75,65 @@ module.exports=async function install(proof){
    return {id,kind,name:text(p.name||p.type||p.kind),x:n(p.x),y:n(p.y),dir:n(p.facing),hp:n(p.hp),max:n(p.maxHp),busy:!!(p.atkCd>0||p.actionAnim?.timer>0||p.workProgress>0),selected:!!p.selected,fly:!!p.swordFlight,
      state:text(p.state||p.role),look:Math.abs((p.appearanceSeed||p.appearance?.seed||id.length)|0)%4,dead:!!p.downed};
  }
+ // Keep one source of truth. Read the same slot descriptor and sprites as the
+ // original hotbar. Send small images once on their own reliable channel.
+ const icons=new Map();
+ let strip=null,stripAt=0,stripSlot=-1;
+ const get=id=>document.getElementById(id);
+ const shown=id=>{const el=get(id);return !!el&&!el.hidden&&!el.classList.contains('hidden')};
+ const caption=id=>text(get(id)?.textContent?.trim());
+ function fieldStrip(now,p,newIcons) {
+   if(strip&&now<stripAt&&stripSlot===g.activeHotbar)return strip;
+   const art=(key,data)=>{
+     if(!key||!data||icons.get(key)===data||!data.startsWith('data:image/png;base64,')||data.length>131072)return;
+     newIcons.push({key,data:data.substring(22)});icons.set(key,data);
+   };
+   const hot=Array.from({length:10},(_,i)=>{
+     const slot=g.backpackSlots?.[i];
+     if(!slot)return {key:'',label:'',count:''};
+     const info=g.getSlotDisplayInfo(slot);
+     const key=text(info?.iconKey||slot.id);
+     if(!icons.has(key))art(key,g.sprites?.getItemDataUrl?.(key));
+     return {key,label:text(info?.name||slot.id),count:info?.count==null?'':String(info.count)};
+   });
+   art('@hero',g.ui?.fieldPortrait?.src||g.ui?._getPortraitUrlForDir?.(p,'south'));
+   const prompt=shown('interactionPrompt')?Array.from(get('interactionPrompt').querySelectorAll('.prompt-pill'),el=>{
+     const key=el.querySelector('kbd')?.textContent||'';
+     return text((key?key+'  ':'')+(el.querySelector('span:last-child')?.textContent||''));
+   }).slice(0,2).join('   /   '):'';
+   const letter=get('pendingLetterStack')?.firstElementChild;
+   strip={hot,calendar:(C.SEASONS[g.seasonIdx]?.name||'')+'  第'+g.day+'日',weather:caption('hudWeatherText'),zone:caption('hudZoneBadge'),
+     realm:(C.REALMS[p.realm]?.name||'')+(p.daoPoints?' · '+p.daoPoints+'道':''),hunger:n(p.hunger),sanity:n(p.sanity),qi:n(p.qi),limit:n(p.maxQi),
+     prompt,notice:caption('toastContainer'),letter:text(letter?.querySelector('.pending-letter-title')?.textContent?.trim()),
+     openLetters:get('pendingLetterStack')?.childElementCount||0};
+   stripAt=now+125;stripSlot=g.activeHotbar;
+   return strip;
+ }
+ function needsOriginal(){
+   const a=g.colonyHud?.state;
+   return g.controlMode!=='rpg'||a?.architectOpen||a?.selectedEntity||a?.resourceTreeExpanded||
+     !!(g.ui?.logOpen||g.ui?.minimapOpen||g.ui?.radialWheelOpen||g.fishing?.active||g.fishingMini?.active||g.activeZoneTool||
+       g.activeBlueprint||g._workshopHand?.id||g._workshopHand?.itemId||g.tacticalBar?.pendingTargetKind)||
+     ['fishingWidget','fishingMiniWidget','hotkeyOverlay','coopChatBar'].some(shown);
+ }
  window.wanxiang=({pack,forced})=>{
   const p=g.player,w=g.worlds?.surface;
   const active=!!(g.running&&p&&w);
   const classic=forced||!active||g.activeLayer!=='surface'||R.isSecretRealmActive(g)||S.isSpaceBattleActive(g)||!!g.logisticsOverlay;
-  const view=classic?'canvas':'overlay';
-  if(view!==lastView){document.documentElement.classList.toggle('wanxiang',!classic);lastView=view}
+  const blessing=!!g.ui?.isRiftBlessingPickerOpen?.();
+  const blocked=!!(blessing||g.hasBlockingModal||g.ui?.currentModal||g.activeEvent||g.npcDialogueOpen);
+  const view=classic?'canvas':(native&&!blocked&&!needsOriginal()?'field':'overlay');
+  const root=document.documentElement;
+  if(view!==lastView){root.classList.toggle('wanxiang',!classic);lastView=view}
+  root.classList.toggle('wanxiang-sheet',!!(native&&!classic&&g.ui?.currentModal&&shown('modalBackdrop')));
   for(const c of pack){
    if(c.op==='focus'){
-    if(!c.on){restore=g.speed;g.setSpeed(0);window.dispatchEvent(new Event('blur'))}
+    if(!c.on){if(g.speed>0)restore=g.speed;g.setSpeed(0);window.dispatchEvent(new Event('blur'))}
     else if(restore>0){g.setSpeed(restore);restore=0}
    }
    if(!active)continue;
-   if(c.op==='pointer')worldPointer(c);
+   if(c.op==='letter'&&!blocked&&view==='field')get('pendingLetterStack')?.querySelector('.pending-letter-open')?.click();
+   if(c.op==='pointer'&&(!blocked||c.what==='up'))worldPointer(c);
    if(c.op==='speed'&&[0,1,2,4].includes(c.speed))g.setSpeed(c.speed);
    if(c.op==='tool'&&['brick_wall','auto_door','alchemy_stove','assembler','stone_floor','furnace','spirit_lamp','med_bed','dining_table','artisan_keg','storage_chest','drying_rack','__demolish__',''].includes(c.key)){
      g.clearBuildSelection();if(c.key)g.buildSelection=c.key;checkAt=0;
@@ -115,8 +177,10 @@ module.exports=async function install(proof){
     if(serial<6)note(JSON.stringify(types));
   }
   const report=events.join(' ; ');events=[];
+  const newIcons=[];
+  const bar=view==='field'?fieldStrip(now,p,newIcons):null;
   const b=g.buildSelection||g.activeOrderTool;
-  return {view,seq:++serial,modal:!!(g.hasBlockingModal||g.ui?.currentModal||g.activeEvent||g.npcDialogueOpen),menu:text(g.ui?.currentModal||g.activeEvent?.title),speed:n(g.speed),time:n(g.timeOfDay),
+  return {view,bar,newIcons,seq:++serial,modal:blocked,menu:text(g.ui?.currentModal||g.activeEvent?.title||(blessing?'blessing':'')),speed:n(g.speed),time:n(g.timeOfDay),
     sect:text(g.sectName),mode:g.controlMode,layer:g.activeLayer,day:g.day,realm:text(C.REALMS[p.realm]?.name),weapon:text(p.weapon),tool:text(b),toolName:text(C.BUILDINGS[b]?.name||(b==='__demolish__'?'拆除':b==='chop'?'砍伐':b==='harvest'?'收获':'')),ammo:g.inv.ammo||0,
     credits:n(g.inv.credits),stone:g.inv.stone,wood:g.inv.wood,iron:g.inv.iron,
     roster:g.disciples.length,hero:p.name,shots:attack,aimX:n(g.mouse.worldX),aimY:n(g.mouse.worldY),

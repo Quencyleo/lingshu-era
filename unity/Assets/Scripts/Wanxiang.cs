@@ -28,6 +28,8 @@ namespace LingShu.Field
             public bool ok,modal,paused;
             public float aimX,aimY,cx,cy,time,speed;
             public Wanderer[] a;
+            public int panelId;
+            public GroundInfo bar;
         }
         [Serializable] sealed class Field
         {
@@ -65,7 +67,7 @@ namespace LingShu.Field
             wanxiang=true;
             inspection=args.Contains("-ls-wanxiang-check");
             Application.runInBackground=true;
-            Application.targetFrameRate=60;
+            PaceWindow();
             string Arg(string key,string alt){
                 int k=Array.IndexOf(args,key);return k>=0&&k+1<args.Length?Path.GetFullPath(args[k+1]):alt;
             }
@@ -95,6 +97,11 @@ namespace LingShu.Field
                     UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
                     StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,CreateNoWindow=true
                 };
+                // A staged adapter can point at the installed game instead of copying the game.
+                config.EnvironmentVariables["LINGSHU_WANXIANG_SOURCE"]=Arg("-ls-source",Path.GetFullPath(Path.Combine(room,"../..")));
+                config.EnvironmentVariables["LINGSHU_FIELD_BAR"]="1";
+                config.EnvironmentVariables["LINGSHU_PANEL_WRITER"]="2";
+                if(inspection&&args.Contains("-ls-packed"))config.EnvironmentVariables["LINGSHU_PACKED_ONLY"]="1";
                 var node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
                 if(File.Exists(node))config.FileName=node;
                 // The desktop launcher may have a different PATH from the terminal.
@@ -119,12 +126,12 @@ namespace LingShu.Field
                     for(;;){
                         int type=r.ReadByte(),size=r.ReadInt32();
                         if(size<=0||size>16777216)throw new IOException("数据大小异常");
+                        if(type==4||type==5||type==6||type==7||type==11||type==12){ReceivePanel(r,type,size);continue;}
                         var data=r.ReadBytes(size);
                         if(data.Length!=size)throw new EndOfStreamException();
                         lock(gate){
                             if(type==0)reportData=data;
                             else if(type==1)siteData=data;
-                            else if(type==4||type==5){imageData=data;photoLayer=type==5;}
                             else notes.Enqueue((type,Encoding.UTF8.GetString(data)));
                         }
                     }
@@ -141,6 +148,7 @@ namespace LingShu.Field
         }
         void OnApplicationQuit()
         {
+            DropStill();
             if(original==null){saveLease?.Dispose();return;}
             try{original.StandardInput.WriteLine("quit");original.StandardInput.Close();
                 if(!original.WaitForExit(3500))Debug.LogWarning("Waiting for local simulation to stop");}
@@ -160,13 +168,14 @@ namespace LingShu.Field
         void ReadFrame()
         {
             byte[] packet,terrain,image;
-            bool full;
+            bool full,raw;int stamp;
             lock(gate){
-                packet=reportData;terrain=siteData;image=imageData;full=photoLayer;
+                packet=reportData;terrain=siteData;image=imageData;full=photoLayer;raw=rawPanel;stamp=panelStamp;
                 reportData=siteData=imageData=null;
                 while(notes.Count>0){
                     var n=notes.Dequeue();
-                    if(n.type==9)Debug.Log("[RPG] "+n.message);
+                    if(n.type==10)KeepGlyph(n.message);
+                    else if(n.type==9)Debug.Log("[RPG] "+n.message);
                     else if(n.type==8)StopAt("模拟进程中断："+n.message);
                     else {
                         var msg=JsonUtility.FromJson<Mail>(n.message).message;
@@ -175,29 +184,40 @@ namespace LingShu.Field
                 }
             }
             if(packet!=null){
+                MeasureFeed();
                 var l=JsonUtility.FromJson<Live>(Encoding.UTF8.GetString(packet));
                 if(l!=null){
                     lastPulse=Time.realtimeSinceStartup;
                     if(l.a!=null&&l.a.Length>0){
-                        if(booting){
-                            pivot=FromWorld(l.cx,l.cy,.34f);booting=false;
+                        if(booting&&live==null){
+                            pivot=FromWorld(l.cx,l.cy,.34f);
                             Debug.Log($"[Wanxiang] {l.hero}/{l.sect} day={l.day} roster={l.roster} weapon={l.weapon} inventory={l.credits} scene={l.layer}");
                             if(preview){
-                                freeCamera=true;pivot=new Vector3(l.sx-1,.35f,-l.sy-.56f);
-                                pitch=54;distance=10.7f;yaw=-9;
-                                ToastHere("实建副本　·　End 看屋顶　·　中键旋转　·　F6 隐藏界面　·　Home 回掌门");
+                                freeCamera=true;pivot=new Vector3(l.sx-1,.35f,-l.sy-.16f);
+                                pitch=61;distance=16.8f;yaw=0;
+                                ToastHere("双坊  ·  End 查看屋顶    Home 回到掌门    F7 原界面");
                             }else ToastHere("空格开始　·　WASD 掌门　E 行囊　Tab 统筹　F7 原画　F1 操作");
                         }
                         if(l.mode=="rpg"&&live?.mode=="colony")freeCamera=false;
                         if(l.report?.Length>0)Debug.Log("[Action] "+l.report);
                         if(l.shots>(live?.shots??0))shotFlash=.35f;
+                        TrackPace(l);
                         live=l;
                     }else if(!booting)live=l;
                 }
             }
-            if(terrain!=null){site=JsonUtility.FromJson<Field>(Encoding.UTF8.GetString(terrain));RebuildSite();}
-            if(image!=null){
-                if(pane.LoadImage(image,false)){classicPane=full;pane.filterMode=FilterMode.Bilinear;pane.wrapMode=TextureWrapMode.Clamp;paneVersion++;}
+            if(terrain!=null){
+                double at=NowMS;site=JsonUtility.FromJson<Field>(Encoding.UTF8.GetString(terrain));RebuildSite();
+                if(sampling){received++;tilesMS.Add(NowMS-at);}
+            }
+            if(!Classic&&(booting||image==null&&terrain==null))DrainSectors(booting);
+            if(image!=null)UploadPanel(image,raw,full,stamp);
+            if(FieldHUD)classicPane=false;
+            if(booting&&live?.a!=null&&site!=null&&workQueue.Count==0){
+                booting=false;
+                if(Background&&!inspection)Send(new ActionMsg{op="focus",on=false});
+                frameAt=lastUpdate=0;
+                Debug.Log($"[Ready] day={live.day} terrain={builtSectors} ui={live.view} icons={glyphs.Count}");
             }
             if(Time.realtimeSinceStartup-lastPulse>(booting?64:18))StopAt("未收到模拟心跳，请查看日志，进度未重置");
         }
@@ -209,6 +229,8 @@ namespace LingShu.Field
         {
             var rect=ScreenArea;
             eye.pixelRect=rect;
+            eye.orthographic=true;
+            eye.orthographicSize=distance*.425f;
             float delta=Time.unscaledDeltaTime;
             if(!freeCamera)pivot=Vector3.Lerp(pivot,FromWorld(live.cx,live.cy,.38f),1-Mathf.Exp(-delta*15));
             if(viewDetached!=freeCamera||freeCamera&&(pivot-viewedAt).sqrMagnitude>9){
@@ -223,7 +245,16 @@ namespace LingShu.Field
             (KeyCode.Tab,"Tab"),(KeyCode.Escape,"Escape"),(KeyCode.Space,"Space"),(KeyCode.LeftShift,"Shift"),(KeyCode.LeftControl,"Control"),
             (KeyCode.Return,"Enter"),(KeyCode.Backspace,"Backspace"),(KeyCode.Delete,"Delete"),(KeyCode.UpArrow,"ArrowUp"),(KeyCode.DownArrow,"ArrowDown"),
             (KeyCode.LeftArrow,"ArrowLeft"),(KeyCode.RightArrow,"ArrowRight"),(KeyCode.F2,"F2"),(KeyCode.F3,"F3"),(KeyCode.F4,"F4"),(KeyCode.Minus,"-"),(KeyCode.Equals,"=")};
-        void KeyLive(string key,bool down)=>Send(new ActionMsg{op="key",key=key,on=down});
+        void KeyLive(string key,bool down)
+        {
+            if(down&&MotionKey(key)&&CanOfferPlay){
+                if(firstPause)ResumePlay("move");
+                else ToastHere("游戏已暂停  ·  空格继续");
+            }
+            if(down&&key=="Space"&&CanOfferPlay)
+                Debug.Log($"[Play] request=space seq={live.seq} initial={firstPause}");
+            Send(new ActionMsg{op="key",key=key,on=down});
+        }
         void PointLive(string what,int button=0,int wheel=0,Vector3? pointer=null)
         {
             var rect=ScreenArea;
@@ -232,7 +263,7 @@ namespace LingShu.Field
             if(!Classic&&!live.modal)point=PickWorkpoint(xy,point);
             var msg=new ActionMsg{op="pointer",what=what,button=button,buttons=(Input.GetMouseButton(0)?1:0)+(Input.GetMouseButton(1)?2:0),
                 x=Mathf.Clamp((int)((xy.x-rect.x)/Scale),0,1439),y=Mathf.Clamp(899-(int)((xy.y-rect.y)/Scale),0,899),
-                wx=point.x*32,wy=-point.z*32,worldOnly=viewHidden&&!live.modal&&!Classic,ctrl=Input.GetKey(KeyCode.LeftControl),shift=Input.GetKey(KeyCode.LeftShift),delta=wheel};
+                wx=point.x*32,wy=-point.z*32,worldOnly=FieldHUD||viewHidden&&!live.modal&&!Classic,ctrl=Input.GetKey(KeyCode.LeftControl),shift=Input.GetKey(KeyCode.LeftShift),delta=wheel};
             Send(msg);
         }
         // A tall stove covers part of the ground tile behind it. Aim at its
@@ -261,9 +292,9 @@ namespace LingShu.Field
             if(Input.GetKeyDown(KeyCode.F6)){viewHidden=!viewHidden;palette=false;}
             if(Input.GetKeyDown(KeyCode.End)&&!Classic)ToggleLiveRoof();
             if(Input.GetKeyDown(KeyCode.F7)){Send(new ActionMsg{op="classic"});viewHidden=false;help=palette=false;}
-            if(Input.GetKeyDown(KeyCode.F5))Send(new ActionMsg{op="save"});
+            if(Input.GetKeyDown(KeyCode.F5))SaveLive();
             if(Input.GetKeyDown(KeyCode.F8))StartCoroutine(SaveFrame(Path.Combine(homeDir,"山河-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+".png")));
-            if(Input.GetKeyDown(KeyCode.Pause)||Input.GetKeyDown(KeyCode.BackQuote))Send(new ActionMsg{op="speed",speed=live.speed>0?0:1});
+            if(!live.modal&&!help&&(Input.GetKeyDown(KeyCode.Pause)||Input.GetKeyDown(KeyCode.BackQuote)))Send(new ActionMsg{op="speed",speed=live.speed>0?0:selectedPace});
             if(Input.GetKeyDown(KeyCode.Home)&&!Classic){
                 if(!freeCamera){freeCamera=true;pivot=new Vector3(live.sx+.5f,.38f,-live.sy-.5f);distance=13.8f;}
                 else{freeCamera=false;distance=14.5f;}
@@ -276,7 +307,7 @@ namespace LingShu.Field
                     if(help&&key!=KeyCode.Escape)return;
                     if(key==KeyCode.Escape&&help){help=false;return;}
                     if(key==KeyCode.Escape&&palette){palette=false;ToolLive("");return;}
-                    if(key==KeyCode.Tab||name=="w"||name=="a"||name=="s"||name=="d")freeCamera=false;
+                    if(!live.modal&&(key==KeyCode.Tab||MotionKey(name)))freeCamera=false;
                     if(pressedKeys.Add(name))KeyLive(name,true);
                 }
                 if(Input.GetKeyUp(key)&&pressedKeys.Remove(name))KeyLive(name,false);
@@ -286,7 +317,7 @@ namespace LingShu.Field
             var mouse=Input.mousePosition;
             var screen=ScreenArea;
             var gui=new Vector2((mouse.x-screen.x)/Scale,900-(mouse.y-screen.y)/Scale);
-            bool inside=screen.Contains((Vector2)mouse)&&!help&&!(palette&&!Classic&&!live.modal&&bar.Contains(gui));
+            bool inside=screen.Contains((Vector2)mouse)&&(!live.modal||ShowPane)&&!help&&!BlocksWorld(gui)&&!BlocksRibbon(gui)&&!(palette&&!Classic&&!live.modal&&bar.Contains(gui));
             bool orbit=!live.modal&&!Classic;
             if(orbit&&Input.GetMouseButton(2)&&!Input.GetMouseButtonDown(2)){
                 if(Input.GetKey(KeyCode.LeftShift)){
@@ -312,13 +343,14 @@ namespace LingShu.Field
         Vector3 lastSent;
         void UpdateWanxiang()
         {
-            ReadFrame();
+            PaceWindow();MeasureFrame();ReadFrame();
             if(stopped||booting)return;
             if(!inspection)LiveInput();
             if(live.a==null)return;
-            PositionLive();RefreshOriginal();
+            PresentScene();
             if(Time.realtimeSinceStartup>=traceTime){
-                Debug.Log($"[Wanxiang] frame={Time.frameCount} seq={live.seq} screen={live.view} hero={live.hero} pos={live.a[0].x:F1},{live.a[0].y:F1} day={live.day} pace={live.speed} mode={live.mode} menu={live.menu} actors={live.a.Length} shots={live.shots} focus={Application.isFocused}");
+                Debug.Log($"[Wanxiang] frame={Time.frameCount} seq={live.seq} screen={live.view} hero={live.hero} pos={live.a[0].x:F1},{live.a[0].y:F1} day={live.day} pace={live.speed} mode={live.mode} menu={live.menu} actors={live.a.Length} shots={live.shots} focus={!Background} windowFocus={Application.isFocused} paused={live.paused} modal={live.modal} sectors={sectors.Count} pending={workQueue.Count} built={builtSectors} packets={sitePackets} edits={lastEdits} batchMaxMs={worstSector:F1} frameMaxMs={peakFrame:F1} over50={over50} slowVisible={visibleSlow} target={rate} sceneDraws={scenes} snapshots={stillShots} uiSwaps={swaps} uploadMaxMs={maxUpload:F2} raw={rawFrames} packed={packedFrames}");
+                worstSector=peakFrame=maxUpload=0;over50=visibleSlow=scenes=stillShots=swaps=0;
                 traceTime=Time.realtimeSinceStartup+10;
             }
         }

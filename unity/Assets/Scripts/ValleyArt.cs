@@ -25,6 +25,12 @@ namespace LingShu.Field
                 for(int j=0;j<4;j++)tint.Add(color);
                 triangles.Add(k);triangles.Add(k+1);triangles.Add(k+2);triangles.Add(k);triangles.Add(k+2);triangles.Add(k+3);
             }
+            public void SurfaceTint(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color32 ca,Color32 cb,Color32 cc,Color32 cd)
+            {
+                int i=tint.Count;
+                Face(a,b,c,d,ca);
+                tint[i+1]=cb;tint[i+2]=cc;tint[i+3]=cd;
+            }
             public void Box(float x,float z,float y,float w,float d,float h,int rgb)
             {
                 float l=x-w/2, r=x+w/2, s=z-d/2, n=z+d/2;
@@ -35,6 +41,8 @@ namespace LingShu.Field
                 Face(a,a+t,e+t,e,color);Face(e,e+t,c+t,c,color);
                 Face(c,c+t,b+t,b,color);Face(e,c,b,a,color);
             }
+            public bool Empty=>xyz.Count==0;
+            public void Clear(){xyz.Clear();uv.Clear();tint.Clear();triangles.Clear();}
             public Mesh Bake()
             {
                 Mesh m=new Mesh();
@@ -79,8 +87,10 @@ namespace LingShu.Field
         {
             if(materials.TryGetValue(id,out Material m))return m;
             m=new Material(jade){name=id,enableInstancing=true};
-            if(id!="solid"&&id!="lamp")m.mainTexture=Picture(id);
-            m.SetFloat("_Glow",id=="lamp"?.84f:id.EndsWith("_lit")?.62f:.05f);
+            int finish=id=="meadow"?-2:id=="leaf"?6:id=="slate"?7:id=="alloy"?1:id=="timber"?2:id=="brass"?3:id=="masonry"?4:id=="lacquer"?5:id=="solid"||id=="lamp"?0:-1;
+            m.SetFloat("_Finish",finish);
+            if(finish==-1)m.mainTexture=Picture(id);
+            m.SetFloat("_Glow",id=="lamp"?.30f:id.EndsWith("_lit")?.32f:.01f);
             if(id.StartsWith("water"))m.SetFloat("_Water",1f);
             materials.Add(id,m);return m;
         }
