@@ -30,3 +30,11 @@ coop_worker/.wrangler/
 *.env
 .dev.vars
 一键部署到Cloudflare.bat
+
+# 跨端开发只跟踪源码和脱敏提示词，不带本机运行环境
+node_modules/
+万象宗门-独立进度/
+python-path.txt
+/Local/
+/play41/
+/qa-after/
