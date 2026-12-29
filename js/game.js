@@ -95,6 +95,7 @@ import * as SiegeCampaign from './siegeCampaign.js';
 import * as SiegeView from './siegeView.js';
 import * as Armory from './armory.js';
 import { createEventBus, STANDARD_GAME_EVENTS } from './eventBus.js';
+import * as RuntimeLog from './runtimeLog.js';
 import { listenForLanternStory, startLanternStory } from './lanternStory.js';
 import * as CoreRegistry from './coreRegistry.js';
 import * as SaveMigrator from './saveMigrator.js';
@@ -2266,6 +2267,7 @@ export class LingShuGame {
     this.camera.y = cy;
     this.camera.zoom = DEFAULT_CAMERA_ZOOM;
     this.running = true;
+    RuntimeLog.record('new_game');
     this.audio.startBgm();
     this.ui.showGameHud();
     this.ui?.renderPendingLetters?.();
@@ -9362,6 +9364,7 @@ export class LingShuGame {
         return { ok: false, reason: localRes.reason || 'invalid', slot };
       }
       if (postLocalStale() || staleRejected) return { ok: false, stale: true, slot };
+      RuntimeLog.record(serverSaved ? 'save' : (savedLocal || steamSynced ? 'save_local_only' : 'save_error'));
       if (!savedLocal && !steamSynced && !serverSaved) {
         if (!opts.silent && saveSessionId === this._saveSessionId && (this._sessionGen || 1) === saveSessionGen) {
           this.toast('[存档异常] 存档写入失败（本地与云端均未成功），请尽快在存读档中心导出存档 JSON！', 'warn');
@@ -9607,6 +9610,7 @@ export class LingShuGame {
     }
 
     if (!winner) {
+      RuntimeLog.record('load_error');
       this.toast('未找到有效存档文件！', 'warn');
       return false;
     }
@@ -9632,6 +9636,7 @@ export class LingShuGame {
     // 先严格校验胜出存档合法性，再套用完整运行态事务回滚边界水合与同步（严禁失败毁攻城态或上传非法档！）
     const check = this._validateAndSanitizeSaveData(data);
     if (!check.ok) {
+      RuntimeLog.record('load_error');
       this.toast(`读取存档失败（存档结构受损）：${check.reason}`, 'warn');
       return false;
     }
@@ -9645,8 +9650,11 @@ export class LingShuGame {
     // P0-01：读档生效替换世界前，必须先切断并作废当前联机房间！
     try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     try {
+      RuntimeLog.phase('load');
       this._applySaveData(isolatedCandidate, winner.fromBackup ? '从自动备份恢复' : '读取存档');
     } catch (applyErr) {
+      RuntimeLog.record('load_error', applyErr);
+      RuntimeLog.phase('idle');
       console.error('[LingShu LoadGame Rollback]', applyErr);
       if (rollbackSnap) {
         try { this._restoreRuntimeRollbackSnapshot(rollbackSnap); } catch (rbErr) { console.error('[LingShu LoadGame Rollback Error]', rbErr); }
@@ -9657,6 +9665,8 @@ export class LingShuGame {
       this._pendingA11yCommitRef = null;
     }
 
+    RuntimeLog.record('load');
+    RuntimeLog.phase('idle');
     const postHydrateSessionGen = this._sessionGen;
     if (SAVE_SLOTS.includes(slot)) {
       this.activeSaveSlot = slot;
@@ -11007,6 +11017,7 @@ export class LingShuGame {
       controlMode: this.controlMode || 'rpg',
       activeSaveSlot: this.activeSaveSlot || 'autosave',
     };
+    RuntimeLog.record(st.consecutiveCount >= 3 ? 'suspended' : 'loop_error', err);
     if (st.consecutiveCount >= 3 && !st.suspended) {
       st.suspended = true;
       this._autosaveSuspended = true;
@@ -11028,6 +11039,7 @@ export class LingShuGame {
   loop(now) {
     try {
       if (this._loopErrorState?.suspended) return;
+      RuntimeLog.frame(this);
       this._stepLoopFrame(now);
       if (this._loopErrorState && this._loopErrorState.consecutiveCount > 0) {
         this._loopErrorState.consecutiveCount = 0;
@@ -11036,6 +11048,7 @@ export class LingShuGame {
     } catch (err) {
       this._handleLoopFrameException(err);
     } finally {
+      if (!this._loopErrorState?.suspended) RuntimeLog.finish();
       requestAnimationFrame((t) => this.loop(t));
     }
   }
@@ -11045,6 +11058,7 @@ export class LingShuGame {
     this.lastTime = now;
 
     if (!this.running && this.previewGame) {
+      RuntimeLog.phase('preview');
       const pg = this.previewGame;
       if (pg.paint) {
         this._syncGpuCanvasVisibility(true);
@@ -11070,7 +11084,7 @@ export class LingShuGame {
         const _r0 = performance.now();
         this.renderer.render(pg, rawDt);
         this._recordFrameMetrics(now, performance.now() - _r0);
-      } catch (_) {}
+      } catch (err) { RuntimeLog.record('step_error', err); }
       return;
     }
 
@@ -11080,6 +11094,7 @@ export class LingShuGame {
 
       // 360° 深空仙舟星舰大战全屏独占循环（跳过地面逻辑与地面渲染，保留成就与音频系统）
       if (isSpaceBattleActive(this)) {
+        RuntimeLog.phase('space');
         this._syncGpuCanvasVisibility(true);
         document.body.classList.remove('secret-realm-active');
         if (this._lastWeatherAmbience && this._lastWeatherAmbience !== 'clear') {
@@ -11095,7 +11110,7 @@ export class LingShuGame {
         try {
           Multiplayer.updateMultiplayer?.(this, rawDt);
           NetAuthority.tickNetAuthority?.(this, rawDt);
-        } catch (_) {}
+        } catch (err) { RuntimeLog.record('step_error', err); }
         const _r0 = performance.now();
         renderSpaceBattle(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
@@ -11106,6 +11121,7 @@ export class LingShuGame {
       const inSecretRealm = !!Realm?.isSecretRealmActive?.(this);
       document.body.classList.toggle('secret-realm-active', inSecretRealm);
       if (inSecretRealm) {
+        RuntimeLog.phase('realm');
         this._syncGpuCanvasVisibility(true);
         if (!this._wasInSecretRealm) {
           this._wasInSecretRealm = true;
@@ -11132,7 +11148,7 @@ export class LingShuGame {
         try {
           Multiplayer.updateMultiplayer?.(this, rawDt);
           NetAuthority.tickNetAuthority?.(this, rawDt);
-        } catch (_) {}
+        } catch (err) { RuntimeLog.record('step_error', err); }
         const _r0 = performance.now();
         Realm.renderSecretRealm?.(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
@@ -11277,6 +11293,7 @@ export class LingShuGame {
         }
         const prevPx = this.player.x;
         const prevPy = this.player.y;
+        RuntimeLog.phase('player');
         this._withDevOneHitBuff(() => updatePlayer(this, simDt));
         if(this.campShare)handInAtCamp(this,totalSimDt);
         if (this._devInfiniteQiAmmo) {
@@ -11311,23 +11328,36 @@ export class LingShuGame {
         const stepCount = totalSimDt > 0.05 ? Math.min(10, Math.ceil(totalSimDt / 0.05)) : 1;
         const subDt = stepCount > 1 ? Math.min(0.05, totalSimDt / stepCount) : totalSimDt;
         for (let _simStep = 0; _simStep < stepCount; _simStep++) {
+          RuntimeLog.phase('ranch');
           Ranching.updateRanching(this, subDt);
-          try { DwarfFortress.updateFortress?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('fortress');
+          try { DwarfFortress.updateFortress?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           if (!suppressGuestSpawns) {
-            try { LivingWorld.updateLivingWorld?.(this, subDt); } catch (_) {}
-            try { ColonySim.updateColonySim?.(this, subDt); } catch (_) {}
+            RuntimeLog.phase('livingWorld');
+            try { LivingWorld.updateLivingWorld?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+            RuntimeLog.phase('colony');
+            try { ColonySim.updateColonySim?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           }
-          try { ResearchSystem.updateResearchSystem?.(this, subDt); } catch (_) {}
-          try { WorldDepthAndAi.updateWonderSanctuaries?.(this, subDt); } catch (_) {}
-          try { CoreOverhaul.updateCoreOverhaul?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('research');
+          try { ResearchSystem.updateResearchSystem?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+          RuntimeLog.phase('sanctuaries');
+          try { WorldDepthAndAi.updateWonderSanctuaries?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+          RuntimeLog.phase('core');
+          try { CoreOverhaul.updateCoreOverhaul?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           if (!suppressGuestSpawns) {
+            RuntimeLog.phase('disciples');
             updateDisciples(this, subDt);
-            try { Kinship.updateDiscipleKinship?.(this, subDt); } catch (_) {}
+            RuntimeLog.phase('kinship');
+            try { Kinship.updateDiscipleKinship?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           }
+          RuntimeLog.phase('beasts');
           updateBeasts(this, subDt);
-          try { Anatomy.updateAnatomy?.(this, subDt); } catch (_) {}
-          try { ScavengeMod.updateScavengeMod?.(this, subDt); } catch (_) {}
-          try { Vehicles.updateVehicles?.(this, subDt, { keys: this.keys, emitSoundWave: this.emitSoundWave }); } catch (_) {}
+          RuntimeLog.phase('anatomy');
+          try { Anatomy.updateAnatomy?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+          RuntimeLog.phase('scavenge');
+          try { ScavengeMod.updateScavengeMod?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+          RuntimeLog.phase('vehicles');
+          try { Vehicles.updateVehicles?.(this, subDt, { keys: this.keys, emitSoundWave: this.emitSoundWave }); } catch (err) { RuntimeLog.record('step_error', err); }
           if (this._gunnerFireCd > 0) this._gunnerFireCd = Math.max(0, this._gunnerFireCd - subDt);
           // #27 仅当收到房主 gunner_seat_ack 后（mp.gunnerVehicleId 已确认）才同步炮手坐标；司机离席/断线立即清退
           const confirmedSeat = this._getConfirmedGunnerSeat?.();
@@ -11337,7 +11367,9 @@ export class LingShuGame {
           } else if (this._gunnerVehiclePeer) {
             this._leaveCoopVehicleGunner(true);
           }
-          try { Expeditions.updateExpedition?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('expeditions');
+          try { Expeditions.updateExpedition?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+          RuntimeLog.phase('power');
           const power = Factory.computePowerSnapshot(this, subDt);
           if (this._devOneHitKill && Array.isArray(this.projectiles) && this.projectiles.length > 0) {
             for (let pi = 0; pi < this.projectiles.length; pi++) {
@@ -11347,24 +11379,34 @@ export class LingShuGame {
               }
             }
           }
+          RuntimeLog.phase('combat');
           updateCombatAndEnemies(this, subDt);
           if (!suppressGuestSpawns) {
+            RuntimeLog.phase('factory');
             Factory.updateFactory(this, subDt, power);
           }
           // updateSectFormation 读取 game.power；战损使电网重算时使用最新快照。
+          RuntimeLog.phase('defense');
           Formation.updateSectFormation(this, subDt, this.power);
-          try { Ecology.updateBasinEcology?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('ecology');
+          try { Ecology.updateBasinEcology?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           if (!suppressGuestSpawns) {
-            try { PassSiege.updatePassSieges?.(this, subDt); } catch (_) {}
+            RuntimeLog.phase('siege');
+            try { PassSiege.updatePassSieges?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           }
-          try { Megastructures.updateMegastructures?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('megastructures');
+          try { Megastructures.updateMegastructures?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           if (!suppressGuestSpawns) {
-            try { OrbitalDescent.updateOrbitalDescent?.(this, subDt); } catch (_) {}
-            try { RaidDirector.updateRaidDirector?.(this, subDt); } catch (_) {}
+            RuntimeLog.phase('orbital');
+            try { OrbitalDescent.updateOrbitalDescent?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
+            RuntimeLog.phase('raidDirector');
+            try { RaidDirector.updateRaidDirector?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           }
-          try { SandboxFusion.updateSandboxFusion?.(this, subDt); } catch (_) {}
+          RuntimeLog.phase('sandbox');
+          try { SandboxFusion.updateSandboxFusion?.(this, subDt); } catch (err) { RuntimeLog.record('step_error', err); }
           if (!suppressGuestSpawns) {
             // 农机、喷灌和晨钟取自 Farming.stepFarm 的同一固定步长时钟。
+            RuntimeLog.phase('economy');
             updateWorldTimeAndEconomy(this, subDt);
           } else {
             // 客机平滑推进本地视觉昼夜时辰（权威日期/季节/血月/入侵由房主同步），严禁客机独立摇骰生成血月与敌袭
@@ -11380,12 +11422,14 @@ export class LingShuGame {
         if (this.openingDropPods?.length || this.openingScorchMarks?.length) {
           this._updateOpeningDropPods(rawDt);
         }
+        RuntimeLog.phase('quests');
         evaluateUltimateQuest(this);
 
         // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界/晋升新房主隔离世界和异常熔断期间禁止写入）
         const isGuestCoop = !!(this._coopSaveIsolated || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
         if (!isGuestCoop && !this._autosaveSuspended && this.day >= (this._lastAutoSaveDay || 1) + 2) {
           this._lastAutoSaveDay = this.day;
+          RuntimeLog.phase('autosave');
           this.saveGame('autosave', { auto: true });
         }
 
@@ -11403,6 +11447,7 @@ export class LingShuGame {
       }
 
       // 更新特效、凌波残影、物理弹跳/飘落粒子与飘字
+      RuntimeLog.phase('effects');
       for (let i = this.effects.length - 1; i >= 0; i--) {
         this.effects[i].life -= rawDt;
         if (this.effects[i].life <= 0) this.effects.splice(i, 1);
@@ -11437,19 +11482,22 @@ export class LingShuGame {
         if (ft.life <= 0) this.floats.splice(i, 1);
       }
 
+      RuntimeLog.phase('network');
       try {
         Multiplayer.updateMultiplayer?.(this, rawDt);
         NetAuthority.tickNetAuthority?.(this, rawDt);
-      } catch (_) {}
+      } catch (err) { RuntimeLog.record('step_error', err); }
       // 若补给箱通过远程弹道/近战在 entities.js 内部爆开授武，实时同步入背包快捷栏
       if (Array.isArray(this.ownedWeapons) && this.ownedEquip && this.ownedWeapons.some(w => EQUIPMENT.weapons?.[w] && !this.ownedEquip.includes(w))) {
         this.syncBackpack();
         this.ui?.renderHotbar?.();
       }
+      RuntimeLog.phase('render');
       const _renderStart = performance.now();
       this.renderer.render(this, rawDt);
       this._recordFrameMetrics(now, performance.now() - _renderStart);
 
+      RuntimeLog.phase('hud');
       this.hudTick += rawDt;
       if (this.hudTick >= 0.16) {
         this.hudTick = 0;
@@ -11460,6 +11508,7 @@ export class LingShuGame {
           this.tacticalBar?.update(this);
         }
         // 环境天气雨声/春雷分层音频同步（仅地表生效，入洞/攻城静音雨景）
+        RuntimeLog.phase('audio');
         if (typeof this.audio?.setWeatherAmbience === 'function') {
           const ambId = this.activeLayer === 'surface' ? (this.weather?.id || 'clear') : 'clear';
           if (this._lastWeatherAmbience !== ambId) {
@@ -11528,4 +11577,7 @@ export class LingShuGame {
   }
 }
 
-if (typeof window !== 'undefined') window.game = new LingShuGame();
+if (typeof window !== 'undefined') {
+  RuntimeLog.start(() => window.game, new URL(import.meta.url).searchParams.get('v'));
+  window.game = new LingShuGame();
+}

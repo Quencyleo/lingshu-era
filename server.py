@@ -80,13 +80,13 @@ CORE_JS_MODULES = (
     "machineArt.js", "marketFlow.js", "meadowArt.js", "megastructures.js", "mineTram.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js",
     "orbitArt.js", "orbitAtlas.js", "orbitalDescent.js", "orchardPanel.js", "orchardWorks.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js",
     "pixelKernel.js", "planetGlobe.js", "planetWorksArt.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js",
-    "ranching.js", "realm.js", "realmPowers.js", "recipeBook.js", "renderer.js", "researchSystem.js", "resonance.js", "rout.js", "sanctuaryArt.js",
-    "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "sentries.js", "siegeArt.js", "siegeCampaign.js", "siegeFront.js", "siegeOrders.js",
-    "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js", "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js", "spacebattle.js", "sprites.js",
-    "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "titanArt.js", "titanTerritory.js",
-    "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js", "traditions.js", "trailJournal.js", "tramArt.js",
-    "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "waterwayArt.js", "wildlife.js",
-    "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
+    "ranching.js", "realm.js", "realmPowers.js", "recipeBook.js", "renderer.js", "researchSystem.js", "resonance.js", "rout.js", "runtimeLog.js",
+    "sanctuaryArt.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "sentries.js", "siegeArt.js", "siegeCampaign.js", "siegeFront.js",
+    "siegeOrders.js", "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js", "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js", "spacebattle.js",
+    "sprites.js", "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "titanArt.js",
+    "titanTerritory.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js", "traditions.js", "trailJournal.js",
+    "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "waterwayArt.js",
+    "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -5815,6 +5815,65 @@ def _release_coop_ws_slot(client_ip: str) -> None:
             _COOP_IP_CONNS[client_ip] = cur - 1
 
 
+# 只供直连本机试玩的运行诊断，不保存游戏内容。仅写入固定字段，不提供网页读取。
+_RUNTIME_LOG_LOCK = threading.Lock()
+_RUNTIME_LOG_TIMES = deque()
+_RUNTIME_LOG_MAX = 1024 * 1024
+_RUNTIME_KINDS = {"start", "status", "frame_stall", "resumed", "slow_frame", "loop_error",
+                  "suspended", "step_error", "error", "rejection", "load", "save", "save_error",
+                  "load_error", "new_game", "save_local_only"}
+_RUNTIME_NUMBERS = ("frame", "year", "day", "minute", "speed", "multiplier", "fps", "renderMs",
+                    "pawns", "animals", "enemies", "particles", "drops")
+
+
+def _runtime_sample(raw):
+    if not isinstance(raw, dict):
+        return {}
+    state = {k: raw[k] for k in _RUNTIME_NUMBERS if type(raw.get(k)) in (int, float)
+             and 0 <= raw[k] < 10**12}
+    for k in ("paused", "modal", "saving", "story", "dialogue", "bloodMoon"):
+        if type(raw.get(k)) is bool:
+            state[k] = raw[k]
+    if raw.get("layer") in ("surface", "cavern", "siege", "title", "space", "realm"):
+        state["layer"] = raw["layer"]
+    return state
+
+
+def _append_runtime_log(raw):
+    if not isinstance(raw, dict) or not isinstance(raw.get("kind"), str) or raw["kind"] not in _RUNTIME_KINDS:
+        raise ValueError("Invalid event")
+    item = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "kind": raw["kind"]}
+    if raw["kind"] == "start":
+        item["shared"] = raw.get("shared") is True
+    for k in ("run", "build", "phase", "error"):
+        if isinstance(raw.get(k), str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", raw[k]):
+            item[k] = raw[k]
+    for k in ("ms", "phaseMs"):
+        if type(raw.get(k)) is int and 0 <= raw[k] < 10**10:
+            item[k] = raw[k]
+    if isinstance(raw.get("sites"), list):
+        item["sites"] = [site for site in raw["sites"][:5] if isinstance(site, str)
+                         and re.fullmatch(r"[A-Za-z0-9_]{1,60}\.js:\d{1,7}:\d{1,7}", site)]
+    item["state"] = _runtime_sample(raw.get("state"))
+    if isinstance(raw.get("history"), list) and raw["kind"] == "frame_stall":
+        item["history"] = [_runtime_sample(s) for s in raw["history"][-8:]]
+    line = (json.dumps(item, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+    target = ROOT_DIR / "logs" / "runtime.jsonl"
+    with _RUNTIME_LOG_LOCK:
+        now = time.monotonic()
+        while _RUNTIME_LOG_TIMES and now - _RUNTIME_LOG_TIMES[0] >= 10:
+            _RUNTIME_LOG_TIMES.popleft()
+        if len(_RUNTIME_LOG_TIMES) >= 40:
+            return False
+        _RUNTIME_LOG_TIMES.append(now)
+        target.parent.mkdir(exist_ok=True)
+        if target.exists() and target.stat().st_size + len(line) > _RUNTIME_LOG_MAX:
+            target.replace(target.with_name("runtime.previous.jsonl"))
+        with target.open("ab") as stream:
+            stream.write(line)
+    return True
+
+
 class LingShuHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -6258,6 +6317,11 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(status, msg, "text/plain; charset=utf-8", allow_gzip=False, head_only=head_only)
             return
 
+        # 仅本机诊断页面和记录线程使用共享阶段标记，远端发布不改变资源策略。
+        trace_headers = {}
+        if target.name in ("index.html", "runtimeLog.js") and self._is_true_local_request():
+            trace_headers = {"Cross-Origin-Opener-Policy": "same-origin",
+                             "Cross-Origin-Embedder-Policy": "require-corp"}
         st = target.stat()
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
         inm = (self.headers.get("If-None-Match") or "").strip()
@@ -6266,6 +6330,8 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             if inm_clean == etag or inm_clean == "*":
                 self.send_response(304)
                 self._send_cors_headers()
+                for key, value in trace_headers.items():
+                    self.send_header(key, value)
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Vary", "Accept-Encoding")
@@ -6290,6 +6356,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             allow_gzip=compressible,
             head_only=head_only,
             precompressed_gzip=pre_gz,
+            extra_headers=trace_headers,
         )
 
     def do_OPTIONS(self):
@@ -6550,6 +6617,24 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+
+        if path == "/api/runtime-log":
+            origin = self.headers.get("Origin", "")
+            if (not self._is_true_local_request() or origin != "http://" + self.headers.get("Host", "")
+                    or self.headers.get_content_type() != "application/json"):
+                self.close_connection = True
+                self._send_json(403, {"ok": False})
+                return
+            try:
+                ok = _append_runtime_log(self._read_json(8192))
+            except (ValueError, OverflowError, RecursionError):
+                self.close_connection = True
+                self._send_json(400, {"ok": False})
+            except OSError:
+                self._send_json(503, {"ok": False})
+            else:
+                self._send_json(200 if ok else 429, {"ok": ok})
+            return
 
         if path == "/api/dev/auth":
             client_ip = _strip_ipv4_mapped(self._get_real_client_ip()) or "unknown"
@@ -6918,6 +7003,8 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         first = str(args[0]) if args else ""
+        if first.startswith("POST /api/runtime-log "):
+            return
         if "/api/" in first or " 403 " in first or " 500 " in first:
             client_ip = _mask_ip(self._get_real_client_ip())
             sys.stderr.write(f"[{datetime.now().strftime('%H:%M:%S')}] {client_ip} - {format % args}\n")

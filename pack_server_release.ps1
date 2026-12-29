@@ -187,6 +187,7 @@ $ExpectedCoreJsModules = @(
     "researchSystem.js",
     "resonance.js",
     "rout.js",
+    "runtimeLog.js",
     "sanctuaryArt.js",
     "sandboxFusion.js",
     "saveMigrator.js",
