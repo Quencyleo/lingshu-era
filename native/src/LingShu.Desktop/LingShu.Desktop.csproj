@@ -2,4 +2,8 @@
 <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><AssemblyName>LingShu</AssemblyName><ApplicationIcon>../../assets/app.ico</ApplicationIcon><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode></PropertyGroup>
 <ItemGroup><EmbeddedResource Include="../../assets/*.png"><LogicalName>art/%(Filename).png</LogicalName></EmbeddedResource></ItemGroup>
 <ItemGroup><ProjectReference Include="../../src/LingShu.Game/LingShu.Game.csproj" /></ItemGroup>
+<ItemGroup>
+  <PackageReference Include="Veldrid" Version="4.9.0" />
+  <PackageReference Include="Veldrid.SPIRV" Version="1.0.15" />
+</ItemGroup>
 </Project>

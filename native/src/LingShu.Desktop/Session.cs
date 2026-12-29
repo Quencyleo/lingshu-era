@@ -40,7 +40,7 @@ sealed class Session : IDisposable
             }
         }
         Engine = new(Execute, () => w.Freeze(), Tick, () => w.Speed, Log);
-        Log($"START 0.1.4 runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
+        Log($"START 0.1.5 runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
     }
     void Save(int n)
     {
@@ -109,31 +109,51 @@ sealed class Window : Form
     readonly Bitmap screen = new(1440, 900, PixelFormat.Format32bppPArgb);
     readonly System.Windows.Forms.Timer timer = new() { Interval = 30 };
     readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-    Point? pan;
     Rectangle area;
-    bool full;
+    bool full, takeScreenshot;
+    VulkanWorld? vk;
     Rectangle normal;
-    public Window(Session s, bool study = false, bool yard = false, bool sky = false)
+    public Window(Session s, bool study = false, bool yard = false, bool sky = false, bool camera = false)
     {
         session = s; view = new(s.Engine.Send, Session.Exists) { Exit = Close };
-        if (study) view.Showcase(); if (yard) view.DockView(); if (sky) view.SkyPreset();
-        Text = yard ? "灵枢纪元  ·  飞舟工坊    0.1.4    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.4    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.4"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        if (study) view.Showcase(); if (yard) view.DockView(); if (camera) view.CameraStart(); else if (sky) view.SkyPreset();
+        Text = camera ? "灵枢纪元  ·  归灯谷    自由镜头    开发预览" : sky ? "灵枢纪元  ·  星落    0.1.5    望天试景" : yard ? "灵枢纪元  ·  飞舟工坊    0.1.5    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.5    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.5"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(958, 634);
         var bounds = Screen.PrimaryScreen!.WorkingArea;
         float scale = Math.Min(1.12f, Math.Min((bounds.Width - 40) / 1440f, (bounds.Height - 80) / 900f));
-        ClientSize = new Size((int)(1440 * scale), (int)(900 * scale)); DoubleBuffered = true;
+        ClientSize = new Size((int)(1440 * scale), (int)(900 * scale)); DoubleBuffered = false; SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint, true);
         BackColor = Black; KeyPreview = true;
-        timer.Tick += (_, _) => { s.Engine.PaintBeat(); timer.Interval = view.IsLanding ? 85 : s.Engine.View.Speed == 0 ? 50 : 25; if (WindowState != FormWindowState.Minimized) Invalidate(); }; timer.Start();
+        timer.Tick += (_, _) => { s.Engine.PaintBeat(); timer.Interval = view.Panning ? 16 : view.AtGround ? 24 : view.IsLanding ? 85 : s.Engine.View.Speed == 0 ? 50 : 25; if (WindowState != FormWindowState.Minimized) Invalidate(); }; timer.Start();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0 || WindowState == FormWindowState.Minimized) return;
+        if (vk == null)
+        {
+            vk = new VulkanWorld(Handle,ClientSize);
+            view.Attach(vk);
+            Text += "   ·   Vulkan   " + vk.Device.Split('|')[1].Trim();
+            session.Log("RENDERER " + vk.Device);
+        }
         double z = Math.Min(ClientSize.Width / 1440d, ClientSize.Height / 900d);
         area = new Rectangle((ClientSize.Width - (int)(1440 * z)) / 2, (ClientSize.Height - (int)(900 * z)) / 2, (int)(1440 * z), (int)(900 * z));
-        using var g = Graphics.FromImage(screen);
-        view.Draw(g, session.Engine.View, (int)watch.ElapsedMilliseconds, session.Engine.Fault);
-        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-        if (area.Size == screen.Size) e.Graphics.DrawImageUnscaled(screen, area.X, area.Y);
-        else e.Graphics.DrawImage(screen, area);
+        using (var g = Graphics.FromImage(screen))
+            view.Draw(g, session.Engine.View, (int)watch.ElapsedMilliseconds, session.Engine.Fault);
+        using var grab = takeScreenshot ? new Bitmap(1440, 900, PixelFormat.Format32bppPArgb) : null;
+        vk.Submit(screen,area,ClientSize,grab);
+        if (grab != null)
+        {
+            takeScreenshot=false;
+            try
+            {
+                var path=Directory.CreateDirectory(Path.Combine(Session.Root,"shots")).FullName;
+                string file=Path.Combine(path,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".png");
+                grab.Save(file,ImageFormat.Png); session.Log("SCREENSHOT "+file);
+            }
+            catch (Exception ex) { session.Log("SCREENSHOT ERROR "+ex.Message); }
+        }
+        if (vk.Presented==1 || vk.Presented==60 || vk.Presented%600==0)
+            session.Log($"PRESENT {vk.Presented} geometry={vk.Triangles} size={ClientSize}");
     }
     Point Local(MouseEventArgs e) => new((e.X - area.X) * 1440 / Math.Max(1, area.Width), (e.Y - area.Y) * 900 / Math.Max(1, area.Height));
     internal void TestClick(int x, int y, bool right = false)
@@ -147,6 +167,8 @@ sealed class Window : Form
         MouseEventArgs At(Point p) => new(MouseButtons.Left, 1, area.Left + p.X * area.Width / 1440, area.Top + p.Y * area.Height / 900, 0);
         OnMouseDown(At(begin)); OnMouseMove(At(end)); OnMouseUp(At(end));
     }
+    internal Point MapPoint(int i) => view.MapPoint(i);
+    internal int CameraPick(Point p) => view.CellAt(p.X, p.Y);
     internal int LandingSite => view.LandingSite;
     internal bool InModel => view.InModel;
     internal void TestKey(Keys key) => OnKeyDown(new KeyEventArgs(key));
@@ -154,22 +176,29 @@ sealed class Window : Form
     {
         var p = Local(e);
         if (view.Turning(p)) { Invalidate(); return; }
-        if (pan is Point prev && view.Live)
-        {
-            int x = (prev.X - p.X) / 42, y = (prev.Y - p.Y) / 42;
-            if (x != 0 || y != 0) { view.Pan(x, y); pan = p; }
-        }
+        if (view.MapDrag(p)) { Cursor = view.Panning ? Cursors.SizeAll : Cursors.Default; Invalidate(); return; }
         view.Move(p.X, p.Y, e.Button == MouseButtons.Right);
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
         var p = Local(e);
         if (e.Button == MouseButtons.Left && view.BeginTurn(p)) return;
-        if (e.Button == MouseButtons.Middle) { pan = p; return; }
+        if (view.BeginMapDrag(p, e.Button)) { Capture = true; return; }
+        if (e.Button is not (MouseButtons.Left or MouseButtons.Right)) return;
         view.Move(p.X, p.Y); view.Click(e.Button == MouseButtons.Right); Invalidate();
     }
-    protected override void OnMouseUp(MouseEventArgs e) { pan = null; if (e.Button == MouseButtons.Left) view.EndTurn(Local(e)); Invalidate(); }
-    protected override void OnMouseWheel(MouseEventArgs e) { view.Wheel(e.Delta); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        view.EndMapDrag(Local(e), e.Button);
+        if (e.Button == MouseButtons.Left) view.EndTurn(Local(e));
+        Cursor = Cursors.Default; Invalidate();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        if (!Capture) { view.CancelMapDrag(); Cursor = Cursors.Default; }
+        base.OnMouseCaptureChanged(e);
+    }
+    protected override void OnMouseWheel(MouseEventArgs e) { view.Wheel(e.Delta, Local(e)); Invalidate(); }
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.F11)
@@ -178,12 +207,13 @@ sealed class Window : Form
             else { FormBorderStyle = FormBorderStyle.Sizable; Bounds = normal; }
             full = !full;
         }
+        else if (e.KeyCode == Keys.F8) takeScreenshot=true;
         else view.Key(e.KeyCode);
         Invalidate(); base.OnKeyDown(e);
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); view.Dispose(); screen.Dispose(); }
+        if (disposing) { timer.Dispose(); vk?.Dispose(); vk=null; view.Dispose(); screen.Dispose(); }
         base.Dispose(disposing);
     }
 }

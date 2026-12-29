@@ -9,13 +9,19 @@ sealed partial class View
         if (atlas == null || chosen < 0) SwitchWorld(atlas ?? new Atlas(world.Seed));
         var a = atlas!; var cell = a.Cells[chosen];
         StarChart(a);
-        d.Fill(986, 62, 395, 785, JadePanel); d.Trim(986, 62, 395, 785, Line);
-        d.Text("在这里落脚", 1012, 83, 335, 56, 29, Gold, 0, true, true);
+        d.Fill(994, 70, 395, 785, C(0x010813, 116));
+        using (var wash = new LinearGradientBrush(new Rectangle(986, 60, 395, 790), C(0x1c3446, 243), C(0x0a1927, 239), 105f))
+            d.G.FillRectangle(wash, 986, 62, 395, 785);
+        d.Trim(986, 62, 395, 785, C(0x496172));
+        d.Rule(1015, 136, 1353, 136, C(0x7793a3, 104));
+        d.Rule(1015, 136, 1099, 136, Gold, 2);
+        d.Text(a.IsEarth ? "地 球" : "山 河", 1242, 86, 110, 47, 16, Blue, 2);
+        d.Text("择 址 建 宗", 1012, 83, 335, 56, 29, Gold, 0, true, true);
         d.Text(Atlas.States[cell.Nation] + "   /   " + Atlas.Regions[(int)cell.Kind], 1014, 141, 322, 37, 23, White, 0, true);
         d.Text(Atlas.Features[(int)cell.Kind], 1014, 182, 342, 37, 17, Mint);
         d.Para(new[] { "本地酒价高 1 钱，行商愿意收你的第一壶酒。", "本地石料交易更划算，适合修筑工事。", "与赤旌初始关系较好，更容易减少来敌。" }[cell.Nation], 1014, 229, 330, 63, 16, Dim);
         d.Rule(1014, 298, 1354, 298, Line);
-        for (int i = 0; i < 3; i++) { d.Draw("face" + i, 1016 + i * 96, 320, 80, 80); d.Frame(1016 + i * 96, 320, 80, 80, Line); }
+        for (int i = 0; i < 3; i++) { d.Draw("face" + i, 1041 + i * 102, 320, 80, 80); d.Frame(1041 + i * 102, 320, 80, 80, Line); }
         d.Text(a.IsEarth ? "地球地貌包   ·   势力均为架空设定" : "三人、一盏灯、一间没盖完的酒坊。", 1012, 408, 352, 38, 16, White);
         for (int i = 0; i < 3; i++) { int j = i; Button(1014 + 115 * i, 469, 104, 42, new[] { "安居", "守灯", "烽火" }[i], () => mode = j, mode == i); }
         d.Para(new[] { "没有袭击，专心营造、酿酒、交涉。", "奇数夜有来敌。守过七夜，或亲手造一艘归舟远航。", "每晚来袭。试试提前修筑防线、换取停战。" }[mode], 1014, 534, 332, 71, 17, Dim);
@@ -23,7 +29,7 @@ sealed partial class View
         Button(1014, 682, 339, 52, "携飞舟开局   ·   酒坊船", () => ChoosePlace(true), false, "沿用所选落点和难度，附一艘可拆改的酒坊船和额外物资", 18);
         Button(1014, 750, 162, 45, "继续自动档", () => Load(0), false, exists(0) ? "继续上次进度" : "暂无自动档");
         Button(1190, 750, 162, 45, "读取手动档", () => Load(1), false, exists(1) ? "读取 F5 存档" : "暂无手动档");
-        d.Text("试航档独立保存，不改网页和旧版进度", 1013, 803, 340, 30, 15, Dim, 1);
+        d.Text("星落试景档独立保存，不改旧版进度", 1013, 803, 340, 30, 15, Dim, 1);
     }
     void Card(int x, int y, int w, int h, string title)
     {
@@ -110,7 +116,7 @@ sealed partial class View
                 "守备：弩台自动射击，点落雷再右键敌群。倒地后 20 秒内用回春救人。",
                 "归舟：8 格连通舟板、1 舵 2 灵机。G 走商、F 移泊；空手右键船舵是远航结局。",
                 "空格暂停   1 / 2 / 4 倍速   M 交涉   B 背包   F5 保存   F9 读档   Esc 宗务",
-                "WASD 或中键平移   滚轮缩放   R 查看屋顶   Home 回家   F11 全屏"];
+                "左拖平移   中键旋转与俯仰   H 隐藏   T 切换角度   F11 全屏"];
             for (int i = 0; i < lines.Length; i++) d.Text(lines[i], 291, 223 + i * 51, 858, 49, 17, i % 2 == 0 ? White : Mint);
         }
     }

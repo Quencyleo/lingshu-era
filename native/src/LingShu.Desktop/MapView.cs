@@ -71,7 +71,7 @@ sealed partial class View
             if (x < 0 || x >= Edge || y < Top || y >= Bottom + 40) continue;
             if (c.B == Block.Helm) Tag(x, y - h - 25, v.Away ? "返航 · G" : helm == i ? "移泊中" : "走商 · G", Gold);
             if (c.B.Relic() && c.Count == 0) Tag(x, y + h - 8, Book.Plans[c.B].Name, Gold);
-            if (c.B == Block.Lamp && !v.Away && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
+            if (c.B == Block.Lamp && hover == i && !v.Away && !v.People.Any(p => p.Trip == 0 && p.At == i)) Tag(x, y - h - 44, "归灯 " + v.Lamp, Mint);
             if (c.B == Block.Keg)
             {
                 string label = c.Count > 0 ? "酒熟了" : c.Work > 0 ? $"{(360 - c.Work + v.Rate[i] * 10 - 1) / (v.Rate[i] * 10)} 秒" : "酒桶";
@@ -109,7 +109,7 @@ sealed partial class View
             if (p.Id == selected) d.G.DrawEllipse(d.Pen(Gold, 2), x - h + 1, y + 6, z - 2, 14);
             int frame = p.Step > 0 ? (p.Step + 1) % 4 : 0;
             d.Sprite($"p{p.Id}_{p.Dir}_{frame}", x, y + h - 1, p.Hp > 0 ? z : z * 2 / 3);
-            if (z >= 34 || p.Id == selected) Tag(Math.Clamp(x, 37, Edge - 37), y - h - 29, p.Hp > 0 ? p.Name : "待救", p.Hp <= 0 ? Red : p.Id == selected ? Gold : White, 12);
+            if (hover == p.At || p.Id == selected || p.Hp <= 0) Tag(Math.Clamp(x, 37, Edge - 37), y - h - 29, p.Hp > 0 ? p.Name : "待救", p.Hp <= 0 ? Red : p.Id == selected ? Gold : White, 12);
             if (p.Hp < 100) d.Bar(x - h, y + h - 1, z, 4, p.Hp, 100, p.Hp > 40 ? Mint : Red);
         }
         foreach (var f in v.Fx)

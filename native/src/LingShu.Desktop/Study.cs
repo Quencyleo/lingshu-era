@@ -15,7 +15,7 @@ sealed partial class View
         int under = CellAt(mouse.X, mouse.Y);
         center = world.Shipyard && world.Tiles[Pos(17, 11)].B == Block.Keg ? Pos(17, 11) : under >= 0 && world.Tiles[under].B == Block.Keg ? under : Array.FindIndex(world.Tiles, t => t.B == Block.Keg);
         if (center < 0) center = Pos(cx, cy);
-        section = false; Open("study"); InvalidateStudy();
+        Level(); section = false; Open("study"); InvalidateStudy();
     }
     void InvalidateStudy() { study?.Dispose(); study = null; }
     void StudyKey(Keys key)
@@ -26,7 +26,7 @@ sealed partial class View
             case Keys.Right: case Keys.E: viewAngle = (viewAngle + 15) % 360; break;
             case Keys.Up: tilt = Math.Min(64, tilt + 9); break;
             case Keys.Down: tilt = Math.Max(19, tilt - 9); break;
-            case Keys.T: InvalidateStudy(); SkyOpen(); return;
+            case Keys.T: InvalidateStudy(); Close(); SkyOpen(); return;
             case Keys.R: section = !section; break;
             case Keys.Escape: case Keys.V: Close(); break;
             default: return;

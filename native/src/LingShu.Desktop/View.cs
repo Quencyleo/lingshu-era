@@ -74,19 +74,18 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     {
         if (chosen < 0 || atlas == null) return;
         send(new(ship ? Op.Flotilla : Op.Fresh, atlas.Seed, chosen, mode));
-        page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1; cx = 21; cy = 15; tile = 46;
+        page = ""; Level(); roofs = false; Clear(); tab = 0; selected = 0; baked = -1; cx = 21; cy = 15; tile = 46;
         if (ship) DockView();
     }
     void Load(int slot)
     {
         if (!exists(slot)) { Show("还没有该存档"); return; }
-        send(new(Op.Load, slot)); page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1;
+        send(new(Op.Load, slot)); page = ""; Level(); roofs = false; Clear(); tab = 0; selected = 0; baked = -1;
         cx = 21; cy = 15; tile = 46;
     }
     public void Key(Keys key)
     {
         if (OnChart) { SolarKey(key); return; }
-        if (AtGround) { SkyKey(key); return; }
         if (page == "study") { StudyKey(key); return; }
         if (page != "")
         {
@@ -96,7 +95,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             else if (key == Keys.F9) Load(1);
             return;
         }
-        if (!Live) return;
+        if (!Live || CameraKey(key)) return;
         if (key == Keys.Escape) { if (tool != Block.None || hand >= 0 || helm >= 0) Clear(); else if (roofs) ToggleRoof(); else Open("menu"); return; }
         switch (key)
         {
@@ -132,8 +131,17 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     void Button(int x, int y, int w, int h, string label, Action run, bool on = false, string hint = "", int px = 16)
     {
         bool hot = Hot(x, y, w, h, run, hint);
-        d.Fill(x, y, w, h, on ? (hot ? C(0xffdf9d) : Gold) : hot ? C(0x375552) : Ledge);
-        d.Frame(x, y, w, h, on ? C(0xffedba) : hot ? Gold : Line);
+        Color edge = on ? C(0xffe9b6) : hot ? Gold : C(0x46636b);
+        d.Fill(x + 1, y + 3, w, h - 1, C(0x040e1f, 95));
+        d.Fill(x, y, w, h, on ? (hot ? C(0xffde91) : C(0xeac182)) : hot ? C(0x2e5154) : C(0x192f3b, 241));
+        d.Fill(x + 1, y + 1, w - 2, h / 2, C(0xfff3ce, on ? 36 : 8));
+        d.Frame(x, y, w, h, edge);
+        d.Rule(x + 1, y + h - 2, x + w - 2, y + h - 2, C(0x161522, on ? 61 : 99));
+        if ((on || hot) && h >= 34 && w >= 85)
+        {
+            d.Fill(x + 3, y + 3, 8, 2, on ? C(0xb4753c) : Gold);
+            d.Fill(x + w - 11, y + h - 5, 8, 2, on ? C(0xb4753c) : Gold);
+        }
         d.Text(label, x, y - 1, w, h, px, on ? Black : hot ? Gold : White, 1, true);
     }
     public void Draw(Graphics g, Valley v, int time, string? error = null)
@@ -141,21 +149,25 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         world = v; anim = time;
         if (wasAway != v.Away)
         {
-            wasAway = v.Away; Clear(); roofs = false; tab = 0; baked = -1;
+            wasAway = v.Away; Level(); Clear(); roofs = false; tab = 0; baked = -1;
             cx = 21; cy = v.Away ? 12 : 14; tile = 46;
         }
         d.Begin(g); g.Clear(Black); hits.Clear(); tip = "";
+        if (renderer != null) renderer.WorldVisible = false;
         if (hand >= 0 && v.Pack[hand] <= 0) hand = -1;
         if (!v.People.Any(p => p.Id == selected) && v.People.Count > 0) selected = v.People[0].Id;
         if (seen != v.Notice) { if (seen != -1) Show(v.Note); seen = v.Notice; }
         if (OnChart && (v.Victory != 0 || v.Event != null)) page = "";
-        if (AtGround) { SkyDraw(); return; }
+        AnimateOrbit();
+        if (!Live) panoramic = false;
         if (page == "study") { Study(); return; }
         if (OnChart) { SolarDraw(); }
         else if (page == "landing") { Landing(); }
         else
         {
-            Map(); Header(); Side(); Bar();
+            if (renderer != null) VulkanMap(); else if (InPerspective) FreeMap(); else Map();
+            if (panoramic && error == null) return;
+            Header(); Side(); Bar();
             if (v.Event != null || v.Victory != 0 || page != "")
             {
                 hits.Clear(); tip = ""; d.Fill(0, 0, Width, Height, C(0x071218, 165));

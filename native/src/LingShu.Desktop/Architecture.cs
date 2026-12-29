@@ -67,7 +67,7 @@ sealed partial class View
     }
     void ToggleRoof()
     {
-        if (helm >= 0) Clear(); roofs = !roofs;
+        if (helm >= 0) Clear(); Level(); roofs = !roofs;
         if (!roofs && tool.IsRoofOrder()) Clear();
     }
     static readonly Rectangle roofBox = new(14, Top + 51, 322, 96);

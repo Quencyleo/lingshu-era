@@ -6,7 +6,22 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Contains("--rtx"))
+        {
+            Environment.SetEnvironmentVariable("VK_LOADER_DRIVERS_SELECT","*nv-vk64*");
+            args = args.Where(a=>a!="--rtx").ToArray();
+        }
         ApplicationConfiguration.Initialize();
+        if (args is ["--vk-check", var info])
+        {
+            try
+            {
+                using var gpu = Veldrid.GraphicsDevice.CreateVulkan(new Veldrid.GraphicsDeviceOptions(false));
+                File.WriteAllText(info, $"{gpu.BackendType} | {gpu.DeviceName} | {gpu.ApiVersion} | standardY={gpu.IsClipSpaceYInverted}");
+                return 0;
+            }
+            catch (Exception ex) { File.WriteAllText(info, ex.ToString()); return 1; }
+        }
         if (args is ["--window-check", var folderName])
         {
             try { WindowCheck.Run(folderName); return 0; }
@@ -20,17 +35,18 @@ static class Program
         }
         try
         {
-            bool sky = args is ["--sky"];
+            bool camera = args is ["--camera"];
+            bool sky = camera || args is ["--sky"];
             bool study = args is ["--showcase"]; bool yard = args is ["--shipyard"];
-            Session.Root = Path.Combine(Session.Root, sky ? "SkyStudy" : "Solar");
+            Session.Root = Path.Combine(Session.Root, camera ? "CameraStudy" : sky ? "StarfallStudy" : "Starfall");
             if (yard) Session.Root = Path.Combine(Session.Root, "Shipyard");
             if (study) Session.Root = Path.Combine(Session.Root, "Courtyard");
-            using var unique = new Mutex(true, sky ? @"Local\LingShu.GuiDeng_Solar_Sky" : yard ? @"Local\LingShu.GuiDeng_Solar_Shipyard" : study ? @"Local\LingShu.GuiDeng_Solar_Study" : @"Local\LingShu.GuiDeng_Solar_01", out bool owned);
+            using var unique = new Mutex(true, camera ? @"Local\LingShu.GuiDeng_CameraStudy" : sky ? @"Local\LingShu.GuiDeng_Starfall_Sky" : yard ? @"Local\LingShu.GuiDeng_Starfall_Shipyard" : study ? @"Local\LingShu.GuiDeng_Starfall_Study" : @"Local\LingShu.GuiDeng_Starfall_01", out bool owned);
             if (!owned) { MessageBox.Show("归灯谷已在运行，请切回原窗口。"); return 1; }
             using var session = new Session(args is ["--mod", var dll] ? dll : null, study, yard, args is ["--earth"] || args.Length == 0, sky);
             Application.ThreadException += (_, e) => { session.Log("UI ERROR " + e.Exception); MessageBox.Show("画面异常，已记录日志。"); Application.Exit(); };
             AppDomain.CurrentDomain.UnhandledException += (_, e) => session.Log("CRASH " + e.ExceptionObject);
-            Application.Run(new Window(session, study, yard, sky)); return 0;
+            Application.Run(new Window(session, study, yard, sky, camera)); return 0;
         }
         catch (Exception e) { MessageBox.Show(e.Message, "灵枢纪元"); return 1; }
     }
@@ -45,13 +61,23 @@ static class Program
             else v.Apply(c);
             report.Add(c.ToString());
         }, _ => false);
+        using var graphics = new VulkanWorld(IntPtr.Zero,Size.Empty);
+        scene.Attach(graphics);
+        report.Add("RENDERER "+graphics.Device);
+        using var capture = new Bitmap(1440,900,PixelFormat.Format32bppPArgb);
         using var frame = new Bitmap(1440, 900, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(frame);
         int ms = 0;
         void Shot(string? id = null)
         {
             scene.Draw(g, v, ms += 1500);
-            if (id != null) frame.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
+            g.Flush();
+            graphics.Submit(frame,Rectangle.Empty,Size.Empty,id==null?null:capture);
+            if (id != null)
+            {
+                capture.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
+                report.Add($"VK {id} {graphics.Triangles} triangles, site={v.Site}, tick={v.Tick}, arcs={v.ArcPieces}");
+            }
         }
         void Click(int x, int y, bool right = false) { scene.Move(x, y); scene.Click(right); Shot(); }
         void Wait(int n) { for (int i = 0; i < n; i++) v.Advance(); scene.Move(-1, -1); Shot(); Shot(); }
@@ -94,6 +120,28 @@ static class Program
         Verify(v.Tiles[Pos(17, 11)].Work > 0 && v.Pack[0] == 16, "left bag -> right barrel");
         Click(158, 798); Click(72, 840); Click(356, 331, true);
         Verify(v.Rate[Pos(17, 11)] == 4, "click wall -> room");
+        {
+            scene.Key(Keys.Escape); scene.Move(-1,-1);
+            var original = v.Serialize();
+            scene.Key(Keys.H); Shot("real-top");
+            var start = new Point(620,370);
+            Verify(scene.BeginMapDrag(start, MouseButtons.Middle),"middle drag starts on world");
+            var end = new Point(555,518);
+            scene.MapDrag(end); scene.EndMapDrag(end,MouseButtons.Middle); Shot("real-angle");
+            Verify(scene.Live && scene.AtGround && original==v.Serialize(),"orbit does not alter world or open a panel");
+            scene.Orbit(0,40); Shot("real-low");
+            scene.Key(Keys.Space); Wait(17);
+            Verify(v.Tick>0 && v.Tiles[Pos(17,11)].Work>0 && v.Speed==1, "low angle simulation still brewing");
+            Shot("real-running");
+            scene.Key(Keys.Space);
+            scene.Key(Keys.H); scene.Key(Keys.T); Shot();
+            Verify(!scene.AtGround && scene.Live, "T returns to overhead without replacing map");
+            scene.Move(-1,-1);
+            // Rejoin the original smoke timeline, not a player save.
+            v=Valley.Read(original);
+            Shot();
+            Click(158,798); Click(72,840);
+        }
         scene.Key(Keys.Space); Wait(90); scene.Key(Keys.Escape); Click(356, 239, true);
         Verify(v.Pack[5] == 1, "empty hand take wine");
         Click(1138, 30); Shot("diplomacy"); Click(929, 307); Click(1102, 165);
@@ -107,21 +155,23 @@ static class Program
         Verify(v.Trader != null && v.Contract == 0, "contract sends a real caravan");
         Wait(58); Shot("night"); scene.Key(Keys.F1); Shot("help"); scene.Key(Keys.Escape); Shot();
         var timer = Stopwatch.StartNew();
-        for (int i = 0; i < 50; i++) scene.Draw(g, v, ms + i * 35);
-        report.Add($"50 native GDI frames {timer.Elapsed.TotalMilliseconds:F1}ms (offscreen 1440x900)");
+        for (int i = 0; i < 50; i++) { scene.Draw(g, v, ms + i * 35); g.Flush(); graphics.Submit(frame,Rectangle.Empty,Size.Empty,i==49?capture:null); }
+        report.Add($"50 Vulkan frames incl. HUD, last readback {timer.Elapsed.TotalMilliseconds:F1}ms (offscreen 1440x900)");
         v = Valley.Start(2728, -1);
         for (int k = 0; k < 9; k++) scene.Wheel(1);
         scene.Pan(-4, -4);
         void CloseUp(string id)
         {
             ms += 4000; v.Fx.Clear(); Shot(id + "-full");
-            using var room = frame.Clone(new Rectangle(192, 76, 696, 680), PixelFormat.Format32bppPArgb);
+            using var room = capture.Clone(new Rectangle(192, 76, 696, 680), PixelFormat.Format32bppPArgb);
             room.Save(Path.Combine(dir, id + ".png"), ImageFormat.Png);
         }
         scene.Move(-1, -1); Shot(); Shot(); CloseUp("unbuilt");
         Verify(!scene.RoofOverlay && !v.Covered[Pos(17, 11)], "gap leaves no roof");
+        scene.Key(Keys.H);scene.Orbit(-24,52);Shot("open-corner");scene.Orbit(24,-52);scene.Key(Keys.H);
         v.Apply(new(Op.Place, (int)Block.Wall, Pos(17, 13))); Shot(); Shot(); CloseUp("plan");
         Verify(!scene.RoofOverlay && v.Covered[Pos(17, 11)], "closed room: no opaque shell");
+        scene.Key(Keys.H);scene.Orbit(-24,52);Shot("closed-corner");scene.Orbit(24,-52);scene.Key(Keys.H);
         scene.Move(548, 423); CloseUp("inside");
         Verify(!scene.RoofOverlay && v.Covered[Pos(17, 11)], "mouse does not switch views");
         scene.Move(-1, -1); scene.Key(Keys.R); Shot();
@@ -161,11 +211,36 @@ static class Program
         scene.Key(Keys.G); Shot(); Click(1000, 584); Wait(34); Shot("stone-port");
         Verify(v.Away && v.Local == 1 && v.Origin == homeSite, "second destination is playable");
         v = Valley.SkyStudy(); scene.DockView(); scene.Move(-1, -1); Shot();
+        var keg = Valley.Pos(17, 11);
+        var pt = scene.MapPoint(keg);
+        var shift = new Point(pt.X + 17, pt.Y - 9);
+        var unaltered = v.Serialize();
+        Verify(scene.BeginMapDrag(pt, MouseButtons.Left), "left pointer starts on the live map");
+        scene.MapDrag(shift); scene.EndMapDrag(shift, MouseButtons.Left);
+        Verify(scene.MapPoint(keg) == shift && scene.CellAt(shift.X, shift.Y) == keg, "subtile 17,-9 drag moves and picks the same keg");
+        for (int k = 0; k < 5; k++) scene.Wheel(120, shift);
+        Verify(scene.MapPoint(keg) == shift && scene.CellAt(shift.X, shift.Y) == keg, "mouse zoom keeps keg fixed");
+        Verify(!scene.BeginMapDrag(new(1120, 230), MouseButtons.Left) && !scene.BeginMapDrag(shift, MouseButtons.Right), "HUD and right click never pan");
+        Verify(unaltered == v.Serialize(), "camera gestures issue no simulation command");
+        scene.Move(-1,-1); Shot("camera-pan"); scene.DockView(); Shot();
         scene.Key(Keys.T); Shot("sky-controls");
         scene.Key(Keys.H); Shot("sky"); scene.Key(Keys.Q); scene.Key(Keys.W); Shot("sky-shift");
         int count = v.ArcPieces; int stone = v.Pack[2]; scene.Key(Keys.Home); scene.Key(Keys.H);
         scene.Key(Keys.B); Shot(); Verify(v.ArcPieces == count + 1 && v.Pack[2] == stone - 2, "perspective view submits a funded mirror");
-        scene.Key(Keys.T); Shot(); Verify(!scene.AtGround && v.Speed == 0, "ground camera leaves simulation paused");
+        int jade = v.Pack[(int)Item.Jade];
+        scene.Key(Keys.H);
+        for (int n = count + 1; n < Valley.ArcLimit; n++) { scene.Key(Keys.B); Shot(); }
+        Shot("convergence"); ms += 4200; Shot("sky-full");
+        scene.Key(Keys.B); Shot();
+        Verify(v.ArcPieces == Valley.ArcLimit && v.Pack[2] == stone - 2 * (Valley.ArcLimit - count)
+            && v.Pack[(int)Item.Jade] == jade - (Valley.ArcLimit - count - 1), "full array, extra launch blocked without cost");
+        for (int n = 0; n < 10; n++) { scene.Key(Keys.Right); scene.Key(Keys.Up); scene.Key(Keys.S); }
+        Shot("sky-east");
+        for (int n = 0; n < 16; n++) { scene.Key(Keys.Left); scene.Key(Keys.Down); scene.Key(Keys.W); }
+        Shot("sky-west"); scene.Key(Keys.Home); scene.Key(Keys.H);
+        if (scene.AtGround) { scene.Key(Keys.T); Shot(); }
+        Verify(!scene.AtGround && v.Speed == 0, "camera reset preserves original paused speed");
+        ms += 4500; Shot("sun-yard"); v.Clock = 464; Shot("night-yard");
         v = Valley.Flotilla(Atlas.EarthSeed, -1, 0); scene.DockView(); Shot(); ms += 4600; Shot("solar-home");
         scene.Key(Keys.T); Shot("sky-yard"); scene.Key(Keys.V); Shot(); Verify(scene.InModel, "T -> V switches to the same room");
         scene.Key(Keys.T); Shot(); scene.Key(Keys.T); Shot(); Verify(scene.Live && v.Speed == 0, "V -> T -> overhead returns to the same valley");

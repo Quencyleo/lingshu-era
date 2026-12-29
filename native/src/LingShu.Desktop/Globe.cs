@@ -4,7 +4,7 @@ namespace LingShu.Desktop;
 
 // Orthographic projection of the atlas, with a shared inverse for rendering and picking.
 // One cached surface per view. A stationary globe does not redo the pixel projection.
-sealed class Globe : IDisposable
+sealed partial class Globe : IDisposable
 {
     public const int X = 510, Y = 427, R = 264, Side = R * 2 + 1;
     const double Rad = Math.PI / 180;
@@ -54,8 +54,9 @@ sealed class Globe : IDisposable
         return (int)(v * a.Rows) * a.Columns + (int)(u * a.Columns);
     }
 
-    public void Texture(Bitmap source)
+    public void Texture(Bitmap source, Atlas map)
     {
+        BakeRelief(map);
         width = source.Width; height = source.Height;
         texels = new int[width * height];
         var bits = source.LockBits(new(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
@@ -68,7 +69,8 @@ sealed class Globe : IDisposable
     {
         if (!dirty) return disk;
         double size = R * Scale;
-        for (int j = -R; j <= R; j++)
+        double chart = Math.Clamp((Scale-1.3)*1.08,0,1);
+        Parallel.For(-R,R+1,j=>
         {
             double y = -j / size;
             int reach = (int)Math.Sqrt(R * R - j * j);
@@ -77,17 +79,9 @@ sealed class Globe : IDisposable
                 double x = i / size, z = Math.Sqrt(Math.Max(0, 1 - x * x - y * y));
                 var (u, v) = Inverse(x, y, z);
                 int color = texels[(int)(v * height) * width + (int)(u * width)];
-                // Key light from the north-west; cool twilight and a thin sunlit atmosphere.
-                double light = Math.Clamp(.59 + .62 * z + .32 * y - .39 * x, .26, 1.2);
-                double edge = 1 - z;
-                double haze = edge * edge * (.48 + .52 * light);
-                double air = haze * haze;
-                int r = Math.Min(255, (int)(((color >> 16) & 255) * light + 24 * haze + 78 * air));
-                int g = Math.Min(255, (int)(((color >> 8) & 255) * light + 95 * haze + 108 * air));
-                int b = Math.Min(255, (int)((color & 255) * (.16 + .89 * light) + 124 * haze + 97 * air));
-                pixels[(j + R) * Side + i + R] = unchecked((int)0xff000000) | (r << 16) | (g << 8) | b;
+                pixels[(j + R) * Side + i + R] = Illuminate(x, y, z, u, v, color, chart);
             }
-        }
+        });
         var bits = disk.LockBits(new(0, 0, Side, Side), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         try { Marshal.Copy(pixels, 0, bits.Scan0, pixels.Length); }
         finally { disk.UnlockBits(bits); }

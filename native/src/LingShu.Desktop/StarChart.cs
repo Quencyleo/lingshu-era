@@ -173,7 +173,7 @@ sealed partial class View
                 }
             }
         }
-        d.Begin(old); globe.Texture(planet); planetSeed = map.Seed;
+        d.Begin(old); globe.Texture(planet, map); planetSeed = map.Seed;
     }
 
     static Point PaperPoint(Atlas a, int i) => new(paper.X + (int)((i % a.Columns + .5) * paper.Width / a.Columns),
@@ -184,7 +184,8 @@ sealed partial class View
     void Heavens()
     {
         const int x = Globe.X, y = Globe.Y, r = Globe.R;
-        d.Glow(x, y, 490, C(0x267675, 94));
+        d.Glow(x, y, 503, C(0x166ba0, 102));
+        d.Glow(x-155,y-172,305,C(0x6ec9ff,90));
         for (int k = 0; k < 350; k++)
         {
             int z = Atlas.Hash(k, 41, 2026);
@@ -215,6 +216,17 @@ sealed partial class View
         }
         d.G.SmoothingMode = SmoothingMode.None;
         d.G.DrawImageUnscaled(globe.Paint(), x - r, y - r);
+        d.Glow(x-160,y-211,91,C(0xffd999,112));
+        Spark(x-160,y-211,39,0xffe3b2);
+        d.Rule(x-249,y-211,x-71,y-211,C(0xffdfb1,70));
+        for(int j=0;j<2;j++)
+        {
+            double a=anim*.00024+1.75+j*3.17;
+            double rx=(438+j*22)*Math.Cos(a),ry=(143+j*17)*Math.Sin(a);
+            if(rx*rx+ry*ry<(r+7)*(r+7))continue;
+            int sx=x+(int)(rx*.94+ry*.342),sy=y+(int)(ry*.94-rx*.342);
+            Spark(sx,sy,16,0x84ffef);
+        }
     }
 
     void Mark(Atlas a, int hover)
@@ -239,6 +251,8 @@ sealed partial class View
         {
             int r = a.IsEarth ? 11 : 16;
             d.G.SmoothingMode = SmoothingMode.AntiAlias;
+            int halo = r+4+anim%1900/125;
+            d.G.DrawEllipse(d.Pen(C(0xffdb7c,198-anim%1900/10),2),m.X-halo,m.Y-halo,2*halo,2*halo);
             d.G.DrawEllipse(d.Pen(Black, 5), m.X - r, m.Y - r, 2 * r, 2 * r);
             d.G.DrawEllipse(d.Pen(Gold, 2), m.X - r, m.Y - r, 2 * r, 2 * r);
             d.G.SmoothingMode = SmoothingMode.None;
@@ -285,6 +299,12 @@ sealed partial class View
     void StarChart(Atlas a)
     {
         PaintPlanet(a);
+        var range = d.Image("starfall_range");
+        d.G.DrawImage(range, new Rectangle(0, 0, Width, Height), 0, 0, range.Width, range.Height * 2 / 3, GraphicsUnit.Pixel);
+        using (var shade = new LinearGradientBrush(new Rectangle(0, -1, Width, Height + 2), C(0x09182a, 155), C(0x071221, 245), 90f))
+            d.G.FillRectangle(shade, 0, 0, Width, Height);
+        d.Rule(61, 151, 960, 151, C(0x83c2dc, 77));
+        d.Rule(61, 151, 123, 151, Gold, 2);
         d.Sprite("i_jade_pendant", 87, 103, 61);
         d.Text("灵枢纪元", 133, 31, 255, 75, 48, White, 0, true, true);
         d.Text("七 夜 归 灯", 383, 48, 222, 47, 22, Gold);
@@ -335,7 +355,7 @@ sealed partial class View
         Button(698, 743, 262, 47, "换一颗星球", () => SwitchWorld(new Atlas(Random.Shared.Next(100000, 999999))));
         string coord = a.IsEarth ? $"地球    {Math.Abs(a.Longitude(chosen)):0.##}°{(a.Longitude(chosen) < 0 ? "W" : "E")}    {Math.Abs(a.Latitude(chosen)):0.##}°{(a.Latitude(chosen) < 0 ? "S" : "N")}" : $"星图 {a.Seed}     坐标 {chosen % a.Columns}，{chosen / a.Columns}";
         d.Text(coord, 62, 803, 402, 45, 16, Dim);
-        string probe = a.IsEarth ? "海陆与主要水系取自 Natural Earth   /   架空势力" : "金线为国境   /   点击势力或地貌快速定位";
+        string probe = a.IsEarth ? "海陆与主要水系取自 Natural Earth   /   架空势力" : flat || globe.Scale >= 2.25 ? "金线为国境   /   点击势力或地貌快速定位" : "滚轮放大或切换平面，查看国境与地貌";
         if (hover >= 0 && !turning)
         {
             var t = a.Cells[hover];

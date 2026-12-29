@@ -6,14 +6,14 @@ sealed partial class View
     HashSet<int> hull = [];
     public void DockView()
     {
-        page = ""; tile = 50; cx = 22; cy = 14; selected = 2; tab = 4; roofs = false; Clear();
+        Level(); page = ""; tile = 50; cx = 22; cy = 14; selected = 2; tab = 4; roofs = false; Clear();
     }
     void SelectShip()
     {
         if (helm >= 0) { Clear(); return; }
         int anchor = CellAt(mouse.X, mouse.Y);
         if (anchor < 0) anchor = Pos(cx, cy);
-        Clear(); roofs = false;
+        Level(); Clear(); roofs = false;
         helm = world.Find(Block.Helm).OrderBy(i => Dist(i, anchor)).FirstOrDefault(-1);
         if (helm < 0) { Show("先在舟板上放置船舵。"); return; }
         hull = world.Hull(helm);

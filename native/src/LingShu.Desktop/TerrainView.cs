@@ -2,27 +2,6 @@ namespace LingShu.Desktop;
 
 sealed partial class View
 {
-    int cx = 21, cy = 15, tile = 46;
-    const int Middle = (Top + Bottom) / 2;
-    int X(int i) => Edge / 2 + (i % W - cx) * tile;
-    int Y(int i) => Middle + (i / W - cy) * tile;
-    int CellAt(int x, int y)
-    {
-        if (x < 0 || x >= Edge || y < Top || y >= Bottom) return -1;
-        int a = cx + (int)Math.Floor((x - Edge * .5) / tile + .5), b = cy + (int)Math.Floor((y - Middle) / (double)tile + .5);
-        return a < 0 || a >= W || b < 0 || b >= H ? -1 : Pos(a, b);
-    }
-    public void Pan(int dx, int dy)
-    {
-        int x = Math.Min(20, Edge / (2 * tile)), y = Math.Min(14, (Bottom - Top) / (2 * tile));
-        cx = Math.Clamp(cx + dx, x, W - 1 - x); cy = Math.Clamp(cy + dy, y, H - 1 - y);
-    }
-    public void Wheel(int d)
-    {
-        if (IsLanding) { Magnify(d); return; }
-        if (page != "" || world.Event != null) return;
-        tile = Math.Clamp(tile + Math.Sign(d) * 4, 26, 94); Pan(0, 0);
-    }
     Bitmap? terrain;
     int baked = -1, bakedSeed;
     static readonly int[] grass = [0, 1, 2, 5, 6, 11, 12, 18, 21, 22, 26, 30];
@@ -75,6 +54,10 @@ sealed partial class View
             }
             if (c.B == Block.Farm) d.Draw("tilled_wet", x, y, 48, 48);
         }
+        CastShadows();
+        g.Flush();
+        ReadFloor(terrain);
+        RoofMesh();
         for (int i = 0; i < W * H; i++)
         {
             var c = v.Tiles[i]; int x = i % W * 48, y = i / W * 48, k = Atlas.Hash(i % W, i / W, v.MapSeed);
@@ -114,7 +97,7 @@ sealed partial class View
         R(0, 5 + flap, 3, 4, 0x804532); R(13, 5 + flap, 3, 4, 0x804532);
         R(0, 5 + flap, 3, 2, 0xf8df8b); R(13, 5 + flap, 3, 2, 0xf8df8b);
     }
-    static string? Symbol(Block b) => b switch
+    internal static string? Symbol(Block b) => b switch
     {
         Block.Wall => "wood_fence",
         Block.Door => "town_banner",

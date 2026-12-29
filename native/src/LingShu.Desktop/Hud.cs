@@ -105,7 +105,7 @@ sealed partial class View
             d.Text(note, 1097, y, 328, 25, 14, Dim); y += 28;
         }
         d.Fill(1096, 839, 328, 45, Black);
-        d.Text(v.Raid && v.Clock < Dark ? $"今夜防线：{(v.Front % W == 0 ? "西道" : "东道")}    ·    备好弩台" : "鼠标滚轮缩放    ·    WASD 移动", 1096, 840, 328, 41, 15, Mint, 1);
+        d.Text(v.Raid && v.Clock < Dark ? $"今夜防线：{(v.Front % W == 0 ? "西道" : "东道")}    ·    备好弩台" : AtGround ? "左拖平移   中键转动   H 隐藏   T 俯视" : "左拖平移   中键下拖抬头   滚轮缩放", 1096, 840, 328, 41, 15, Mint, 1);
     }
     static readonly Block[][] groups = [[],[Block.Wall,Block.Door,Block.Floor,Block.Bed,Block.Table,Block.Bridge,Block.Harvest,Block.Remove],
         [Block.Farm,Block.Keg,Block.Store,Block.Basket,Block.Bot,Block.Altar,Block.Harvest,Block.Remove],
@@ -136,7 +136,7 @@ sealed partial class View
             if (helm < 0 && hand < 0 && tool == Block.None)
             {
                 Button(800, Bottom + 8, 84, 32, "观筑 V", Inspect, false, "转动三维剖面查看酒坊", 14);
-                Button(891, Bottom + 8, 83, 32, "望天 T", SkyOpen, false, "在田边抬头看日冕阵", 14);
+                Button(891, Bottom + 8, 83, 32, tiltAngle > 10 ? "俯视 T" : "望天 T", SkyOpen, AtGround, "原地俯仰 · 中键拖动可自由转向，H 隐藏界面", 14);
                 Button(981, Bottom + 8, 86, 32, "星图 J", SolarOpen, false, "地球开局 · 经营太阳系航线", 14);
             }
             else

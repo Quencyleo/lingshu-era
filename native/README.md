@@ -1,4 +1,6 @@
-# 灵枢纪元：七夜归灯 0.1.4（原生分支实验，不是主游戏）
+# 灵枢纪元：七夜归灯 0.1.5（原生分支实验，不是主游戏）
+
+`archive/native-aureole` 只归档自由镜头、地表和天空渲染试验，不是 `unity` 分支。首次构建需要 .NET 10 SDK，进入 `native` 后先运行 `dotnet restore LingShu.slnx -s https://api.nuget.org/v3/index.json`，再运行 `dotnet build LingShu.slnx -c Release --no-restore`。以下保留此前试景记录；不要把试验进度当作原版存档。
 
 **项目主线仍是仓库根目录的 index.html 与 js/。** 本模块只验证交互和镜头，不作为替代客户端发布。不要让玩家用这个程序读取主线存档。原生 0.1.3 已包含在 6b353ff；此后的视角、太阳系原型仅在开发分支保留。
 

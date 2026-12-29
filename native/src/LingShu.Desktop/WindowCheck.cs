@@ -28,7 +28,18 @@ static class WindowCheck
                 switch (step)
                 {
                     case 0: win.TestClick(1130, 650); break;
-                    case 1: if (!Session.Exists(0)) return; win.TestClick(86, 857); break;
+                    case 1:
+                        if (!Session.Exists(0)) return;
+                        var keg = Pos(17, 11);
+                        var center = win.MapPoint(keg);
+                        var target = new Point(center.X + 17, center.Y - 9);
+                        win.TestTurn(center, target);
+                        var end = win.MapPoint(keg);
+                        if (Math.Abs(end.X - target.X) > 1 || Math.Abs(end.Y - target.Y) > 1 || win.CameraPick(end) != keg)
+                            throw new Exception("window drag and tile pick disagree");
+                        report.Add("PASS real window drag " + center + " -> " + end);
+                        win.TestTurn(target, center);
+                        win.TestClick(86, 857); break;
                     case 2: win.TestClick(356, 239, true); break;
                     case 3: if (v.Tiles[Pos(17, 11)].Work == 0) return; win.TestClick(158, 798); break;
                     case 4: win.TestClick(72, 840); break;
@@ -94,7 +105,8 @@ static class WindowCheck
                         if (saved.Away || !harbor.Away || saved.Site != harbor.Origin || harbor.Unloaded != 1) throw new Exception("travel saves");
                         report.Add("PASS real window landing -> G -> 4x dockside brewing -> market click -> return & two recoverable saves");
                         win.TestClick(930, 798); break;
-                    case 37: win.TestKey(Keys.B); break;
+                    case 37:
+                        win.TestKey(Keys.B); break;
                     case 38: if (v.ArcPieces != 1) return; win.TestKey(Keys.Q); break;
                     case 39: win.TestKey(Keys.V); break;
                     case 40: if (!win.InModel) throw new Exception("sky -> study"); win.TestKey(Keys.V); break;
@@ -111,6 +123,10 @@ static class WindowCheck
                         var campaign = Valley.Read(File.ReadAllText(Session.Slot(1)));
                         if (!campaign.Network.Linked(1) || campaign.ArcPieces != 1 || campaign.Site != selectedSite) return;
                         report.Add("PASS real window Earth dock -> J -> lunar station -> 4x -> J -> saved network and arc");
+                        win.TestKey(Keys.F8); break;
+                    case 48:
+                        if (!Directory.Exists(Path.Combine(Session.Root, "shots")) || !Directory.EnumerateFiles(Path.Combine(Session.Root, "shots"), "*.png").Any()) return;
+                        report.Add("PASS F8 framebuffer screenshot");
                         timer.Stop(); win.Close(); return;
                 }
                 report.Add($"phase={step++} tick={v.Tick} rice={v.Pack[0]} wine={v.Pack[5]} rate={v.Rate[Pos(17, 11)]}");
@@ -120,6 +136,6 @@ static class WindowCheck
         timer.Start(); Application.Run(win);
         File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
         if (failure != null) throw failure;
-        if (step != 47) throw new Exception("Window exited prematurely");
+        if (step != 48) throw new Exception("Window exited prematurely");
     }
 }
