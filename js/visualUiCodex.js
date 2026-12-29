@@ -138,6 +138,44 @@ function getTechUnlocks(techId) {
 // =========================================================================
 // 1. 图形化星轨连线科技树（Constellation Star-Node Tech Graph）
 // =========================================================================
+// 界面上只给方向与近身操作。点击时重新查台，防止旧面板操作已毁坏或断电的席位。
+export function attendResearch(ui, techId) {
+  const g=ui.game, p=g.player;
+  const info=ResearchSystem.getResearchProgressInfo(g,techId);
+  const warn=(reason,msg)=>{
+    g.toast?.(msg,'warn');
+    return {ok:false,reason};
+  };
+  if (!info?.active) {
+    ui.renderModal?.();
+    return warn('inactive','课题已变更，请重新选定。');
+  }
+  if (!p || p.downed || p.hp<=0 || g.activeLayer!=='surface' || g.expeditions?.active ||
+      g.secretRealm?.active || g.spaceBattle?.active) {
+    return warn('invalid_layer','回到地表营地并脱离重伤后再研习。');
+  }
+  const bench=ResearchSystem.nearestResearchBench(g,techId);
+  if (!bench) {
+    openBreakthroughSource(ui,{kind:'building',key:info.reqBench.id});
+    return warn('missing_bench','未找到可用研习台，补建后进度保留。');
+  }
+  if (!bench.available) {
+    const generator=g.hasTech?.('steam_runes')?'wind_gen':'solar_bagua';
+    openBreakthroughSource(ui,{kind:'building',key:generator});
+    return warn('no_power','精密研究台缺电。增建发电设施或调高工业供电，恢复后按 F 续研。');
+  }
+  if (!bench.near) {
+    ui.closeModal();
+    g.toast?.(`${bench.name}在${bench.bearing}方约${bench.tiles}格（${bench.tx},${bench.ty}），靠近按 F 研习。`,'info');
+    return {ok:false,reason:'out_of_reach'};
+  }
+  const seat=p.researchingBench;
+  const result=seat && seat.tx===bench.tx && seat.ty===bench.ty
+    ? {ok:true,alreadySeated:true} : ResearchSystem.startPlayerResearchAtBench(g,bench.tx,bench.ty);
+  if (result?.ok) ui.closeModal();
+  return result;
+}
+
 export function renderGraphicalTechConstellation(ui, bodyEl) {
   const g = ui.game;
   const rState = ResearchSystem.ensureResearchState(g);
@@ -299,15 +337,26 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
     const reqNames = (t.reqs || []).map(rid => TECHS.find(x => x.id === rid)?.name || rid);
 
     let actionBtnsHtml = '';
+    let status = info.done ? '星轨已悟透' : info.reqsMet ? '选定课题后，近台按 F 研习' : '先研习前置课题';
     if (info.done) {
       actionBtnsHtml = '<button type="button" class="btn-secondary" disabled>已悟透掌握</button>';
     } else if (!info.reqsMet) {
-      actionBtnsHtml = '<button type="button" class="btn-secondary" disabled>前置星轨未悟透</button>';
+      const next=(t.reqs || []).find(id=>!g.unlockedTechs?.includes(id));
+      const title=TECHS.find(t=>t.id===next)?.name || '前置星轨';
+      actionBtnsHtml = `<button type="button" class="btn-secondary" id="v6PrereqBtn">查看${ui._esc(title)}</button>`;
     } else if (info.active) {
-      if (!info.hasBench) {
+      const bench=ResearchSystem.nearestResearchBench(g,t.id);
+      if (!bench) {
+        status='等待建造对应研究台';
         actionBtnsHtml = `<button type="button" class="btn-primary btn-gold" id="v6BuildReqBenchBtn">去营造【${ui._esc(info.reqBench.name)}】</button>`;
       } else {
-        actionBtnsHtml = `<button type="button" class="btn-primary btn-gold" id="v6GotoBenchStudyBtn">前往【${ui._esc(info.reqBench.name)}】亲自研习</button>`;
+        const seated=g.player?.researchingBench;
+        const here=seated?.tx===bench.tx && seated?.ty===bench.ty;
+        const surface=g.activeLayer==='surface' && !g.expeditions?.active && !g.secretRealm?.active && !g.spaceBattle?.active;
+        status=!surface ? '回地表营地研习' : !bench.available ? '精密台等待工业供电'
+          : here ? '掌门研习中 · 移动时停止' : bench.near ? bench.name+' · 可亲自研习' : bench.name+' · '+bench.bearing+'方约'+bench.tiles+'格';
+        const title=!surface ? '查看研习条件' : !bench.available ? '查看发电设施' : here ? '继续研习' : bench.near ? '就近研习' : '查看方位';
+        actionBtnsHtml = `<button type="button" class="btn-primary btn-gold" id="v6GotoBenchStudyBtn">${title}</button>`;
       }
     } else {
       actionBtnsHtml = `
@@ -347,7 +396,7 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
       </div>
       <div class="v6-dock-action">
         <div class="v6-dock-cost ${info.done ? 'done' : info.active ? 'ok' : info.hasBench ? 'ok' : 'lack'}">
-          ${info.done ? '星轨已悟透' : info.active ? (info.hasBench ? '门人研习中 · 掌门可按 [F] 加速' : '等待建造对应研究台') : '选定后需在研究台实景研习'}
+          ${ui._esc(status)}
         </div>
         ${actionBtnsHtml}
       </div>
@@ -360,34 +409,15 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
         ui.renderModal();
       }
     });
+    dock.querySelector('#v6PrereqBtn')?.addEventListener('click', () => {
+      const first=(t.reqs || []).find(id=>!g.unlockedTechs?.includes(id));
+      if (first) ui._selectedTechId=first;
+      ui.renderModal();
+    });
     dock.querySelector('#v6BuildReqBenchBtn')?.addEventListener('click', () => {
-      const reqId = info.reqBench.id;
-      const bDef = BUILDINGS[reqId];
-      if (bDef?.reqTech && !g._devGodMode && !g.hasTech?.(bDef.reqTech)) {
-        const reqTName = TECHS.find(x => x.id === bDef.reqTech)?.name || bDef.reqTech;
-        g.toast?.(`需先悟透前置科技【${reqTName}】方可解锁建造【${info.reqBench.name}】！`, 'warn');
-        return;
-      }
-      g.activeBlueprint = null;
-      g.blueprintCaptureBox = null;
-      g.buildSelection = reqId;
-      ui.closeModal();
-      g.audio?.play?.('click');
-      g.toast?.(`已选定建造【${info.reqBench.name}】，左键放置在营地平地后即可由门人或掌门按 [F] 研习！`, 'good');
+      openBreakthroughSource(ui,{kind:'building',key:info.reqBench.id});
     });
-    dock.querySelector('#v6GotoBenchStudyBtn')?.addEventListener('click', () => {
-      const benches = ResearchSystem.findBuiltResearchBenches(g, info.reqBench.tier);
-      if (benches.length > 0) {
-        const b0 = benches[0];
-        if (g.player && g.activeLayer === 'surface') {
-          g.player.x = (b0.tx + 0.5) * 32;
-          g.player.y = (b0.ty + 1.1) * 32;
-          if (g.camera) { g.camera.x = g.player.x; g.camera.y = g.player.y; }
-          ResearchSystem.startPlayerResearchAtBench(g, b0.tx, b0.ty);
-        }
-        ui.closeModal();
-      }
-    });
+    dock.querySelector('#v6GotoBenchStudyBtn')?.addEventListener('click', () => attendResearch(ui,t.id));
   };
 
   // 绘制每一颗圆形星辰徽章节点（研习中的星辰带有动态 SVG 进度光环与百分比！）
@@ -500,9 +530,32 @@ function hillPanel(ui) {
   return root;
 }
 
+const stationNames = Object.freeze({
+  campfire:'篝火', alchemy_stove:'丹灶', alchemy_hall:'丹坊', grand_warehouse:'巨仓',
+  spirit_pillar:'灵柱', academy:'书院', spirit_reactor:'聚变炉', wonder_taiji:'聚灵塔',
+  wonder_stargate:'星门', research_bench:'研习台', storage_chest:'储物箱',
+});
+function buildingSource(game,pillar) {
+  const count = pillar.kind==='building_count';
+  const rule=CoreOverhaul.REALM_BREAKTHROUGH_DEFS[game.player?.realm]?.building;
+  const ids=count ? ['storage_chest','research_bench','campfire'] : rule?.anyOf;
+  if (!ids?.length) return null;
+  const actions=ids.map(id=>({kind:'building',key:id,text:stationNames[id] || BUILDINGS[id].name,item:id}));
+  const ready=ids.find(id=>!BUILDINGS[id].reqTech || game.hasTech?.(BUILDINGS[id].reqTech));
+  const pick=BUILDINGS[ready || ids[0]];
+  const tech=TECHS.find(t=>t.id===pick.reqTech);
+  const title=count ? '还需建成 '+(pillar.need-pillar.have)+' 座' : '任选一座 · 修复或重建';
+  const tip=count ? '宗门已建成的建筑才计数。可增建仓储、研习台或篝火，蓝图和废墟不计。'
+    : !ready && tech ? pick.name+'需先研究'+tech.name+'。点选设施查看配方。'
+    : pick.name+'需'+Object.entries(pick.cost || {}).map(([k,n])=>(ITEMS[k]?.name || k)+'×'+n).join('、')+'。';
+  return {title,tip,name:count?'建筑总数':rule.label,actions,stored:0};
+}
+
 // 需求总数与扣除仍由破境账册独占。这里只解释当前位置可用量，路标不替玩家付费或开战。
 export function breakthroughSource(g,pillar) {
-  if (!pillar?.req || pillar.ok) return null;
+  if (!pillar || pillar.ok) return null;
+  if (pillar.kind==='building' || pillar.kind==='building_count') return buildingSource(g,pillar);
+  if (!pillar.req) return null;
   const ids=pillar.req.anyOf || [pillar.req.id];
   const id=ids[0];
   const onHand=pillar.have, total=ids.reduce((sum,k)=>sum+Math.max(0,Math.floor(g.inv?.[k]||0)),0);
@@ -539,7 +592,8 @@ export function breakthroughSource(g,pillar) {
   } else if (id==='pill_foundation') {
     route.tip='血参、寒冰莲各一份，灵石六枚。青铜古煞也必掉一颗丹，记得拾取。';
     if (!unlocked('alchemy_array')) {
-      route.tip='先研究丹鼎筑基法，依丹方用血参、寒冰莲和灵石炼丹。或摇铃斩古煞取丹。';
+      route.tip=unlocked('agriculture') ? '选丹鼎筑基法，靠近研习台按 F 研习。按丹方炼制，或摇铃斩古煞取丹。'
+        : '先研习灵田水利术，再学丹鼎筑基法。选定课题后，靠近研习台按 F。';
       research('alchemy_array');
     }
     recipe('brew_found','丹方');
@@ -573,6 +627,13 @@ export function breakthroughSource(g,pillar) {
 export function openBreakthroughSource(ui,action) {
   const g=ui.game;
   if (!action) return;
+  if (action.kind==='building') {
+    const b=BUILDINGS[action.key];
+    if (!b) return;
+    ui._selectedBuildId=b.id;
+    ui.openModal('build',b.cat==='basic'?'survival':b.cat,{forceModal:true});
+    return;
+  }
   if (action.kind==='pocket') ui.openModal('inventory','grid');
   if (action.kind==='recipe') {
     ui.recipeFavOnly=false;
@@ -647,19 +708,27 @@ function cultivationPanel(ui) {
         title="${esc(title)} · ${esc(route.tip)}" aria-label="查看${esc(label)}来源">
         ${icon(key)}<span>${esc(label)}</span><b>${esc(m.detail)}</b><i aria-hidden="true">›</i></button>`;
     }
-    const station=m.kind==='building' && next.building.anyOf.includes('alchemy_stove');
-    const label=station ? (next.building.anyOf.includes('grand_warehouse')?'丹灶、丹坊或巨仓':'太极炼丹灶或天工丹坊') : name;
     return `<div class="dao-need ${m.ok ? 'met' : ''}" title="${esc(title)}">
-      ${icon(key)}<span>${esc(label)}</span><b>${esc(m.detail)}</b></div>`;
+      ${icon(key)}<span>${esc(name)}</span><b>${esc(m.detail)}</b></div>`;
   }).join('');
   const lanes = Object.entries(DISCIPLINES).map(([key, def]) => {
     const left = Math.ceil(st.pulses[key]);
     return `<div class="dao-path" tabindex="0" title="${def.hint}" style="--lane:${def.tone};--time:${left / r.limit * 100}%">
       ${icon(def.icon)}<span><b>${def.name}</b><i></i></span><small>${left ? left + '秒' : '未启'}</small></div>`;
   }).join('');
-  const flow = !next ? '已至绝巅' : pct === 100 ? '修为已满' : r.rate ? `+${r.rate.toFixed(2)} / 秒` : '尚未行功';
-  const tips = pct >= 100 ? '修为已满，药力保留到下一境。' : r.vigor < 1 ? '饥饿或重伤影响行功，先休养补给。'
+  const med = r.medicine, speed = r.rate + (med?.rate || 0);
+  const flow = !next ? '已至绝巅' : pct === 100 ? '修为已满' : speed ? `+${speed.toFixed(2)} / 秒` : '尚未行功';
+  const tips = pct >= 100 ? '修为已满，调制药膳保留到下一境。' : r.vigor < 1 ? '饥饿或重伤影响行功，先休养补给。'
+    : r.triumph ? `凯旋余${Math.ceil(r.triumph.left)}秒 · ${r.active ? '三脉配同境药膳，行功加快15%' : '需三脉与同境药膳，提速15%'}`
+    : med ? (med.sec ? '化药约'+med.sec+'秒 · '+(med.alchemy?'炼丹房提速中':'入炼丹房可提速')+'，调制药膳可加快消化。'
+      : '收割、动工、退敌、探新地或进炼丹房化药。')
+    : realm === 5 || realm === 6 ? '通关秘境或星战得凯旋，三脉配同境药膳提速15%。'
     : r.lanes ? '同时点亮多脉，可叠加行功速度。' : '收割、动工、迎敌或探路，皆可行功。';
+  const pending = med ? Math.min(100,((p.cult||0) + med.left)*100/req.reqCult) : 0;
+  const projection = med ? `;background:linear-gradient(90deg,#a7824e ${pending}%,#334750 ${pending}%)` : '';
+  const drug = med ? `<span title="金色进度为本境待吸收修为。强药可以替换，补给不打断行功。"
+      style="display:inline-flex;align-items:center;gap:4px;color:#ecc783">${ui._pxIconHtml?.(med.id,'','px-icon-sm') || ''}
+      ${esc(ITEMS[med.id].name)} · 余${Math.ceil(med.left)}</span>` : '';
   el.innerHTML = `
     <div class="dao-mandala">
       <div class="dao-wheel">
@@ -676,11 +745,12 @@ function cultivationPanel(ui) {
         <div class="dao-counter"><b>${Math.floor(p.cult || 0).toLocaleString()}</b>${next ? ' / ' + req.reqCult.toLocaleString() : ''}</div>
         ${next ? `<button class="dao-advance" type="button" ${req.ok ? '' : 'disabled'}>${req.ok ? '渡劫破境' : '尚缺 ' + req.missing.length + ' 项'}</button>` : ''}
       </div>
-      <div class="dao-meter" style="--progress:${pct}%" title="修为 ${pct}% · ${gains}"><i></i>${positions}</div>
+      <div class="dao-meter" style="--progress:${pct}%${projection}" title="修为 ${pct}% · ${gains}"><i></i>${positions}</div>
       ${next ? `<div class="dao-req">${materials}</div>` : ''}
-      <div class="dao-rate"><b>百艺行功</b><strong>${flow}</strong><span>宗门 ×${mult.sectMult.toFixed(2)}　灵膳 ×${mult.mealMult.toFixed(2)}　药力 ×${r.boost.toFixed(2)}</span></div>
+      <div class="dao-rate" title="宗门 ×${mult.sectMult.toFixed(2)}　灵膳 ×${mult.mealMult.toFixed(2)}　药膳 ×${r.boost.toFixed(2)}">
+        <b>百艺行功</b><strong>${flow}</strong>${drug || `<span>宗门 ×${mult.sectMult.toFixed(2)}　灵膳 ×${mult.mealMult.toFixed(2)}　药膳 ×${r.boost.toFixed(2)}</span>`}</div>
       <div class="dao-paths">${lanes}</div>
-      <div class="dao-advice">${tips}</div>
+      <div class="dao-advice"${realm === 5 || realm === 6 ? ' title="秘境或星战胜利点亮远游，刷新本境480秒凯旋。三脉与同境药膳齐备才消耗，只加快自然行功。"' : ''}>${tips}</div>
       <div class="dao-kitchen"></div>
     </div>`;
   const preview = el.querySelector('.dao-preview');
@@ -696,7 +766,7 @@ function cultivationPanel(ui) {
     preview.innerHTML=`<b class="dao-supply-title">${esc(route.title)}</b>
       <span class="dao-supply-tip">${esc(route.tip)}</span>
       <div class="dao-source-links">${route.actions.map((a,i)=>`<button type="button" data-get="${i}"
-        title="${esc(ITEMS[a.item]?.name || a.text)}">${icon(a.item)}${esc(a.text)}</button>`).join('')}</div>`;
+        title="${esc(BUILDINGS[a.item]?.name || ITEMS[a.item]?.name || a.text)}">${icon(a.item)}${esc(a.text)}</button>`).join('')}</div>`;
     for (const btn of preview.querySelectorAll('[data-get]')) {
       btn.addEventListener('click',()=>openBreakthroughSource(ui,route.actions[Number(btn.dataset.get)]));
     }
@@ -911,7 +981,7 @@ export function buildFullBestiaryEntries(game = null) {
       lore:lore.lore || extra.lore || '',
       terrainHint:extra.terrainHint, terrainMoves:extra.terrainMoves,
       weakness:technique?.hint || profile?.hint || BOSS_HINT[first] || lore.weakness || extra.weakness || '打断起手，拉开距离。',
-      dropTable,
+      dropTable, essence:table.essence,
     });
   }
   const rank = {wild:0,tactical:1,boss:2};
@@ -982,7 +1052,7 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
   const bar=shell.querySelector('#v6BestiaryCatTabs');
   const fields = e=>[e.name,e.habitat,e.behaviorLabel,EQUIPMENT.weapons[e.forgeId]?.name,
     EQUIPMENT.weapons[e.temperId]?.name,TEMPERINGS[e.temperId]?.title,ITEMS[INVITATIONS[e.id]?.item]?.name,
-    INVITATIONS[e.id]?.move,e.terrainMoves,...e.dropTable.map(d=>d.name)].join(' ');
+    INVITATIONS[e.id]?.move,e.terrainMoves,ITEMS[e.essence?.rareId]?.name,...e.dropTable.map(d=>d.name)].join(' ');
   const stats=g.player?getPlayerStats(g):null;
   const show = (base,chosen)=>{
     const {row:e,html:challenge}=invitationView(g,base,chosen,img,esc,stats);
@@ -999,6 +1069,8 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
       <small>${d.chancePct<100 ? d.chancePct+'%' : d.tier}</small></span>`;
     const fixed=e.dropTable.filter(d=>d.chancePct===100);
     const draw=e.dropTable.filter(d=>d.chancePct<100);
+    const soul=e.essence;
+    const sampleQty=Math.max(1,Math.round(stats?.blessingMods?.lootMult || 1));
     const weapon = EQUIPMENT.weapons[e.forgeId], temper=TEMPERINGS[e.temperId];
     dossier.innerHTML=`
       <div class="hunt-header ${e.isBoss?'boss':''}">
@@ -1021,8 +1093,9 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
         ${e.moves.length ? `<div>招式 · ${e.moves.map(esc).join(' / ')}</div>` : ''}
         ${e.lore ? `<details><summary>异闻</summary>${esc(e.lore)}</details>` : ''}
       </div>
-      <div class="hunt-reward-heading"><b>固定掉落 · 100%</b>${e.dao ? '<span>道果点 +1</span>' : ''}</div>
+      <div class="hunt-reward-heading"><b>${soul?.shadow ? '亲战掉落' : '固定掉落'} · 100%</b>${e.dao ? '<span>道果点 +1</span>' : ''}</div>
       <div class="v6-drops-list">${fixed.map(item).join('')}</div>
+      ${soul ? `<div class="hunt-fineprint">${soul.shadow?'亲战含淬魂灵石。':''}${e.id==='shadow_splitter'?'分身无掉落。':''}亲斩时道心低于${soul.threshold}，额外${soul.shadow?'':'灵石×'+sampleQty+'、'}${soul.chancePct}% 得${esc(ITEMS[soul.rareId]?.name)}×${sampleQty}。</div>` : ''}
       ${draw.length ? `<div class="hunt-reward-heading"><b>额外卷轴 · 随机一卷</b></div>
         <div class="v6-drops-list">${draw.map(item).join('')}</div>` : ''}
       ${weapon ? `<button type="button" class="hunt-forge">${img(weapon.id)}<span>灵核可铸 · <b>${esc(weapon.name)}</b></span><strong>查看配方</strong></button>` : ''}

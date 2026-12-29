@@ -6,6 +6,7 @@ namespace LingShu.Desktop;
 
 sealed class Session : IDisposable
 {
+    public static string Version => typeof(Session).Assembly.GetName().Version!.ToString(3);
     public static string Root { get; internal set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LingShu", "GuiDeng");
     public static string Slot(int i) => Path.Combine(Root, i == 1 ? "manual.json" : "dawn.json");
     public static bool Exists(int i) => File.Exists(Slot(i)) || File.Exists(Slot(i) + ".bak");
@@ -14,7 +15,9 @@ sealed class Session : IDisposable
     public readonly Clockwork<Valley, Cmd> Engine;
     readonly ModHub mods = new();
     Valley w;
-    bool begun;
+    bool begun, reviewing;
+    int invalidAtTitle;
+    public bool TakeInvalidTitleLoad() => Interlocked.Exchange(ref invalidAtTitle, 0) != 0;
     int last;
     public void Log(string s)
     {
@@ -40,13 +43,13 @@ sealed class Session : IDisposable
             }
         }
         Engine = new(Execute, () => w.Freeze(), Tick, () => w.Speed, Log);
-        Log($"START 0.1.3 runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
+        Log($"START {Version} runtime {Environment.Version} seed={w.Seed} earthPack={Atlas.HasEarth}");
     }
     void Save(int n)
     {
         try
         {
-            Disk.Commit(Slot(n), w.Serialize());
+            w.SaveTo(Slot(n));
             Log($"SAVED slot={n} tick={w.Tick} site={w.Site} away={w.Away} voyages={w.Voyages} unloaded={w.Unloaded}");
             if (n == 1) w.Hint("已保存手动档");
         }
@@ -60,31 +63,35 @@ sealed class Session : IDisposable
             case Op.Flotilla:
             case Op.Fresh:
                 w = c.Op == Op.Flotilla ? Valley.Flotilla(c.Arg, c.Tile, c.Who) : Valley.Start(c.Arg, c.Tile, c.Who);
-                begun = true; Save(0); break;
+                begun = true; reviewing = false; Save(0); break;
             case Op.Save: if (begun) Save(c.Arg); break;
             case Op.Load:
                 foreach (string path in new[] { Slot(c.Arg), Slot(c.Arg) + ".bak" })
                 {
                     try
                     {
-                        var loaded = Valley.Read(File.ReadAllText(path)); loaded.Pace = 0; w = loaded; begun = true;
+                        var loaded = Valley.Read(File.ReadAllText(path)); loaded.Pace = 0; w = loaded; begun = true; reviewing = true;
                         w.Hint(path.EndsWith("bak") ? "已从备份恢复" : "已读取，空格继续"); Log($"LOADED {path} tick={w.Tick}"); return;
                     }
                     catch (Exception e) { Log("LOAD ERROR " + e); }
                 }
+                if (!begun) Interlocked.Exchange(ref invalidAtTitle, 1);
                 w.Hint("存档不可读，未覆盖当前游戏"); break;
             default:
+                if (!begun) return;
+                if (c.Op != Op.Speed) reviewing = false;
                 bool away = w.Away;
-                int sold = w.Unloaded;
+                int sold = w.Unloaded, stage = w.WorkStage, deal = w.Bartered;
                 w.Apply(c);
-                if (away != w.Away || sold != w.Unloaded) Save(0);
+                if (away != w.Away || sold != w.Unloaded || stage != w.WorkStage || deal != w.Bartered) Save(0);
                 break;
         }
     }
     void Tick()
     {
-        int before = w.Day; bool away = w.Away; w.Advance(mods);
-        if (w.Day != before || away != w.Away) Save(0);
+        reviewing = false;
+        int before = w.Day, stage = w.WorkStage; bool away = w.Away; w.Advance(mods);
+        if (w.Day != before || away != w.Away || stage != w.WorkStage) Save(0);
         if (w.Notice != last || w.Tick % 100 == 0)
         {
             Log($"TICK {w.Tick} site={w.Site} away={w.Away} day={w.Day} people={w.People.Count} foes={w.Foes.Count} lamp={w.Lamp} bots={w.Bots.Count} event={w.Event?.Title} note={w.Note}");
@@ -95,9 +102,11 @@ sealed class Session : IDisposable
     {
         Engine.Dispose();
         var snap = Engine.View;
-        if (begun && snap.Victory >= 0 && Engine.Fault == null)
+        // Looking at another save and closing without playing must leave the automatic slot intact.
+        if (!Engine.Stopped) Log("EXIT SAVE SKIPPED: simulation still busy");
+        else if (begun && !reviewing && snap.Victory >= 0 && Engine.Fault == null)
         {
-            try { Disk.Commit(Slot(0), snap.Serialize()); } catch (Exception e) { Log("EXIT SAVE ERROR " + e); }
+            try { snap.SaveTo(Slot(0)); } catch (Exception e) { Log("EXIT SAVE ERROR " + e); }
         }
         Log("STOP");
     }
@@ -106,18 +115,20 @@ sealed class Window : Form
 {
     readonly Session session;
     readonly View view;
-    readonly Bitmap screen = new(1440, 900, PixelFormat.Format32bppPArgb);
     readonly System.Windows.Forms.Timer timer = new() { Interval = 30 };
     readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
     Point? pan;
     Rectangle area;
     bool full;
+    readonly HashSet<Keys> held = [];
     Rectangle normal;
     public Window(Session s, bool study = false, bool yard = false)
     {
         session = s; view = new(s.Engine.Send, Session.Exists) { Exit = Close };
         if (study) view.Showcase(); if (yard) view.DockView();
-        Text = yard ? "灵枢纪元  ·  飞舟工坊    0.1.3    独立试景" : study ? "灵枢纪元  ·  观筑    0.1.3    独立试景" : "灵枢纪元  ·  七夜归灯    0.1.3"; Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        Text = yard ? $"灵枢纪元  ·  飞舟工坊    {Session.Version}    独立试景" :
+            study ? $"灵枢纪元  ·  观筑    {Session.Version}    独立试景" : $"灵枢纪元  ·  七夜归灯    {Session.Version}";
+        Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(958, 634);
         var bounds = Screen.PrimaryScreen!.WorkingArea;
         float scale = Math.Min(1.12f, Math.Min((bounds.Width - 40) / 1440f, (bounds.Height - 80) / 900f));
@@ -129,11 +140,15 @@ sealed class Window : Form
     {
         double z = Math.Min(ClientSize.Width / 1440d, ClientSize.Height / 900d);
         area = new Rectangle((ClientSize.Width - (int)(1440 * z)) / 2, (ClientSize.Height - (int)(900 * z)) / 2, (int)(1440 * z), (int)(900 * z));
-        using var g = Graphics.FromImage(screen);
-        view.Draw(g, session.Engine.View, (int)watch.ElapsedMilliseconds, session.Engine.Fault);
-        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-        if (area.Size == screen.Size) e.Graphics.DrawImageUnscaled(screen, area.X, area.Y);
-        else e.Graphics.DrawImage(screen, area);
+        if (area.Width < 1 || area.Height < 1) return;
+        // The form already double-buffers. Draw fonts at the actual display resolution and sample
+        // the art once, retaining the same logical coordinates for input and hit testing.
+        var state = e.Graphics.Save();
+        e.Graphics.TranslateTransform(area.Left, area.Top);
+        e.Graphics.ScaleTransform(area.Width / 1440f, area.Height / 900f);
+        if (session.TakeInvalidTitleLoad()) view.ReturnToTitle();
+        view.Draw(e.Graphics, session.Engine.View, (int)watch.ElapsedMilliseconds, session.Engine.Fault);
+        e.Graphics.Restore(state);
     }
     Point Local(MouseEventArgs e) => new((e.X - area.X) * 1440 / Math.Max(1, area.Width), (e.Y - area.Y) * 900 / Math.Max(1, area.Height));
     internal void TestClick(int x, int y, bool right = false)
@@ -148,8 +163,9 @@ sealed class Window : Form
         OnMouseDown(At(begin)); OnMouseMove(At(end)); OnMouseUp(At(end));
     }
     internal int LandingSite => view.LandingSite;
+    internal bool AtTitle => view.IsLanding;
     internal bool InModel => view.InModel;
-    internal void TestKey(Keys key) => OnKeyDown(new KeyEventArgs(key));
+    internal void TestKey(Keys key) { OnKeyDown(new KeyEventArgs(key)); OnKeyUp(new KeyEventArgs(key)); }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var p = Local(e);
@@ -170,8 +186,14 @@ sealed class Window : Form
     }
     protected override void OnMouseUp(MouseEventArgs e) { pan = null; if (e.Button == MouseButtons.Left) view.EndTurn(Local(e)); Invalidate(); }
     protected override void OnMouseWheel(MouseEventArgs e) { view.Wheel(e.Delta); Invalidate(); }
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(keyData);
+    protected override void OnKeyUp(KeyEventArgs e) { held.Remove(e.KeyCode); base.OnKeyUp(e); }
+    protected override void OnDeactivate(EventArgs e) { held.Clear(); base.OnDeactivate(e); }
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (e.KeyCode is Keys.H or Keys.E or Keys.J or Keys.K or Keys.F5 or Keys.F11 or Keys.Space or Keys.T or Keys.D1 or Keys.D2 && !held.Add(e.KeyCode))
+        { e.Handled = true; return; }
         if (e.KeyCode == Keys.F11)
         {
             if (!full) { normal = Bounds; WindowState = FormWindowState.Normal; FormBorderStyle = FormBorderStyle.None; Bounds = Screen.FromControl(this).Bounds; }
@@ -179,11 +201,12 @@ sealed class Window : Form
             full = !full;
         }
         else view.Key(e.KeyCode);
+        if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down) e.Handled = true;
         Invalidate(); base.OnKeyDown(e);
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); view.Dispose(); screen.Dispose(); }
+        if (disposing) { timer.Dispose(); view.Dispose(); }
         base.Dispose(disposing);
     }
 }

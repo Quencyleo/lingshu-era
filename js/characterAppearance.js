@@ -405,6 +405,9 @@ function characterDetails(entity,pose=0) {
   const trade = resident ? String(entity.name || '').split('·')[0]
     : disciple ? entity.adulthoodId : role;
   let kit = TRADES.get(trade)?.kit || '';
+  // 这两户和同街的铆工、采药人同业，借实物辨认。跟摊主身份走，旧名称也可使用。
+  if (resident && entity.id==='npc_ironforge_city_c1') kit='crank';
+  if (resident && entity.id==='npc_herb_valley_c1') kit='kettle';
   // 清秋的剑鞘跟随专属初始造型。同名的自建角色、换装与换岗沿用本人行装。
   if (role === 'worker' && entity.appearance?.seed === QINGQIU_SEED &&
       entity.appearance.outfitIdx === 1 && trade === 'master_agronomist') kit = 'blade';
@@ -4902,8 +4905,11 @@ function drawTradeKit(L, P, dir, kit, M = null) {
   const width = M ? M.hwSh : P.bodySpec.shW;
   const reach = north ? 10 : side ? 14 : Math.min(18, width + 5.5);
   const arm = north ? 27 : side ? 35 : Math.min(42, 34 + width * 0.36);
-  const cx = M ? 31.5 + sign * reach : PAX + sign * arm;
-  const cy = M ? Math.min(50, M.bodyTop + 3) : 91 + P.bodySpec.yOff;
+  // 长发与尾巴占据外侧，壶把稍微抬起。特写中的摇柄留出齿尖的余量。
+  const lift=kit==='kettle' ? (side?6:3) : 0;
+  const gap=kit==='kettle' ? (M?2.8:side?3:0) : !M && kit==='crank' ? -3.5 : 0;
+  const cx = M ? 31.5 + sign * (reach+gap) : PAX + sign * (arm+gap);
+  const cy = (M ? Math.min(50, M.bodyTop + 3) : 91 + P.bodySpec.yOff) - lift * scale;
   const lean = -sign * (north ? 0.36 : side ? 0.14 : 0.24) + (M?.sway || 0) * 0.026;
   const stamp = (x, y, rx, ry, cloth, round = true, slant = 0) => {
     const h = ry * scale, w = rx * scale;
@@ -4967,6 +4973,44 @@ function drawTradeKit(L, P, dir, kit, M = null) {
     }
     band(0, 0, 6.5, 1.1, STRAP);
     band(0, 1.5, 6.2, 0.7, GOLD);
+  } else if (kit === 'crank') {
+    // 石小满背着从机床上卸下的齿轮手摇柄。轮齿、铆钉、衬套和握柄分层。
+    band(0,4,1.8,10.5,STEEL);
+    band(0,11,2.45,4,STRAP);
+    for (const y of [7,13]) band(0,y,2.8,1.1,GOLD);
+    const x=sign*.55,y=-5;
+    for (let k=0;k<8;k++) {
+      const a=k*Math.PI/4;
+      band(x+7*Math.cos(a),y+7*Math.sin(a),k%4===0?1.9:1.45,k%4===2?1.9:1.45,GOLD);
+    }
+    stamp(x,y+.7,5.9,5.8,STRAP);
+    stamp(x,y-.2,5.8,5.6,GOLD);
+    stamp(x,y,3.6,3.6,SILK);
+    stamp(x,y,2.35,2.3,STEEL);
+    stamp(x,y,1.3,1.3,STRAP);
+    for (const dx of [-3,3]) stamp(x+dx,y-3,.9,.9,CREAM);
+  } else if (kit === 'kettle') {
+    // 沉香随身的青釉吊壶。提梁挽朱绳，壶嘴朝外，避免挡住面部。
+    for(let k=0;k<=16;k++) {
+      const a=k*Math.PI/16;
+      stamp(5.5*Math.cos(a),-1-10.6*Math.sin(a),1.15,1.5,k>5&&k<13?CORD:bamboo);
+    }
+    band(0,6,2.6,7.9,STRAP);
+    band(0,11,3.8,1.6,GOLD);
+    const dx=sign*(M?9:8);
+    for(let k=0;k<=8;k++) {
+      const t=k/8,w=2.1-.8*t;
+      stamp(dx*(.55+.45*t),4-t*7.2,w,w,CERAMIC);
+    }
+    stamp(dx,-3.2,1.9,1.2,GOLD);
+    stamp(0,3,6.4,6.85,CERAMIC);
+    stamp(0,-1.3,5.1,1.65,bamboo);
+    stamp(0,-2.5,4.6,1.55,CERAMIC);
+    stamp(0,-4.3,1.7,1.35,GOLD);
+    for (const x of [-4,4]) stamp(x,-.6,1.3,1.5,GOLD);
+    stamp(-1,3,2.9,2.65,CREAM);
+    stamp(-1,3,1.65,1.4,CORD);
+    band(0,8,4.1,.9,GOLD);
   } else if (kit === 'hammer' || kit === 'pick' || kit === 'blade' || kit === 'oar') {
     band(0, 4, 1.9, 12.5, STRAP);
     band(0, 4, 2.1, 3.2, CORD);
@@ -7554,7 +7598,7 @@ function finishChibi64x80(B, P) {
     }
     // 斜向工具和背带已有材质高光，边缘只取柔光，避免把每一级阶梯都打成亮点。
     const narrow = (P.duty && (tags[idx]===C_BACK || tags[idx]===C_HAIRF || tags[idx]===C_BOOT || tags[idx]>=80))
-      || ((P.kit==='quiver' || P.kit==='bolts') &&
+      || ((P.kit==='quiver' || P.kit==='bolts' || P.kit==='crank') &&
         (tags[idx]===C_ACC || tags[idx]===C_HAIRF || tags[idx]===C_WEAPON || tags[idx]===C_BOOT));
     if (eL || (eU && (x === 0 || y === 0 || src[(idx - w - 1) * 4 + 3] < 20))) {
       blendPx(idx, rimCol, narrow ? .14 : .40);

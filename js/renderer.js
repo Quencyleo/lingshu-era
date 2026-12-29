@@ -1,3 +1,6 @@
+import { engineFrame } from './siegeEngineArt.js';
+import { previewRoomPlan } from './roomPlans.js';
+import { roomCutaway, drawRoomCovers, drawDoorSign, roomWallSkin, floorJoins } from './roofArt.js';
 import { drawGrid as drawShieldGrid } from './shieldGrid.js';
 import { arbalestFrame, drawBolt, drawSentryRange } from './defenseArt.js';
 import { drawPatient } from './infirmaryArt.js';
@@ -21,7 +24,7 @@ import { drawBearing } from './fieldAtlas.js';
 import { megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
 import { drawBelt, finishBelts, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
-import { treeSprite, FieldLight } from './landscapeArt.js';
+import { treeSprite, FieldLight, buildingPreview } from './landscapeArt.js';
 import { isOldTree, cupState, undergrowth } from './forestry.js';
 import { districtPaving } from './districtArt.js';
 import { groundPattern } from './meadowArt.js';
@@ -37,7 +40,8 @@ import { drawScrollSight, drawScrollShot, drawScrollPrompt } from './duelScrolls
 import { drawLandmarks, drawResidentNpc } from './landmarks.js';
 import { companionId, companionPose } from './companionArt.js';
 import { discipleMotion } from './dutyArt.js';
-import { drawTownDistricts } from './townDistricts.js';
+import { drawTownDistricts, roomOpening } from './townDistricts.js';
+import { counterDistance, townShopSign } from './townFavors.js';
 import {
   renderEcologyTelegraphs,
   renderWonderSanctuaryOverlay,
@@ -144,7 +148,7 @@ function getRockType(tile) {
 }
 
 const WALL_CONNECT_IDS = new Set([
-  'stone_wall', 'brick_wall', 'auto_door', 'fortress_gate', 'arrow_turret', 'tesla_turret',
+  'stone_wall', 'brick_wall', 'auto_door', 'wood_wall', 'wood_door', 'fortress_gate', 'arrow_turret', 'tesla_turret',
   'spirit_pillar', 'pass_gatehouse', 'warning_bell',
 ]);
 
@@ -160,6 +164,50 @@ function isFenceConnectNeighbor(tile) {
   if (tile.buildingPartOf && tile.buildingPartOf.id === 'beast_pen') return true;
   if (tile.building && !tile.building.blueprint && tile.building.id === 'beast_pen') return true;
   return false;
+}
+
+// 视口采用当前帧实际的设备像素变换，含镜头抖动和取整。未挂载画布时不剔除。
+function fieldBounds(renderer) {
+  const eff = renderer._frameEff;
+  if (!(eff > 0 && renderer._viewW && renderer._viewH)) return null;
+  const left = -renderer._frameWorldTx / eff, top = -renderer._frameWorldTy / eff;
+  const scale = (renderer._dpr || 1) / eff;
+  return { left, top, right: left + renderer._viewW * scale, bottom: top + renderer._viewH * scale, scale };
+}
+
+// 图纸上的字使用固定屏幕尺寸，贴近屋脊。顶边放不下时改放在基座下沿。
+function previewLabel(ctx, bounds, text, center, top, bottom, color, ink, avoid=null) {
+  const s = bounds?.scale || 1;
+  ctx.save();
+  if (s !== 1) ctx.scale(s, s);
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const width = Math.min(Math.ceil(ctx.measureText(text).width) + 16,
+    bounds ? Math.max(32, (bounds.right - bounds.left) / s - 12) : Infinity);
+  let x = center / s - width / 2, y = top / s - 26;
+  if (bounds) {
+    x = Math.max(bounds.left / s + 6, Math.min(x, bounds.right / s - width - 6));
+    if (y < bounds.top / s + 6) y = bottom / s + 6;
+    y = Math.max(bounds.top / s + 6, Math.min(y, bounds.bottom / s - 26));
+  }
+  if (avoid?.length && bounds) {
+    const fits = at => at>=bounds.top/s+4 && at+22<bounds.bottom/s &&
+      !avoid.some(r=>x*s<r.right && (x+width)*s>r.left && at*s<r.bottom && (at+20)*s>r.top);
+    const next=[y,bottom/s+6,top/s-52,bottom/s+32].find(fits);
+    if (next!=null) y=next;
+  }
+  x = Math.round(x);
+  y = Math.round(y);
+  avoid?.push({left:x*s,right:(x+width)*s,top:y*s,bottom:(y+20)*s});
+  ctx.fillStyle = 'rgba(14,24,28,.94)';
+  ctx.fillRect(x, y, width, 20);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = color;
+  ctx.strokeRect(x + .5, y + .5, width - 1, 19);
+  ctx.fillStyle = ink;
+  ctx.fillText(text, x + width / 2, y + 10, width - 12);
+  ctx.restore();
 }
 
 function resolveBuildingFootprint(bId, bObj = null) {
@@ -194,7 +242,7 @@ function isSolidWallNeighbor(tile) {
 }
 
 function isFlatFloorBuilding(bId) {
-  return bId === 'belt' || bId === 'stone_floor' || bId === 'spike_trap' || bId === 'auto_door' || bId === 'spirit_arena';
+  return bId === 'belt' || bId === 'stone_floor' || bId === 'spike_trap' || bId === 'auto_door' || bId === 'wood_door' || bId === 'spirit_arena';
 }
 
 function getTerrainKind(tile) {
@@ -1815,6 +1863,9 @@ export class PixelRenderer {
     }
 
     // 1B.5) v3.3.1 自由围墙封闭房间/牧场氛围微光 + 四角聚灵大阵发光阵线与旋转青玉法阵纹（每帧零洪泛、零 createRadialGradient！）
+    this._coveredRooms?.clear();
+    this._roofWork?.clear();
+    if (this._roomEntrances) this._roomEntrances.length = 0;
     const deferredRoomLabels = this._renderMultiBlockRoomsAndArrays(
       ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, useGpu, lightSources
     ) || [];
@@ -2274,13 +2325,24 @@ export class PixelRenderer {
           const basket=game.activeLayer==='surface' && b.id==='storage_chest' && binAt(game,tile);
           const workshop = isWorkshopMachine(b.id);
           const inProduction = workshop && machineWorking(b, poweredIndustry, tile);
+          if (!isBlueprint && !b.dormant && this._coveredRooms?.size && (inProduction || b.artisan || b.opStatus==='running')) {
+            const room=world._roomByTile?.get?.(tx+','+ty);
+            if (this._coveredRooms.has(room)) {
+              const jobs=this._roofWork??=new Map();
+              if (!jobs.has(room)) jobs.set(room,[]);
+              const job=b.artisan;
+              const item=job?.outputId || (b.id==='alchemy_stove' ? b.billOutput : null);
+              const progress=job ? job.progress/job.duration : b.workProgress;
+              const tick=job?.ready?12:Math.floor(Math.min(11,Math.max(0,(progress||0)*12)));
+              const transport=job?.ready && game.orchardWorks?.lines?.[tx+','+ty]?.plan?.bin &&
+                game.logisticsDrones?.some(d=>d.workshopTrip?.delivery && d.workshopTrip.stage>0 && d.workshopTrip.station===tx+','+ty);
+              if (!transport) jobs.get(room).push({x:tx,y:ty,item,tick,fire:inProduction});
+            }
+          }
 
           if (isBlueprint) {
             // 门人自动施工蓝图：支持 1×1 与 2×2 / 3×2 / 3×3 真多格建筑完整占地虚影 + 蓝金虚线围栏 + 实时施工进度条
-            const planned = !world.operation && !b.hostile && !b.townOwned && lit?.fixture(this.sprites.buildings, b.id, fpW, fpH);
-            const bpSpr = planned || (b.id === 'belt'
-              ? (this.sprites.buildings[`belt_${b.dir ?? 1}_0`] || this.sprites.buildings.belt_1_0)
-              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(b.id, 0, bDef?.cat === 'wonder') : this.sprites.buildings[b.id]));
+            const bpSpr = buildingPreview(this.sprites, b.id, world.operation ? null : lit, b, fpW, fpH);
             const isLegacy1x1Palace = (b.id === 'sect_palace' || b.id === 'palace') && !isMultiTile;
             const bw = bpSpr?.drawW || (isMultiTile ? (bpSpr ? bpSpr.width : fpW) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE)));
             const bh = bpSpr?.drawH || (isMultiTile ? (bpSpr ? bpSpr.height : fpH) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE)));
@@ -2368,11 +2430,11 @@ export class PixelRenderer {
               if (basket) bSpr=this.sprites.props?.street_prop_baskets||bSpr;
             } else if (b.id === 'med_bed') {
               bSpr = this.sprites.buildings[`med_bed_${animFrame2}`] || this.sprites.buildings.med_bed;
-            } else if (b.id === 'auto_door') {
+            } else if (b.id === 'auto_door' || b.id === 'wood_door') {
               const doorOpen = this._isAutoDoorOpen(game, b, px + 16, py + 16);
               bSpr = doorOpen
-                ? (this.sprites.buildings.auto_door_open || this.sprites.buildings.auto_door)
-                : this.sprites.buildings.auto_door;
+                ? (this.sprites.buildings[b.id+'_open'] || this.sprites.buildings[b.id])
+                : this.sprites.buildings[b.id];
             } else if (b.id === 'tomb_chest') {
               bSpr = (b.opened || b.looted)
                 ? (this.sprites.buildings.tomb_chest_open || this.sprites.buildings.tomb_chest)
@@ -2404,13 +2466,14 @@ export class PixelRenderer {
                 : (this.sprites.buildings[`resonance_furnace_${rf}`] || this.sprites.buildings.resonance_furnace);
             } else if (b.id === 'memorial_stele') {
               bSpr = this.sprites.buildings[`memorial_stele_${animFrame4}`] || this.sprites.buildings.memorial_stele;
-            } else if (b.id === 'brick_wall' || b.id === 'stone_wall') {
+            } else if (b.id === 'brick_wall' || b.id === 'stone_wall' || b.id === 'wood_wall') {
               // 16-Bitmask 2.5D 无缝连片青砖阵法厚墙（仅实际城墙格按需查四邻！）
               const bwMask = (isSolidWallNeighbor(this._getWorldTileDirect(world, tx, ty - 1, isInf, false)) ? 1 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx + 1, ty, isInf, false)) ? 2 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx, ty + 1, isInf, false)) ? 4 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx - 1, ty, isInf, false)) ? 8 : 0);
-              bSpr = b.id === 'stone_wall'
+              bSpr = b.id === 'wood_wall' ? this.sprites.buildings['wood_wall_joint_'+bwMask+'a'] || this.sprites.buildings.wood_wall
+                : b.id === 'stone_wall'
                 ? this.sprites.buildings[`stone_wall_link_${bwMask}a`] || this.sprites.buildings.stone_wall
                 : this.sprites.walls?.[`brick_wall_${bwMask}`] || this.sprites.buildings.brick_wall;
             } else if (b.id === 'wood_fence' || b.id === 'ranch_fence') {
@@ -2466,6 +2529,8 @@ export class PixelRenderer {
               lightSources.push({ x: centerX, y: centerY, r: b.id === 'magma_forge' ? 115 : 85, color: 'rgba(249,115,22,0.22)' });
             } else if (b.id === 'stone_floor') {
               bSpr = this.sprites.tiles[`stone_floor_${v6}`] || this.sprites.tiles.stone_floor || this.sprites.buildings.stone_floor;
+            } else if (b.id === 'alchemy_stove' && (lowFx || reducedFlash || b.dormant)) {
+              bSpr = this.sprites.buildings.alchemy_stove;
             } else if (this.sprites.getBuildingSprite) {
               bSpr = this.sprites.getBuildingSprite(b.id, animFrame4, bDef?.cat === 'wonder');
             } else {
@@ -2527,6 +2592,12 @@ export class PixelRenderer {
               ctx.stroke();
             }
 
+            if (b.id === 'wood_wall' && !b.blueprint && game.activeLayer==='surface') {
+              bSpr=roomWallSkin(world,this._coveredRooms,tx,ty,bSpr,this.sprites.buildings);
+            }
+            if ((b.id === 'wood_door'||b.id==='auto_door') && !b.blueprint && game.activeLayer==='surface') {
+              (this._roomEntrances ??= []).push(tx,ty);
+            }
             if (bSpr) {
               const bw = bSpr.drawW || (isMultiTile ? bSpr.width : (isLegacy1x1Palace ? 56 : bSpr.width));
               const bh = bSpr.drawH || (isMultiTile ? bSpr.height : (isLegacy1x1Palace ? 56 : bSpr.height));
@@ -2569,7 +2640,9 @@ export class PixelRenderer {
                 ctx.drawImage(bSpr,0,0,bSpr.width,63,drawX,drawY,bw,bh);
               } else ctx.drawImage(bSpr, drawX, drawY, bw, bh);
               if (!b.dormant && bSpr._emissiveCanvas) {
-                this._enqueueEmissive(bSpr, drawX, drawY, bw, bh, 1);
+                if (!this._coveredRooms?.size || !this._coveredRooms.has(world._roomByTile?.get?.(tx+','+ty))) {
+                  this._enqueueEmissive(bSpr, drawX, drawY, bw, bh, 1);
+                }
               }
               if (!b.dormant && bSpr.lamplights && this._frameDarkness>.03) {
                 const wick=this.sprites.props?.siege_quarter_wick;
@@ -3250,6 +3323,10 @@ export class PixelRenderer {
     }
 
     // 1.69 v3.1 发光旧世军火补给箱 + 物理爆落战利品、稀有度光柱与磁吸飞向主角星光弧线 (game.starterCrates + game.lootDrops[])
+    drawRoomCovers(ctx,this.sprites.props,this._coveredRooms,this._roofWork,this.sprites.items,clock,lowFx||reducedFlash);
+    for (let i=0;i<(this._roomEntrances?.length||0);i+=2) {
+      drawDoorSign(ctx,world,this.sprites.props,this._roomEntrances[i],this._roomEntrances[i+1]);
+    }
     this._renderLootDrops(ctx, game, elapsed, lightSources);
     const showAim=p && !p.downed && game.controlMode==='rpg' && game.mouse &&
       !game.hasBlockingModal && !game.ui?.currentModal && !game.ui?.radialWheelOpen && !game.activeEvent &&
@@ -3333,9 +3410,32 @@ export class PixelRenderer {
       }
     }
     // v4.1.0 聚落与城池差异化 NPC（城主/总管/药师/都尉/港主/巡城守卫/镇民）
+    let shopHint = null;
+    const markView = fieldBounds(this);
+    const markCover = [];
+    if (markView && game.colonyHud?.labelBounds) {
+      const {left,top,scale}=markView;
+      for (const r of game.colonyHud.labelBounds) markCover.push({
+        left:left+(r.left-5)*scale,right:left+(r.right+5)*scale,
+        top:top+(r.top-4)*scale,bottom:top+(r.bottom+6)*scale,
+      });
+    }
     if (game.activeLayer === 'surface' && Array.isArray(game.townNpcs)) {
+      const view = markView;
+      const room = view ? Math.max(96,104*view.scale) : 0;
       for (const npc of game.townNpcs) {
         if (!npc || !Number.isFinite(npc.x) || !Number.isFinite(npc.y)) continue;
+        // 柜台留在实址，不能因摊主上街、走出画面一起消失。
+        if (npc.counter) shopHint = this._drawTownShopSign(ctx,game,npc,view,markCover) || shopHint;
+        if (view && (npc.x < view.left-room || npc.x > view.right+room ||
+          npc.y < view.top-room || npc.y > view.bottom+room)) {
+          // 远城只推进出招，不对一屏外的全城镇民烘焙四向小人。
+          const rig=CombatAnim.getAnimRig(npc);
+          if (rig.strike || rig.hurt || rig.comboTimer>0 || rig.vfxList.length) {
+            CombatAnim.stepAndSampleRig(npc,dt,this._animFrameToken || elapsed);
+          }
+          continue;
+        }
         drawables.push({
           y: npc.y, kind: 'merchant',
           obj: npc, // 保留同名居民各自的外貌、朝向与出手姿势。
@@ -3392,7 +3492,7 @@ export class PixelRenderer {
 
     drawables.sort((a, b) => a.y - b.y);
 
-    lit?.ground(ctx, yTallProps, p);
+    lit?.ground(ctx, yTallProps, p, fieldBounds(this));
     if (game.hillSigils?.target) drawHills(ctx,game,this.sprites);
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
@@ -3405,10 +3505,19 @@ export class PixelRenderer {
       }
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
       else if (item.kind === 'wonder_host') drawResidentNpc(this._getLandmarkQuietCtx(ctx,game),game,item,elapsed);
-      else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt, combatAim);
+      else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt, combatAim,markCover,markView);
       else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world,
         game.multiplayer?.connected && !game.multiplayer.isHost ? item.obj._netHints : null);
+    }
+
+    if (shopHint && !combatAim) {
+      const {view,x,y,sign,npc} = shopHint;
+      const {offer,state,place,status}=sign;
+      const item=sign.itemName;
+      const name=stripCanvasEmoji(npc.name||'').split('·').pop().slice(0,10);
+      const line=[place+' · '+name,item && (item+(offer.qty>1?' ×'+offer.qty:'')),status].filter(Boolean).join('   ');
+      previewLabel(ctx,view,line,x,y-16,y+17,state==='ready'?'#66ecbd':'#eac681','#fff5c4',markCover);
     }
 
     // 2.2 v3.3.1 封闭房间/牧场 & 四角聚灵大阵悬停/身处名牌（渲染在建筑与实体之上，永不被屋檐遮挡！）
@@ -3561,16 +3670,15 @@ export class PixelRenderer {
           }
 
           // 预览建筑半透明合并大精灵（完整居中贴合 sizeW × sizeH 占地！）
+          let roofY = hy;
           if (bSelId !== '__demolish__') {
-            const planned = !world.operation && lit?.fixture(this.sprites.buildings, bSelId, fpW, fpH);
-            const pSpr = planned || (bSelId === 'belt'
-              ? this.sprites.buildings[`belt_${game.buildDir ?? 1}_0`]
-              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bSelId, 0, bDef?.cat === 'wonder') : this.sprites.buildings[bSelId]));
+            const pSpr = buildingPreview(this.sprites, bSelId, world.operation ? null : lit, {dir: game.buildDir}, fpW, fpH);
             if (pSpr) {
               ctx.save();
               ctx.globalAlpha = canBuildHere ? 0.68 : 0.42;
               const bw = pSpr.drawW || pSpr.width;
               const bh = pSpr.drawH || pSpr.height;
+              roofY = Math.min(hy, hy + fpH - bh);
               ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
               ctx.restore();
             } else if (bSelId === 'armory') {
@@ -3589,18 +3697,8 @@ export class PixelRenderer {
           // 多格建筑尺寸提示胶囊（纯中文 + 尺寸如 3×3 / 3×2 / 2×2，0 系统 Emoji！）
           if (fp.w > 1 || fp.h > 1) {
             const fpTag = `${stripCanvasEmoji(bDef?.name || bSelId)} · ${fp.w}×${fp.h}`;
-            ctx.font = 'bold 9px Microsoft YaHei';
-            ctx.textAlign = 'center';
-            const tw = Math.ceil(ctx.measureText(fpTag).width) + 12;
-            const tx0 = Math.floor(hx + fpW / 2 - tw / 2);
-            const ty0 = hy - 17;
-            ctx.fillStyle = 'rgba(18, 22, 24, 0.90)';
-            ctx.fillRect(tx0, ty0, tw, 13);
-            ctx.strokeStyle = canBuildHere ? '#38f9d7' : '#ef4444';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(tx0 + 0.5, ty0 + 0.5, tw - 1, 12);
-            ctx.fillStyle = canBuildHere ? '#a5f3fc' : '#fecaca';
-            ctx.fillText(fpTag, hx + fpW / 2, ty0 + 10);
+            previewLabel(ctx, fieldBounds(this), fpTag, hx + fpW / 2, roofY, hy + fpH,
+              canBuildHere ? '#38f9d7' : '#ef4444', canBuildHere ? '#a5f3fc' : '#fecaca');
           }
 
           // 放置聚灵阵柱时，自动轻显周边 2~4 格齐平的已有阵柱青玉对齐虚线，方便手工结出 3×3~5×5 四角聚灵大阵！
@@ -3790,7 +3888,7 @@ export class PixelRenderer {
     if (game.activeLayer === 'surface' || game.activeLayer === 'cavern') {
       ctx.save();
       ctx.setTransform(eff, 0, 0, eff, worldTx, worldTy);
-      drawBearing(ctx, game);
+      drawBearing(ctx, game, markCover, markView);
       if (game.hillSigils?.target) drawHills(ctx,game,this.sprites,true);
       ctx.restore();
     }
@@ -4731,12 +4829,19 @@ export class PixelRenderer {
           : isStorage ? 'rgba(216, 174, 94, 0.36)'
           : 'rgba(250, 204, 108, 0.42)';
 
+        const house = !isPasture && game.activeLayer==='surface' && r.sheltered && r.width>=2 && r.height>=2;
+        const floor = house && this.sprites.tiles?.[r.specialty==='industry'?'room_steel':'room_timber'];
+        if (floor && !roomCutaway(game,r,world)) {
+          (this._coveredRooms ??= new Set()).add(r);
+        }
+        if (floor) floorJoins(ctx,world,r,floor);
         ctx.fillStyle = fillCol;
         const rTiles = r.tiles;
         for (let ti = 0; ti < rTiles.length; ti++) {
           const rt = rTiles[ti];
           if (rt.x < minTx - 1 || rt.x > maxTx + 1 || rt.y < minTy - 1 || rt.y > maxTy + 1) continue;
-          ctx.fillRect(rt.x * TILE_SIZE + 1, rt.y * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          if (floor) ctx.drawImage(floor,rt.x*TILE_SIZE,rt.y*TILE_SIZE,TILE_SIZE,TILE_SIZE);
+          else ctx.fillRect(rt.x * TILE_SIZE + 1, rt.y * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
         }
 
         const bx = r.minX * TILE_SIZE;
@@ -4750,7 +4855,7 @@ export class PixelRenderer {
         ctx.strokeStyle = borderCol;
         ctx.lineWidth = 1;
         if (isPasture) ctx.setLineDash([5, 4]);
-        ctx.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3);
+        if (!floor) ctx.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3);
         ctx.setLineDash([]);
         ctx.restore();
 
@@ -4775,7 +4880,7 @@ export class PixelRenderer {
           ? (world._roomByTile.get(`${ptx},${pty}`) === r)
           : (ptx >= r.minX && ptx <= r.maxX && pty >= r.minY && pty <= r.maxY);
         if (hoveredInside || playerInside) {
-          const shortBonus = isPasture ? '驯兽 +50%' : isWorkshop ? '产速 +30%' : isStorage ? '集中仓储' : '休整 +45%';
+          const shortBonus = isPasture ? '驯兽 +50%' : isWorkshop ? r.bonusLabel : isStorage ? '集中仓储' : '休整 +45%';
           const cleanName = stripCanvasEmoji(r.name || (isPasture ? '灵兽牧场' : isWorkshop ? '天工工坊' : isStorage ? '宗门大库' : '弟子厢房'));
           labels.push({
             x: rCx,
@@ -6509,11 +6614,10 @@ export class PixelRenderer {
     const dir = (rigPose.active && rigPose.facingDir) ? rigPose.facingDir :
       motion?.dir || d.facingDir || CombatAnim.angleToCardinalDir(
         d.moveTarget ? Math.atan2(d.moveTarget.y-d.y,d.moveTarget.x-d.x) : (d.facing ?? Math.PI/2),'south');
-    if (isCannon) {
-      spr = this.sprites.units?.siege_cannon || null;
-      if (!spr) useCannonFallback = true;
-    } else if (isMechanicalUnit && typeof unitCls === 'string' && Object.prototype.hasOwnProperty.call(this.sprites.units, unitCls)) {
-      spr = this.sprites.units[unitCls];
+    if (isMechanicalUnit) {
+      spr = engineFrame(this.sprites.units,d,isCannon?'siege_cannon':unitCls,dir,rigPose,lowFx);
+      is4DirSprite = !!spr;
+      useCannonFallback = !spr && isCannon;
     } else {
       const charSpr = CharAppearance.getCharacterMapSprite(d, motion?.step || 0, {
         dir, duty:motion?.id, dutyFrame:motion?.phase,
@@ -6535,13 +6639,10 @@ export class PixelRenderer {
       }
     }
 
-    const bob = isMechanicalUnit && !lowFx ? Math.sin(elapsed*9+d.x*.05)*.6 : 0;
-    const dw = (isRam || isCannon) ? 34 : isMecha ? 30 : (spr?.drawW || 28);
-    const dh = isMechanicalUnit ? 34 : (spr?.drawH || 36);
-    const dFootPad = (!isMechanicalUnit && dh > 36) ? 3 : 0;
-    const drawY = isMechanicalUnit
-      ? Math.floor(d.y - ((isRam || isCannon) ? 22 : 25) + bob)
-      : Math.floor(d.y + 11 + bob - dh + dFootPad);
+    const dw = spr?.drawW || (isMechanicalUnit?34:28);
+    const dh = spr?.drawH || (isMechanicalUnit?34:36);
+    const dFootPad = dh > 36 ? 3 : 0;
+    const drawY = Math.floor(d.y + 11 - dh + dFootPad);
 
     // v3.9.0 奇思异境灵感金辉（极简呼吸光点，醒目不花哨）
     if (d.strangeMood && !this._a11y?.lowFx) {
@@ -6612,7 +6713,7 @@ export class PixelRenderer {
       ctx.fillText(mText, Math.floor(d.x), my0 + 9);
     }
 
-    // 仅机械/特化单位保留水平翻转；四向纸娃娃/人形精灵自带原生 west 朝向，严禁二次翻转！
+    // 四向军械自带西向画面，只有缺少炮车原画的旧资源包才使用简易朝向。
     let faceLeft = false;
     if (isMechanicalUnit && !is4DirSprite) {
       if (d.moveTarget && d.moveTarget.x < d.x - 8) faceLeft = true;
@@ -6777,7 +6878,45 @@ export class PixelRenderer {
   }
 
   // ===== 青云游商 & 聚落差异化 NPC 渲染 =====
-  _drawMerchant(ctx, game, m, elapsed, dt = 0.016, combatAim = false) {
+  _drawTownShopSign(ctx,game,npc,view,cover=null) {
+    const c=npc.counter;
+    if (!c || game.activeLayer!=='surface' || npc.role!=='citizen' ||
+        !Number.isInteger(c.tx) || !Number.isInteger(c.ty)) return null;
+    const cx=(c.tx+.5)*TILE_SIZE, cy=(c.ty+.5)*TILE_SIZE;
+    if (view && (cx+96<view.left || cx-96>view.right || cy+1<view.top || cy-68>view.bottom)) return null;
+    if (!Number.isFinite(counterDistance(game,npc,cx,cy))) return null;
+    const town=game.worlds.surface.towns?.find(t=>t.id===npc.townId);
+    const hall=town?.district?.halls?.find(h=>town.cy+h.y===c.ty && Math.abs(town.cx+h.x-c.tx)<h.w/2);
+    // 门楣跟随整栋房屋，揭顶时移回室内柜台。装配坊的机器偏在门右一格半。
+    const facade=hall ? (town.cx+hall.x+.5)*TILE_SIZE : cx;
+    const open=hall ? roomOpening(game.player,facade,cy,hall.w) : 0;
+    let x=Math.round(facade+(cx-facade)*open);
+    const y=cy-(c.id==='harbor_boat'?36:c.id==='cart'||c.id==='bee_house'?27:19)-Math.round(open*14);
+    if (hall && cover) {
+      // 门牌在檐下横移避让名册，不能越过相邻铺子的门柱。
+      for (const r of cover) {
+        if (y-15>=r.bottom || y+17<=r.top || x-12>=r.right || x+12<=r.left) continue;
+        const far=x<(r.left+r.right)/2 ? Math.floor(r.left)-12 : Math.ceil(r.right)+12;
+        if (Math.abs(far-facade)<=hall.w*TILE_SIZE*.5-13) x=far;
+      }
+    }
+    if (view && (x+12<view.left || x-12>view.right || y+17<view.top || y-15>view.bottom)) return null;
+    const sign=townShopSign(game,npc);
+    const plaque=this.sprites.props?.[sign?.frame];
+    const product=this.sprites.items?.[sign?.offer.item];
+    if (!plaque || !product) return null;
+    cover?.push({left:x-13,right:x+13,top:y-16,bottom:y+18});
+    ctx.drawImage(plaque,x-12,y-15,24,32);
+    const old=ctx.globalAlpha;
+    if (sign.state==='sold') ctx.globalAlpha=old*.45;
+    ctx.drawImage(product,x-8,y-8,16,16);
+    ctx.globalAlpha=old;
+    if (game.buildSelection || game.ui?.currentModal || !game.mouse ||
+        !(Math.abs(game.mouse.worldX-x)<=12 && Math.abs(game.mouse.worldY-y)<=16)) return null;
+    return {x,y,sign,npc,view};
+  }
+
+  _drawMerchant(ctx, game, m, elapsed, dt = 0.016, combatAim = false, cover=null, view=null) {
     this._drawPixelShadow(ctx, m.x, m.y + 11, 20, 6);
     const figure=companionId(m);
     const bob = m.townId || figure ? 0 : Math.sin(elapsed * 4 + m.x * 0.03) * 0.5;
@@ -6851,21 +6990,40 @@ export class PixelRenderer {
     const clearAim=combatAim && Math.hypot(m.x-game.mouse.worldX,m.y-game.mouse.worldY)<135;
     if (!clearAim && this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
       const label = stripCanvasEmoji(m.name || '游商').slice(0, 10) || '游商';
-      // 放大工作面时名牌保持屏幕尺寸，不再跟着格子放大遮住炉口。
-      if (this._fieldLight?.active) {
-        const zoom = this._fieldLight.cam.zoom;
+      const sign = m.counter && townShopSign(game,m);
+      const goods = sign && this.sprites.items?.[sign.offer.item];
+      // 巡卫与掌门迎面而过时，上方的名牌会正好遮住脸。让牌子移到脚边，
+      // 两边都挤满时才省略。指路和垂招也使用同一批当帧占位。
+      const bright=this._fieldLight?.active;
+      const s=bright ? 1 / this._fieldLight.cam.zoom : 1;
+      ctx.font=bright ? '600 13px "Microsoft YaHei",sans-serif' : 'bold 9px Microsoft YaHei';
+      ctx.textAlign='center';
+      const textW=ctx.measureText(label).width;
+      const tw=Math.ceil(textW)+10;
+      const h=(bright?12:6)*s;
+      const right=(bright?Math.ceil(textW/2)+10:tw/2)*s;
+      const left=right+(goods?(bright?18:11)*s:0);
+      const hero=p && (p.mountId || p.swordFlight?43:32)+(bright?28*s:0);
+      const fits=y=>{
+        if (p && m.x-left<p.x+17 && m.x+right>p.x-17 && y+h>p.y-hero && y-h<p.y+15) return false;
+        if (view && (m.x-left<view.left || m.x+right>view.right || y-h<view.top || y+h>view.bottom)) return false;
+        return !cover?.some(r=>m.x-left<r.right && m.x+right>r.left && y-h<r.bottom && y+h>r.top);
+      };
+      const above=mDrawY-(bright?15*s:7), below=!fits(above);
+      const y=below?m.y+14+(bright?15*s:7):above;
+      if (below && !fits(y)) return;
+      cover?.push({left:m.x-left,right:m.x+right,top:y-h-1,bottom:y+h+1});
+      if (bright) {
         ctx.save();
-        ctx.translate(m.x, mDrawY);
-        ctx.scale(1 / zoom, 1 / zoom);
-        this._fieldLight.tag(ctx, 0, -15, label, near ? '#7de8d2' : '#f3e8d2', false);
+        ctx.translate(m.x, y);
+        ctx.scale(s,s);
+        this._fieldLight.tag(ctx, 0, 0, label, near ? '#7de8d2' : '#f3e8d2', false, below);
+        if (goods) ctx.drawImage(goods,-Math.ceil(textW/2)-28,-11,22,22);
         ctx.restore();
         return;
       }
-      ctx.font = 'bold 9px Microsoft YaHei';
-      ctx.textAlign = 'center';
-      const tw = Math.ceil(ctx.measureText(label).width) + 10;
       const pillX = Math.floor(m.x - tw / 2);
-      const pillY = Math.floor(mDrawY - 13);
+      const pillY = Math.floor(y - 6);
       ctx.fillStyle = 'rgba(24, 18, 14, 0.90)';
       ctx.fillRect(pillX, pillY, tw, 12);
       ctx.strokeStyle = near ? '#57c4ad' : '#d8ae5e';
@@ -6873,6 +7031,7 @@ export class PixelRenderer {
       ctx.strokeRect(pillX + 0.5, pillY + 0.5, tw - 1, 11);
       ctx.fillStyle = near ? '#7de8d2' : '#f3e8d2';
       ctx.fillText(label, Math.floor(m.x), pillY + 9);
+      if (goods) ctx.drawImage(goods,pillX-11,pillY-1,13,13);
     }
   }
 
@@ -12174,9 +12333,16 @@ export class PixelRenderer {
 
   // ===== v2.8/v2.8.1 自定义蓝图占地预览框（P0-07 直接调用 Blueprints.validateBlueprintTile，与落地建造 100% 同源判定！）=====
   _renderCustomBlueprintPreview(ctx, game, world, bp, originTx, originTy, elapsed) {
-    const check = typeof BlueprintsMod.validateCustomBlueprintPlacement === 'function'
+    const room = !!game._chosenRoom && game._chosenRoom===bp.id;
+    const check = room ? previewRoomPlan(game,bp,originTx,originTy)
+      : typeof BlueprintsMod.validateCustomBlueprintPlacement === 'function'
       ? BlueprintsMod.validateCustomBlueprintPlacement(game, bp, originTx, originTy)
       : null;
+    if (room && !check.cells.length) {
+      previewLabel(ctx,fieldBounds(this),check.reason,(originTx+bp.width/2)*TILE_SIZE,
+        originTy*TILE_SIZE,(originTy+bp.height)*TILE_SIZE,'#ef4444','#fecaca');
+      return;
+    }
     const useTileValidator = typeof BlueprintsMod.validateBlueprintTile === 'function';
     const rawEntries = (check && Array.isArray(check.cells) && check.cells.length > 0)
       ? check.cells
@@ -12188,6 +12354,8 @@ export class PixelRenderer {
     let minTx = Infinity, minTy = Infinity, maxTx = -Infinity, maxTy = -Infinity;
     let validCount = 0;
     let conflictCount = 0;
+    let roofY = Infinity;
+    const bounds = fieldBounds(this);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -12201,15 +12369,17 @@ export class PixelRenderer {
       const ty = usingValidated ? it.gy : (originTy + (it.dy ?? it.y ?? 0));
       if (tx < minTx) minTx = tx;
       if (ty < minTy) minTy = ty;
-      if (tx > maxTx) maxTx = tx;
-      if (ty > maxTy) maxTy = ty;
+      const fp = usingValidated ? { w: it.sizeW, h: it.sizeH } : resolveBuildingFootprint(bId, it);
+      maxTx = Math.max(maxTx, tx + fp.w - 1);
+      maxTy = Math.max(maxTy, ty + fp.h - 1);
 
       let ok = true;
-      if (useTileValidator) {
+      if (usingValidated) {
+        // 整组预检还包含图纸内部重叠，不能再用逐格判定覆盖。
+        ok = !!it.valid;
+      } else if (useTileValidator) {
         const tv = BlueprintsMod.validateBlueprintTile(world, game, tx, ty, bId);
         ok = typeof tv === 'boolean' ? tv : !!(tv && (tv.valid ?? tv.ok));
-      } else if (usingValidated) {
-        ok = !!it.valid;
       } else if (it.blocked === true || it.valid === false) {
         ok = false;
       } else if (!isInf && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) {
@@ -12241,24 +12411,26 @@ export class PixelRenderer {
       const hx = tx * TILE_SIZE;
       const hy = ty * TILE_SIZE;
       const dir = it.dir ?? 1;
-      const fp = resolveBuildingFootprint(bId, it);
       const fpW = fp.w * TILE_SIZE;
       const fpH = fp.h * TILE_SIZE;
+      const pSpr = buildingPreview(this.sprites, bId, world.operation ? null : this._fieldLight, it, fpW, fpH);
+      const bw = pSpr?.drawW || pSpr?.width || fpW;
+      const bh = pSpr?.drawH || pSpr?.height || fpH;
+      const dx = Math.floor(hx + (fpW - bw) / 2);
+      const dy = Math.floor(hy + fpH - bh);
+      // 先计入整组占地与冲突，再裁掉实际不可见的单体，保留露出视口的挑檐。
+      if (bounds && (Math.max(hx + fpW, dx + bw) < bounds.left || Math.min(hx, dx) > bounds.right ||
+          hy + fpH < bounds.top || Math.min(hy, dy) > bounds.bottom)) continue;
+      roofY = Math.min(roofY, hy, dy);
 
       // 绿格（可建）vs 红格（冲突）底色 + 锐利像素边框（支持真多格建筑蓝图！）
       ctx.fillStyle = ok ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.38)';
       ctx.fillRect(hx, hy, fpW, fpH);
 
-      const planned = !world.operation && this._fieldLight?.fixture(this.sprites.buildings, bId, fpW, fpH);
-      const pSpr = planned || (bId === 'belt'
-        ? (this.sprites.buildings[`belt_${dir}_0`] || this.sprites.buildings.belt_1_0)
-        : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bId, 0, BUILDINGS[bId]?.cat === 'wonder') : this.sprites.buildings[bId]));
       if (pSpr) {
         ctx.save();
         ctx.globalAlpha = ok ? 0.70 : 0.45;
-        const bw = planned ? pSpr.drawW : pSpr.width;
-        const bh = planned ? pSpr.drawH : pSpr.height;
-        ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
+        ctx.drawImage(pSpr, dx, dy, bw, bh);
         ctx.restore();
       }
 
@@ -12295,7 +12467,14 @@ export class PixelRenderer {
       const bw = (maxTx - minTx + 1) * TILE_SIZE;
       const bh = (maxTy - minTy + 1) * TILE_SIZE;
       const missingMat = !!(check && Array.isArray(check.missing) && check.missing.length > 0);
-      const allGood = conflictCount === 0 && !missingMat;
+      if (check?.obstacle) {
+        const {gx,gy}=check.obstacle;
+        ctx.strokeStyle='#ff886b';
+        ctx.lineWidth=2;
+        ctx.strokeRect(gx*TILE_SIZE+1,gy*TILE_SIZE+1,TILE_SIZE-2,TILE_SIZE-2);
+        conflictCount++;
+      }
+      const allGood = conflictCount === 0 && !missingMat && !check?.blocked;
       ctx.strokeStyle = allGood ? '#38f9d7' : (conflictCount > 0 ? '#f87171' : '#facc15');
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
@@ -12306,23 +12485,15 @@ export class PixelRenderer {
       const bpName = check?.blueprint?.name || bp.name || '自定义蓝图';
       const total = validCount + conflictCount;
       const rotKey = game?.ui?._getKeybindLabel?.('rotateBuild', 'T') || 'T';
-      const label = conflictCount > 0
+      const label = check?.blocked ? check.blocked+' · ['+rotKey+']旋转'
+        : conflictCount > 0
         ? `[冲突] ${bpName} · ${conflictCount}格 · [${rotKey}]旋转`
         : missingMat
-          ? `[缺料] ${bpName} · ${check.missing[0].name} · [${rotKey}]旋转`
+          ? `[缺料] ${bpName} · ${check.missing[0].name} 差${check.missing[0].short} · [${rotKey}]旋转`
           : `[蓝图] ${bpName} · ${validCount}/${total} · [${rotKey}]旋转`;
-      ctx.font = 'bold 10px Microsoft YaHei';
-      ctx.textAlign = 'center';
-      const tw = Math.ceil(ctx.measureText(label).width) + 14;
-      const lx = Math.floor(bx + bw / 2 - tw / 2);
-      const ly = by - 20;
-      ctx.fillStyle = allGood ? 'rgba(14, 24, 28, 0.92)' : (conflictCount > 0 ? 'rgba(38, 12, 14, 0.94)' : 'rgba(36, 26, 10, 0.94)');
-      ctx.fillRect(lx, ly, tw, 15);
-      ctx.strokeStyle = allGood ? '#4ade80' : (conflictCount > 0 ? '#ef4444' : '#facc15');
-      ctx.lineWidth = 1;
-      ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 14);
-      ctx.fillStyle = allGood ? '#dcfce7' : (conflictCount > 0 ? '#fecaca' : '#fef08a');
-      ctx.fillText(label, bx + bw / 2, ly + 11);
+      if (Number.isFinite(roofY)) previewLabel(ctx, bounds, label, bx + bw / 2, roofY, by + bh,
+        allGood ? '#4ade80' : conflictCount > 0 ? '#ef4444' : '#facc15',
+        allGood ? '#dcfce7' : conflictCount > 0 ? '#fecaca' : '#fef08a');
     }
 
     ctx.restore();
@@ -13366,8 +13537,8 @@ export class PixelRenderer {
       if (activeT < 0) continue;
       const prog = Math.max(0, Math.min(1, activeT / Math.max(0.1, dp.duration || 0.8)));
       const ease = prog * prog;
-      const curX = dp.x - (1 - ease) * 145;
-      const curY = dp.y - (1 - ease) * 460;
+      const curX = dp.x - (1 - ease) * 86;
+      const curY = dp.y - (1 - ease) * 247;
       ctx.save();
       // 落点预警柔光圈与逐渐清晰的地表影子
       ctx.fillStyle = `rgba(12, 18, 20, ${(0.12 + ease * 0.34).toFixed(3)})`;
@@ -13392,7 +13563,8 @@ export class PixelRenderer {
         ctx.beginPath(); ctx.moveTo(curX - 12, curY - 38); ctx.lineTo(curX, curY); ctx.stroke();
       }
       if (podSpr) {
-        ctx.drawImage(podSpr, Math.floor(curX - 13), Math.floor(curY - 13), 26, 26);
+        const w = podSpr.drawW || 26, h = podSpr.drawH || 26;
+        ctx.drawImage(podSpr, Math.floor(curX - w/2), Math.floor(curY - h/2), w, h);
       } else {
         ctx.fillStyle = '#28545b';
         ctx.fillRect(Math.floor(curX - 7), Math.floor(curY - 9), 14, 16);

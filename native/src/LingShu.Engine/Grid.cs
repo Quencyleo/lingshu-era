@@ -63,15 +63,28 @@ public sealed class Grid(int width, int height)
 
 public static class Disk
 {
-    public static void Commit(string path, string payload)
+    public static void Commit(string path, string payload, Func<string, bool>? canRestore = null)
     {
+        bool exists = File.Exists(path);
+        string? backup = path + ".bak";
+        if (exists)
+        {
+            string previous = File.ReadAllText(path);
+            // Closing the window after an autosave must not evict a distinct, restorable generation.
+            if (previous == payload) return;
+            if (canRestore != null && !canRestore(previous)) backup = null;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var s = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        try
         {
-            s.Write(System.Text.Encoding.UTF8.GetBytes(payload)); s.Flush(true);
+            using (var s = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                s.Write(System.Text.Encoding.UTF8.GetBytes(payload)); s.Flush(true);
+            }
+            if (exists) File.Replace(temp, path, backup);
+            else File.Move(temp, path);
         }
-        if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
-        else File.Move(temp, path);
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

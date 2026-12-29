@@ -1897,7 +1897,16 @@ async function loadAssetCatalog(globStr = '*') {
       role:'guard', spriteKey:'npc_guard', isGuard:true, gender:'M', age:58, townId:'ironforge_city', appearanceSeed:4001,
       appearance:{lineage:'human',gender:'M',bodyIdx:6,hairStyle:'helm',outfitIdx:17,featIdx:4},
     }};
-    for (const arch of [...SHOWCASE_ARCHETYPES,...founders,guard,...workers]) {
+    // 直接取游戏中两户店主的同一份造型，防止肖像和街景各自漂移。
+    const { styleResident } = await import(new URL('townResidents.js', charUrl));
+    const { TOWN_STALLS } = await import(new URL('townFavors.js', charUrl));
+    const yard={ seed:12761, tiles:[[{x:0,y:0,ground:'grass'}]], w:1,h:1,width:1,height:1 };
+    const vendors=Object.keys(TOWN_STALLS).flatMap(townId=>[0,1].map(i=>({
+      id:'vendor_'+townId+'_c'+i,
+      entity:styleResident({id:'npc_'+townId+'_c'+i,townId,x:16,y:16,
+        role:'citizen',spriteKey:'npc_villager'},i+1,yard),
+    })));
+    for (const arch of [...SHOWCASE_ARCHETYPES,...founders,guard,...workers,...vendors]) {
       ensureEntityAppearance(arch.entity);
       for (const dir of SHOWCASE_DIRS) {
         for (let wf = 0; wf < 4; wf++) {

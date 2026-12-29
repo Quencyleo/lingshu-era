@@ -789,6 +789,16 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     if (usage.potTags) usageTags.push('可投百味丹鼎');
 
     const isDish = Object.prototype.hasOwnProperty.call(PASTORAL_DISH_BUFFS, id);
+    const dish = isDish ? ArtisanMachines.dishReadout(g,id) : null;
+    const medicine = CoreOverhaul.medicineReadout(g,id);
+    const offsite = (isDish || medicine) && !nearStorage.ok && !pQty;
+    const quickKey = inHbIdx === 9 ? 0 : inHbIdx + 1;
+    const dishHint = dish ? [
+      dish.status, dish.description, inHbIdx >= 0 ? '右键栏位或 Shift+' + quickKey + ' 即食' : '拖进快捷栏可即食',
+    ].filter(Boolean).join(' · ') : '';
+    const medicineHint = medicine ? [
+      medicine.description, CoreOverhaul.quickMedicine(id) ? (inHbIdx >= 0 ? '右键栏位或 Shift+'+quickKey+' 服用' : '拖进快捷栏可快服') : '',
+    ].filter(Boolean).join(' · ') : '';
     const isGeode = Boolean(def.isGeode || Object.prototype.hasOwnProperty.call(GEODE_LOOT_TABLES, id));
     const isCarcass = Boolean(def.isCarcass || String(id).startsWith('carcass_'));
     const isTrappedCage = id === 'trapped_cage';
@@ -811,7 +821,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
           ${purposeMeta ? `<span class="v6-dock-era-tag" style="color:${purposeMeta.color};border-color:${purposeMeta.color}">${esc(ui, purposeMeta.label)}</span>` : ''}
           ${freshPct !== null ? `<span class="v6-dock-era-tag" style="color:${freshPct >= 60 ? '#4ade80' : '#fbbf24'}">鲜度 ${freshPct}%</span>` : ''}
         </div>
-        <div class="v6-dock-desc">${esc(ui, descText)}</div>
+        <div class="v6-dock-desc">${esc(ui, dishHint || medicineHint || descText)}</div>
         ${usageTags.length ? `<div class="v6-dock-unlock-strip">${usageTags.map(t => `<span class="v6-unlock-pill">${esc(ui, t)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="v6-dock-action">
@@ -828,6 +838,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       b.disabled = disabled;
       b.addEventListener('click', fn);
       btnHost.appendChild(b);
+      return b;
     };
 
     if (!isCurr && totalQty > 0) {
@@ -845,23 +856,19 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
 
     // 专属使用/交互动作（完整保留原 _renderInventoryBody 所有特殊道具机制！）
     if (isDish && totalQty > 0) {
-      addBtn('享用仙膳', 'btn-primary btn-gold', () => {
-        dispatchOrRun(
-          g,
-          'artisan:consume_dish',
-          { itemId: id, x: g.player?.x ?? 0, y: g.player?.y ?? 0, layer: g.activeLayer || 'surface' },
-          () => ArtisanMachines.consumePastoralDish(g, id),
-          (res) => {
-            if (res?.ok) {
-              g.audio?.play?.('harvest');
-              g.toast?.(`享用【${def.name}】，获得仙膳祝福！`, 'good');
-              CoreOverhaul.reconcilePocketAndStorage(g);
-              ui.updateHud?.();
-            } else g.toast?.('当前无法享用该仙膳', 'warn');
-            ui.renderModal?.();
-          }
-        );
-      });
+      const action = offsite ? '请先装袋' : dish.blocked ? dish.status :
+        dish.rescueReady ? '立即急救' : dish.rescueWait ? '仅进食' : '享用仙膳';
+      const eatBtn = addBtn(action, 'btn-primary btn-gold', () => {
+        g.useConsumable(id);
+        ui.renderModal?.();
+      }, !!(offsite || dish.blocked));
+      eatBtn.title = [descText,dishHint].join('\n');
+    } else if (medicine && totalQty > 0) {
+      const med = addBtn(offsite ? '请先装袋' : medicine.status,'btn-primary btn-gold',()=>{
+        g.useConsumable(id);
+        ui.renderModal?.();
+      },!!(offsite || medicine.blocked));
+      med.title = [descText,medicineHint].join('\n');
     } else if (isGeode && totalQty > 0) {
       addBtn('砸开晶簇', 'btn-primary btn-gold', () => {
         dispatchOrRun(
@@ -2753,7 +2760,8 @@ function _renderAnatomyMeridianAstrolabe(ui, bodyEl, g) {
   if (tgt?.kind === 'condition') {
     const c = (sum.conditions || []).find(x => x.id === tgt.id) || tgt.cond;
     const cDef = c?.def || Anatomy.CONDITION_DEFS?.[c?.id] || {};
-    const treats = (cDef.treatments || []).filter(tid => Math.floor(Number(g.inv?.[tid]) || 0) > 0 || g._devGodMode);
+    const treats = (cDef.treatments || []).filter(tid => Math.floor(Number(g.inv?.[tid]) || 0) > 0 || g._devGodMode)
+      .sort((a,b)=>Number(CoreOverhaul.accessibleUnits(g,b)>0)-Number(CoreOverhaul.accessibleUnits(g,a)>0));
     dock.innerHTML = `
       <div class="v6-dock-emblem locked"><span>疗</span></div>
       <div class="v6-dock-main">
@@ -2771,10 +2779,12 @@ function _renderAnatomyMeridianAstrolabe(ui, bodyEl, g) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'btn-primary btn-gold btn-sm';
-        b.textContent = `使用 ${ITEMS[tid]?.name || tid}`;
+        b.disabled = CoreOverhaul.accessibleUnits(g,tid) < 1;
+        b.textContent = (b.disabled ? '仓中 ' : '使用 ')+(ITEMS[tid]?.name || tid);
+        const med = CoreOverhaul.medicineReadout(g,tid);
+        b.title = b.disabled ? '回营取用或事先放入随身袋' : [med?.status,med?.description].filter(Boolean).join(' · ');
         b.addEventListener('click', () => {
-          Anatomy.treatCondition?.(g, tid, c.id);
-          CoreOverhaul.reconcilePocketAndStorage(g);
+          if (!g.useConsumable(tid,c.id)) { ui.renderModal?.(); return; }
           ui._vcSelectedAnatomyTarget = { kind: 'bionic', id: bionicList[0]?.id };
           ui.renderModal?.();
         });

@@ -1,3 +1,4 @@
+import { localSaveText, parseLocalSave } from './localTileArchive.js';
 import { handInAtCamp } from './fieldPack.js';
 import { loadRack } from './sentries.js';
 import { nearestInjury, requestAid } from './infirmary.js';
@@ -80,7 +81,7 @@ import * as CoreOverhaul from './coreOverhaul.js';
 import {
   playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
   OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
-  rollPartyForScenario, rollStartingPet, buildOpeningChronicleNotice,
+  rollPartyForScenario, rollStartingPet, buildOpeningChronicleNotice, supplyPods,
 } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple, normalizeAppearance } from './portraits.js';
@@ -98,6 +99,8 @@ import * as Armory from './armory.js';
 import { createEventBus, STANDARD_GAME_EVENTS } from './eventBus.js';
 import { listenForLanternStory, startLanternStory } from './lanternStory.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { readWorldFps, takeWorldFrame } from './frameCadence.js';
+import { orderRoomPlan } from './roomPlans.js';
 import * as SaveMigrator from './saveMigrator.js';
 
 const MAX_SCHEMA_VERSION = 5;
@@ -450,6 +453,7 @@ export class LingShuGame {
     this.ngPlus = null;
     this._wasInSecretRealm = false;
     this.a11y = this._loadA11yFromStorage();
+    this.worldFps = readWorldFps();
     this._gpState = { connected: false, name: '', prevButtons: [], stickKeys: new Set() };
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
@@ -1078,13 +1082,17 @@ export class LingShuGame {
       const def = ITEMS[slot.id];
       if (!def) return null;
       const qty = CoreOverhaul.accessibleUnits(this, slot.id);
+      const dish = Object.hasOwn(PASTORAL_DISH_BUFFS,slot.id) ? ArtisanMachines.dishReadout(this,slot.id) : null;
+      const medicine = CoreOverhaul.quickMedicine(slot.id) ? CoreOverhaul.medicineReadout(this,slot.id) : null;
       return {
         iconKey: slot.id,
         icon: def.icon || '物',
         name: def.name,
         shortName: def.name,
         count: qty,
-        desc: def.desc || '宗门物资。',
+        desc: dish ? [dish.description,qty ? dish.status : '仅仓存，回营后可用'].filter(Boolean).join(' · ')
+          : medicine ? (qty ? medicine.status : '仅仓存，回营后可用')+' · '+medicine.description : def.desc || '宗门物资。',
+        dish, medicine,
         kind: def.cat === 'seed' ? 'seed' : slot.id === 'tranq_dart' ? 'tranq' : 'item',
         def,
       };
@@ -1420,7 +1428,7 @@ export class LingShuGame {
         try {
           const raw = localStorage.getItem(key);
           if (!raw) continue;
-          const parsed = JSON.parse(raw);
+          const parsed = parseLocalSave(raw);
           if (this._validateAndSanitizeSaveData(parsed).ok) {
             consider(slot, parsed);
           }
@@ -2209,6 +2217,7 @@ export class LingShuGame {
         const pb = createBeast(petSpec.speciesId, cx - 34, cy + 44, true);
         if (pb) {
           pb.name = petSpec.name || pb.name;
+          pb.arrivedWithParty = true;
           this.beasts.push(pb);
           openingPetEntity = pb;
         }
@@ -2283,22 +2292,19 @@ export class LingShuGame {
       'gold'
     );
     if (scDef && !ngPlus) {
-      const openingToastText = scDef.dropPodLanding
-        ? `${scDef.name}！灵舱迫降青云，清点散落物资并打开【营造】安营立宗`
-        : `${scDef.name}！荒野初立，伐竹生火、开垦灵田，书写你的宗门史诗`;
+      // Keep the centre clear for the landing. The field journal already
+      // gives the first instruction, and the scroll retains the full story.
       if (!skipPrologue) {
-        playOpeningPrologue(this, () => {
-          this._showEntryControlsGuide(7500);
-          this.toast(openingToastText, 'good');
-        }, {
-          eyebrow: `${scDef.name} · ${landingLabel}${coordText ? ` (${coordText})` : ''}`,
-          title: `${sectName} · ${scDef.dropPodLanding ? '灵舱着陆' : '荒野初立'}`,
-          subtitle: `地图策略：${mapStrategyName || siteDef.name} · 天机：${stDef.name}（${dfDef.name}）`,
-          durationMs: 2400,
+        playOpeningPrologue(this, () => this._showEntryControlsGuide(7500), {
+          eyebrow: [landingLabel, coordText].filter(Boolean).join(' · '),
+          title: sectName,
+          subtitle: [scDef.dropPodLanding ? '灵舱着陆' : '荒野初立',
+            this.disciples.length ? '门人 ' + this.disciples.length + ' 位' : '独自开山',
+            openingPetEntity?.name].filter(Boolean).join('  ·  '),
+          durationMs: 2100,
         });
       } else {
         this._showEntryControlsGuide(7500);
-        this.toast(openingToastText, 'good');
       }
       try {
         Strategy.notifyMilestoneOrNarration?.(this, buildOpeningChronicleNotice(this, this.openingConfig));
@@ -2323,9 +2329,7 @@ export class LingShuGame {
   _launchOpeningDropPods(scDef, cx, cy, petEntity = null) {
     this.openingDropPods = [];
     this.openingScorchMarks = [];
-    const lines = Array.isArray(scDef?.arrivalLines) && scDef.arrivalLines.length
-      ? scDef.arrivalLines
-      : ['舱门弹开了！先清点物资支起篝火！'];
+    const lines = scDef?.arrivalLines || [];
     // 1) 掌门主舱率先呼啸着陆（0.45s 落地，不锁操作！）
     this.openingDropPods.push({
       kind: 'founder',
@@ -2345,7 +2349,7 @@ export class LingShuGame {
       this.openingDropPods.push({
         kind: 'disciple',
         disciple: d,
-        line: lines[idx % lines.length],
+        line: idx === 0 ? lines[0] : null,
         x: d.x,
         y: d.y,
         delay: 0.25 + idx * 0.34,
@@ -2373,29 +2377,7 @@ export class LingShuGame {
       });
     }
     // 4) 2~3 个物资补给舱散落空地四周，着陆后直接爆出可拾取物理物资包！
-    const drops = Array.isArray(scDef?.scatterDrops) ? scDef.scatterDrops : [];
-    const supplyOffsets = [[74, -22], [-72, -16], [16, -68]];
-    if (drops.length > 0) {
-      const podCount = Math.min(supplyOffsets.length, Math.max(1, Math.ceil(drops.length / 3)));
-      const chunkSize = Math.ceil(drops.length / podCount);
-      for (let i = 0; i < podCount; i++) {
-        const slice = drops.slice(i * chunkSize, (i + 1) * chunkSize);
-        if (!slice.length) continue;
-        const [ox, oy] = supplyOffsets[i];
-        this.openingDropPods.push({
-          kind: 'supply',
-          drops: slice,
-          x: cx + ox,
-          y: cy + oy,
-          delay: 0.65 + i * 0.32,
-          duration: 0.86,
-          elapsed: 0,
-          landed: false,
-          shockTimer: 0,
-          label: '灵舱补给',
-        });
-      }
-    }
+    this.openingDropPods.push(...supplyPods(scDef,cx,cy));
   }
 
   _updateOpeningDropPods(dt) {
@@ -2418,23 +2400,21 @@ export class LingShuGame {
             age: 0,
           });
           if (this.openingScorchMarks.length > 12) this.openingScorchMarks.shift();
-          this.addScreenShake?.(pod.kind === 'founder' ? 4.2 : 2.6);
-          try { this.audio?.play?.(pod.kind === 'founder' ? 'gong' : 'hit'); } catch (_) {}
+          if (pod.kind === 'founder') this.addScreenShake?.(2.4);
+          if (pod.kind === 'supply' || pod.kind === 'founder') this.audio?.play?.('hit');
           this.spawnParticles?.(pod.x, pod.y, '#e8cf8c', 12, { gravity: 140, vyBias: -95, size: 3, speed: 1.1 });
           this.spawnParticles?.(pod.x, pod.y, '#52cfbe', 8, { gravity: 75, vyBias: -65, size: 2, speed: 0.85 });
           this.spawnParticles?.(pod.x, pod.y + 4, '#6b6458', 10, { gravity: 90, vyBias: -45, size: 3, speed: 0.75 });
           if (pod.kind === 'disciple' && pod.disciple) {
-            pod.disciple._podLanding = false;
-            pod.disciple.bubble = pod.line || '舱门弹开了！';
-            pod.disciple.bubbleTimer = 6.5;
+            delete pod.disciple._podLanding;
             pod.disciple.state = '初抵整备';
-            this.spawnFloat?.(pod.x, pod.y - 22, `${pod.disciple.name} 平安着陆`, '#8ef0d8');
+            if (pod.line) this.addLog(pod.disciple.name + '说「' + pod.line + '」', 'good');
           } else if (pod.kind === 'pet' && pod.pet) {
-            pod.pet._podLanding = false;
-            this.spawnFloat?.(pod.x, pod.y - 20, `${pod.pet.name} 跃出灵舱`, '#f5d493');
+            delete pod.pet._podLanding;
           } else if (pod.kind === 'supply' && Array.isArray(pod.drops)) {
-            Entities.spawnLootBurst?.(this, pod.x, pod.y, pod.drops, { maxAge: 180 });
-            this.spawnFloat?.(pod.x, pod.y - 18, '补给舱坠落 · 物资散落', '#e8cf8c');
+            Entities.spawnLootBurst?.(this, pod.x, pod.y, pod.drops, {
+              layer: 'surface', maxAge: 180, pickupDelay: 1.1, maxOrbsPerEntry: 1, skipBlessingDouble: true,
+            });
           }
         }
       } else {
@@ -2854,10 +2834,16 @@ export class LingShuGame {
     if (!t) return;
     if (t.lastNow > 0) {
       const rafMs = Math.max(0.1, now - t.lastNow);
-      const clampedRaf = Math.min(250, rafMs);
+      const clampedRaf = Math.min(1000, rafMs);
       t.frameMs = t.frameMs * 0.88 + clampedRaf * 0.12;
-      const instFps = 1000 / Math.max(1, clampedRaf);
-      t.fps = t.fps * 0.88 + Math.min(240, instFps) * 0.12;
+      // Measure delivered frames over time, including skipped refreshes.
+      t.sampleStart ??= t.lastNow;
+      t.samples = (t.samples || 0) + 1;
+      if (now - t.sampleStart >= 500) {
+        t.fps = Math.min(360, 1000 * t.samples / (now - t.sampleStart));
+        t.sampleStart = now;
+        t.samples = 0;
+      }
       if (rafMs > t.maxRafMs) t.maxRafMs = rafMs;
     }
     t.lastNow = now;
@@ -3352,6 +3338,7 @@ export class LingShuGame {
   }
 
   clearBuildSelection() {
+    this._chosenRoom = null;
     this.buildSelection = null;
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
@@ -3504,7 +3491,7 @@ export class LingShuGame {
     return true;
   }
 
-  selectCustomBlueprint(bpOrId) {
+  selectCustomBlueprint(bpOrId, room = false) {
     const bp = typeof bpOrId === 'string'
       ? (this.customBlueprints || []).find(b => b && b.id === bpOrId)
       : bpOrId;
@@ -3514,9 +3501,11 @@ export class LingShuGame {
     }
     this.blueprintCaptureBox = null;
     this.activeBlueprint = JSON.parse(JSON.stringify(bp));
+    this._chosenRoom = room ? bp.id : null;
     this.buildSelection = `__custom_bp__:${bp.id}`;
     this.audio.play('click');
-    this.toast(`已选定蓝图【${bp.name}】(${bp.width}×${bp.height})：左键落地，按 [T] 顺时针旋转 90°，右键退出`, 'good');
+    const rot = this.ui?._getKeybindLabel?.('rotateBuild', 'T') || 'T';
+    this.toast(`${bp.name} · ${bp.width}×${bp.height}   左键放置   [${rot}] 旋转   右键取消`, 'good');
     return true;
   }
 
@@ -3802,8 +3791,9 @@ export class LingShuGame {
     this.setSquadOrder('charge');
     this.tacticalBar?.update(this);
     this.audio.play('gong');
-    this.toast(
-      sw.operation ? SiegeCampaign.CITIES[sw.operation.id].plan : isSpace
+    if (sw.operation) this.addLog?.(SiegeCampaign.CITIES[sw.operation.id].plan,'note');
+    else this.toast(
+      isSpace
         ? `深空虚空要塞突袭打响！击破星际城防与【${settlement.name}】虚空星穹帝君！`
         : `攻城战打响！亲自率军击破【${settlement.name}】守军与城主！`,
       'warn'
@@ -4009,6 +3999,10 @@ export class LingShuGame {
     this.tacticalBar?.update(this);
 
     if (victory && sw.operation) {
+      if (this.ui) {
+        this.ui._astrolabeSelection={kind:'stronghold',id:sw.operation.id};
+        this.ui._astrolabeOrbit=false;
+      }
       this.toast(`已离开${st.name}，可在星图重访。`, 'good');
       return;
     }
@@ -4050,14 +4044,65 @@ export class LingShuGame {
     return !!(def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss');
   }
 
-  useConsumable(id) {
+  consumableMultiplier() {
+    const herb = this.player?.daoSkills?.includes('herb_master') ? 1.35 : 1;
+    return herb * (SandboxFusion.isBundleComplete(this,'alchemy') ? SandboxFusion.getFusionStatModifiers(this).consumableMult : 1);
+  }
+
+  // 只把普通干粮放在警示处，酒、丹药和宴席由掌门自己从行囊挑选。
+  fieldMeals() {
+    const p=this.player;
+    if (!this.running || !p || !(p.hp>0) || p.downed || p.dead || !(p.hunger<=25) ||
+        this.activeEvent || this.ui?.currentModal || this.ui?.radialWheelOpen || this.ui?.hotkeyOverlayOpen ||
+        this.fishingMini?.active || this.fishing?.active || isPrologueActive() ||
+        isSpaceBattleActive(this) || Realm.isSecretRealmActive(this)) return null;
+    const ids=['ration','spirit_meal','rice'];
+    const near=!this.coreOverhaul || CoreOverhaul.isPlayerNearStorage(this).ok;
+    return ids.flatMap(id=>{
+      const have=Math.floor(this.inv?.[id]||0);
+      const qty=near ? have : Math.min(have,this.coreOverhaul.pocket?.[id]||0);
+      return qty>0 ? [{id,qty,gain:Math.round(ITEMS[id].hunger*this.consumableMultiplier())}] : [];
+    });
+  }
+
+  eatFieldMeal(id) {
+    const now=globalThis.performance?.now?.() ?? Date.now();
+    if (this._mealActor===this.player && now-this._mealAt<450) return false;
+    if (!this.fieldMeals()?.some(row=>row.id===id)) return false;
+    const ok=this.useConsumable(id);
+    if (ok) {
+      this._mealActor=this.player;
+      this._mealAt=now;
+    }
+    this.ui?.renderHotbar?.();
+    this.ui?.updateHud?.();
+    return ok;
+  }
+
+  quickUseDish(idx) {
+    const slot = this.backpackSlots?.[idx];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= 10 || slot?.type !== 'item' ||
+        (!Object.hasOwn(PASTORAL_DISH_BUFFS,slot.id) && !CoreOverhaul.quickMedicine(slot.id)) || this.paused || this.ui?.currentModal ||
+        this.ui?.radialWheelOpen || this.ui?.hotkeyOverlayOpen || this.ui?._capturingKeybindAction ||
+        this.fishingMini?.active || this.fishing?.active || isPrologueActive() ||
+        isSpaceBattleActive(this) || Realm.isSecretRealmActive(this)) return false;
+    const focus = typeof document !== 'undefined' && document.activeElement;
+    if (focus && (focus.isContentEditable || ['INPUT','SELECT','TEXTAREA'].includes(focus.tagName))) return false;
+    return this.useConsumable(slot.id);
+  }
+
+  useConsumable(id,condition = null) {
     const total = Math.floor(this.inv?.[id] || 0);
     const available = CoreOverhaul.accessibleUnits(this, id);
     if (total > 0 && available < 1) {
       this.toast?.(`【${ITEMS[id]?.name || id}】存放在宗门。靠近库房取出后才能随身使用。`, 'warn');
       return false;
     }
-    if (total === 0 || CoreOverhaul.isPlayerNearStorage(this).ok) return this._useAvailableConsumable(id);
+    if (CoreOverhaul.isMedicine(id) && !CoreRegistry.isRegisteredUsableItem(id))
+      return this._useAvailableConsumable(id,condition);
+    // 仙膳由投料账册或客机托管独立结算，失败退款不再走普通物品的二次随身扣量。
+    if (total === 0 || Object.hasOwn(PASTORAL_DISH_BUFFS,id) || CoreOverhaul.isPlayerNearStorage(this).ok)
+      return this._useAvailableConsumable(id);
     // 各专用物品沿用原有权威扣账与失败回滚。远行时只对实际扣除的份额重排分账。
     try {
       return this._useAvailableConsumable(id);
@@ -4066,7 +4111,7 @@ export class LingShuGame {
     }
   }
 
-  _useAvailableConsumable(id) {
+  _useAvailableConsumable(id,condition = null) {
     const regUse = CoreRegistry.triggerRegisteredItemUse(this, id);
     if (regUse.handled) {
       if (regUse.ok) {
@@ -4149,47 +4194,52 @@ export class LingShuGame {
       return handleGeodeRes(res);
     }
     // v3.7.0 快捷栏/背包直接品尝 12 道田园仙膳与灵茶（统一经权威 consumePastoralDish 扣库存并挂持续增益）
-    if (typeof id === 'string' && Object.hasOwn(PASTORAL_DISH_BUFFS || {}, id)) {
-      const handleDishRes = (res) => {
+    if (typeof id === 'string' && Object.hasOwn(PASTORAL_DISH_BUFFS, id)) {
+      const actor = this.player;
+      const quickSlot = this.backpackSlots?.findIndex(s => s?.type === 'item' && s.id === id) ?? -1;
+      const handleDishRes = res => {
+        const state = ArtisanMachines.dishReadout(this,id);
         if (res?.ok) {
-          const itemDef = ITEMS[id];
-          const buffDef = PASTORAL_DISH_BUFFS[id];
-          CoreOverhaul.applyMealCultBuff(this, id);
+          const dish = PASTORAL_DISH_BUFFS[id];
           this.audio?.play?.('harvest');
-          if (this.player) {
-            this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity: 150, vyBias: -75, size: 2 });
-            this.spawnFloat?.(this.player.x, this.player.y - 24, `仙膳增益·${buffDef?.name || itemDef?.name || id}`, '#fde047');
+          this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity:150, vyBias:-75, size:2 });
+          if (!res.rescued) this.spawnFloat?.(this.player.x, this.player.y - 24, dish.name, '#fde047');
+          const extra = res.rescued ? ' · 急救护身2秒' : state.rescueWait ? ' · 急救间隔中' : '';
+          const gain = res.cultivation ? ' · 修为+'+Math.ceil(res.cultivation) : ITEMS[id].cult ? ' · 未叠修为' : '';
+          this.toast?.(ITEMS[id].name + ' · ' + dish.name + ' ' + state.duration + '秒' + extra + gain, 'good');
+        } else {
+          // 最后一份送入托管时旧格会暂时清空。退款只还原空格，不挪动玩家新放的物品。
+          const slots = this.backpackSlots;
+          if (actor === this.player && slots && quickSlot >= 0 && quickSlot < 10 && !slots[quickSlot]) {
+            const restored = slots.findIndex(s => s?.type === 'item' && s.id === id);
+            if (restored >= 10) {
+              slots[quickSlot] = slots[restored];
+              slots[restored] = null;
+            }
           }
-          const durTxt = buffDef?.durationSec ? `（持续 ${buffDef.durationSec} 秒）` : '';
-          const feastTxt = res.rescued ? '，危急护身2秒' : id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
-          this.toast?.(`品尝【${itemDef?.name || id}】，获得【${buffDef?.name || '仙膳增益'}】${durTxt}${feastTxt}！`, 'good');
-          this.ui?.renderHotbar?.();
-          this.ui?.updateHud?.();
-          return true;
+          const why = {
+            incapacitated:'倒地后无法进食，请先接受救援',
+            wine_active:state.status + '，留好下一坛',
+            wine_cooling:state.status + '，这坛没有消耗',
+            dish_pending:'正在品尝，请稍候',
+            in_storage:'这份仙膳在宗门仓，靠近库房才能取用',
+            insufficient_stock:'行囊中已无' + ITEMS[id].name,
+            world_not_ready:'等同伴位置同步后再试',
+            invalid_dish_receipt:'未能确认食用，已退回原料',
+          };
+          this.toast?.(why[res?.reason] || '未能享用' + ITEMS[id].name + '，未消耗', 'warn');
         }
-        const dishMsg = {
-          host_only: '联机模式仅房主可分发品尝仙膳',
-          incapacitated: '倒地后无法进食，请先接受救援',
-          wine_active: '窖藏续命尚在，留好下一坛',
-          wine_cooling: '酒力未退，这坛没有消耗',
-          dish_pending: '正在品尝，请稍候',
-          insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
-        };
-        this.toast?.(dishMsg[res?.reason] || `当前无法食用【${ITEMS[id]?.name || id}】`, 'warn');
-        return false;
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+        return !!res?.ok;
       };
-      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
-        const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:consume_dish', {
-          itemId: id,
-          x: this.player?.x ?? 0,
-          y: this.player?.y ?? 0,
-          layer: this.activeLayer || 'surface',
-        }, { onAck: handleDishRes });
-        if (!rpcRes?.ok) return handleDishRes(rpcRes);
-        return true;
-      }
-      const res = ArtisanMachines.consumePastoralDish(this, id);
-      return handleDishRes(res);
+      const result = CoreRegistry.dispatchNetCommand(this,'artisan:consume_dish',{itemId:id},{
+        onAck:res=>{
+          handleDishRes(res);
+          if (this.ui?.currentModal === 'inventory') this.ui.renderModal?.();
+        },
+      });
+      return result.pending || handleDishRes(result);
     }
     if ((this.inv[id] || 0) < 1) {
       this.toast(`库存中没有【${ITEMS[id]?.name || id}】！`, 'warn');
@@ -4198,29 +4248,26 @@ export class LingShuGame {
     const def = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null;
     const p = this.player;
 
-    // P1-16：创伤专药（止血绷带/消毒灵液/接骨夹板/护脉暖膏/抗生素等）优先走权威 Anatomy.treatCondition，
-    // 治愈成功才由权威接口扣除 1 份，健康无伤时不白耗专药！
-    if (this._isAnatomyTraumaMedicine(id) && typeof Anatomy.treatCondition === 'function') {
-      const treatRes = Anatomy.treatCondition(this, id);
-      if (treatRes?.ok) {
-        this.syncBackpack();
-        this.ui?.updateHud?.();
-        return true;
-      }
-      if (treatRes?.reason === 'nothing_to_treat') {
-        const hasFallbackBenefit = !!(
-          def && (
-            def.hunger || def.sanity || def.qi || def.cult || def.moodAll ||
-            (def.hp && p && Number(p.hp) < Number(p.maxHp || 100))
-          )
-        );
-        if (!hasFallbackBenefit) {
-          this.toast(`当前体魄无对应伤势，已保留【${def?.name || id}】未消耗！`, 'info');
-          return false;
-        }
-      } else {
+    if (CoreOverhaul.isMedicine(id)) {
+      const res = CoreRegistry.dispatchNetCommand(this,'cultivation:medicine',{id,realm:p?.realm,condition});
+      if (!res?.ok) {
+        const why = res.message === '药力未化' ? '药力未化，伐木、收割、退敌或探路可行功'
+          : res.message || '药材或伤势已变化';
+        this.toast?.(why+'，未消耗【'+(def?.name || id)+'】','info');
         return false;
       }
+      if (!res.treated) {
+        this.audio?.play?.('harvest');
+        this.spawnParticles?.(p.x,p.y,'#91e6d2',8);
+      }
+      if (res.left || res.instant) {
+        const steps = res.instant ? '修为 +'+Math.ceil(res.instant) : '换用强药';
+        const next = res.left ? ' · 余'+Math.ceil(res.left)+'，伐木、收割、退敌或探路可化药' : '';
+        this.toast?.(def.name+' · '+steps+next,'good');
+      } else if (!res.treated) this.toast?.(def.name+' · '+res.status,'good');
+      this.ui?.renderHotbar?.();
+      this.ui?.updateHud?.();
+      return true;
     }
 
     if (!def) {
@@ -4271,13 +4318,11 @@ export class LingShuGame {
       }
       return;
     }
-    const alchemyBundleMult = SandboxFusion.getFusionStatModifiers?.(this)?.consumableMult || 1.0;
-    const herbMult = ((Array.isArray(p.daoSkills) && p.daoSkills.includes('herb_master')) ? 1.35 : 1.0) * alchemyBundleMult;
+    const herbMult = this.consumableMultiplier();
     if (def.hp) p.hp = Math.min(p.maxHp, p.hp + Math.round(def.hp * herbMult));
     if (def.hunger) p.hunger = Math.min(100, p.hunger + Math.round(def.hunger * herbMult));
     if (def.sanity) p.sanity = Math.min(100, p.sanity + Math.round(def.sanity * herbMult));
     if (def.qi) p.qi = Math.min(p.maxQi, p.qi + Math.round(def.qi * herbMult));
-    if (def.cult) p.cult += Math.round(def.cult * herbMult);
     if (def.moodAll) {
       for (const d of this.disciples || []) {
         if (d && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + def.moodAll);
@@ -4851,9 +4896,18 @@ export class LingShuGame {
         }
       }
       else if (code.startsWith('Digit')) {
+        // 用完最后一份后槽位可能消失，长按的后续事件也不能切走当前武器。
+        if (e.repeat) return;
         const raw = Number(code.replace('Digit', ''));
-        if (raw >= 1 && raw <= 9) this.selectHotbar(raw - 1);
-        else if (raw === 0) this.selectHotbar(9);
+        const idx = raw === 0 ? 9 : raw - 1;
+        const slot = this.backpackSlots?.[idx];
+        if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
+            slot?.type === 'item' && (Object.hasOwn(PASTORAL_DISH_BUFFS,slot.id) || CoreOverhaul.quickMedicine(slot.id))) {
+          e.preventDefault();
+          this.quickUseDish(idx);
+          return;
+        }
+        if (idx >= 0 && idx <= 9) this.selectHotbar(idx);
       }
     });
 
@@ -5335,6 +5389,20 @@ export class LingShuGame {
     if (typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
       const bpId = this.buildSelection.slice('__custom_bp__:'.length);
       const bp = this.activeBlueprint || (this.customBlueprints || []).find(b => b && b.id === bpId);
+      if (bp && this._chosenRoom === bp.id) {
+        const res = orderRoomPlan(this, bp, tx, ty);
+        if (!res?.ok) {
+          this.toast(res?.reason || '此处无法营造', 'warn');
+          return;
+        }
+        const info = res.pending ? '已交给房主核验' : res.blueprints ? '已放样，门人施工中，可近前帮建' : '已落成';
+        this.toast(bp.name + ' · ' + info, 'good');
+        this.clearBuildSelection();
+        this.syncBackpack?.();
+        evaluateTutorial(this);
+        this.ui?.updateHud?.();
+        return;
+      }
       if (bp && typeof Blueprints.placeCustomBlueprint === 'function') {
         const res = Blueprints.placeCustomBlueprint(this, bp, tx, ty);
         if (res?.ok) {
@@ -6182,13 +6250,14 @@ export class LingShuGame {
     };
     for (const r of rooms) {
       if (!r || !r.type) continue;
-      const typeKey = `room:${r.type}`;
+      const typeKey = `room:${r.specialty || r.type}`;
       if (!this._celebratedMultiBlocks.has(typeKey)) {
         this._celebratedMultiBlocks.add(typeKey);
         if (announceNew && ROOM_CONGRATS[r.type]) {
           this.audio?.play?.('gong');
-          this.toast(ROOM_CONGRATS[r.type], 'good');
-          this.addLog?.(ROOM_CONGRATS[r.type], 'gold');
+          const notice = r.type === 'workshop' ? `${r.name}落成 · ${r.bonusLabel}` : ROOM_CONGRATS[r.type];
+          this.toast(notice, 'good');
+          this.addLog?.(notice, 'gold');
         }
       }
     }
@@ -6837,7 +6906,7 @@ export class LingShuGame {
     if (!result.primary && this.activeLayer === 'surface' && Array.isArray(this.disciples)) {
       let bestD = null, bestDDist = 68;
       for (const d of this.disciples) {
-        if (!d || d.hp <= 0) continue;
+        if (!d || d._podLanding || d.hp <= 0) continue;
         const dist = Math.hypot(d.x - p.x, d.y - p.y);
         if (dist < bestDDist) { bestDDist = dist; bestD = d; }
       }
@@ -6848,7 +6917,7 @@ export class LingShuGame {
 
     // 4. 山海灵兽绝技 [Q] 状态检测（骑乘中或拥有已驯服灵兽）
     const activeBeast = (p.mountId && this.beasts.find(b => b.id === p.mountId && b.tamed && b.hp > 0))
-      || this.beasts.find(b => b.tamed && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
+      || this.beasts.find(b => b.tamed && !b._podLanding && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
     if (activeBeast) {
       const sp = BEAST_SPECIES[activeBeast.speciesId];
       const cd = Math.max(0, p.beastSkillCd || 0, activeBeast.skillCd || 0);
@@ -7119,7 +7188,7 @@ export class LingShuGame {
     }
     const mounted = this.player.mountId
       ? this.beasts.find(b => b.id === this.player.mountId && b.tamed && b.hp > 0)
-      : this.beasts.find(b => b.tamed && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
+      : this.beasts.find(b => b.tamed && !b._podLanding && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
     if (!mounted) {
       this.toast('尚未驯服山海灵兽！靠近野生灵兽按 F 喂食或用麻醉镖驯服后可按 Q 施展绝技', 'warn');
     } else {
@@ -9099,7 +9168,7 @@ export class LingShuGame {
       this._advanceSaveSession('autosave');
       try {
         const cleanPostHydrate = this.buildSavePayload();
-        localStorage.setItem('lingshu_save_autosave', JSON.stringify(cleanPostHydrate));
+        localStorage.setItem('lingshu_save_autosave', localSaveText(JSON.stringify(cleanPostHydrate)));
       } catch (_) {}
       return true;
     } catch (err) {
@@ -9127,41 +9196,45 @@ export class LingShuGame {
     if (incMeta && incMeta.saveRev !== undefined && incMeta.saveRev !== null && !incStamp.hasRev) {
       return { status: 'invalid', reason: 'invalid_save_rev', savedLocal: false };
     }
-    const prevRaw = localStorage.getItem(primaryKey);
-    if (prevRaw) {
-      let prevParsed = null;
-      let prevValid = false;
-      try {
-        prevParsed = JSON.parse(prevRaw);
-        prevValid = this._validateAndSanitizeSaveData(prevParsed).ok;
-      } catch (_) {}
-      if (prevValid && prevParsed) {
-        const prevStamp = this.parseSaveOrderStamp(prevParsed);
-        const prevHasOrder = this._hasSaveOrderMeta(prevStamp);
-        const incHasOrder = this._hasSaveOrderMeta(incStamp);
-        if (prevHasOrder && !incHasOrder) {
-          return { status: 'stale', reason: 'missing_order_metadata', savedLocal: false };
-        }
-        const cmp = this._compareSaveOrder(incomingParsed, prevParsed);
-        if (cmp < 0) {
-          return { status: 'stale', reason: 'stale_save_rejected', savedLocal: false };
-        }
-        if (cmp === 0 && prevHasOrder) {
-          if (this._canonicalJson(incomingParsed) === this._canonicalJson(prevParsed)) {
-            return { status: 'idempotent', savedLocal: true };
-          }
+    const backupKey=primaryKey+'_backup';
+    const read=key=>{
+      const raw=localStorage.getItem(key);
+      if (raw) {
+        try {
+          const data=parseLocalSave(raw);
+          if (this._validateAndSanitizeSaveData(data).ok) return {data,raw};
+        } catch (_) { /* 主档和备份各自验证，任一损坏时仍可使用另一份。 */ }
+      }
+      return null;
+    };
+    const main=read(primaryKey), spare=read(backupKey);
+    const prev=spare && (!main || this._compareSaveOrder(spare.data,main.data)>0) ? spare : main;
+    if (prev) {
+      const prevHasOrder=this._hasSaveOrderMeta(this.parseSaveOrderStamp(prev.data));
+      if (prevHasOrder && !this._hasSaveOrderMeta(incStamp)) {
+        return { status:'stale', reason:'missing_order_metadata', savedLocal:false };
+      }
+      const cmp=this._compareSaveOrder(incomingParsed,prev.data);
+      if (cmp<0) return { status:'stale', reason:'stale_save_rejected', savedLocal:false };
+      if (cmp===0 && prevHasOrder) {
+        if (this._canonicalJson(incomingParsed)!==this._canonicalJson(prev.data)) {
           if (allowConflictStore) {
-            try { localStorage.setItem(`lingshu_save_conflict_${slot}`, serialized); } catch (_) {}
+            try { localStorage.setItem(`lingshu_save_conflict_${slot}`,localSaveText(serialized)); } catch (_) {}
           }
-          return { status: 'conflict', reason: 'equal_stamp_conflict', savedLocal: false };
+          return { status:'conflict', reason:'equal_stamp_conflict', savedLocal:false };
         }
-        // 严格更新：仅当旧主档合法且内容确有变化时才轮转至 _backup，保护离线备份多样性
-        if (prevRaw !== serialized) {
-          try { localStorage.setItem(`${primaryKey}_backup`, prevRaw); } catch (_) {}
-        }
+        if (prev===main) return { status:'idempotent', savedLocal:true };
+        // 备份更新或主档损坏时需要真正修复主档，保留能救回这次进度的备份。
       }
     }
-    localStorage.setItem(primaryKey, serialized);
+
+    // 先写主档。旧格式占满容量时，替换后释放的空间可以再放备份。
+    // 主档若写失败，旧主档与旧备份都没有被改动。
+    const packed=localSaveText(serialized,incomingParsed);
+    localStorage.setItem(primaryKey,packed);
+    if (main && prev===main && main.raw!==packed && main.raw!==serialized) {
+      try { localStorage.setItem(backupKey,localSaveText(main.raw)); } catch (_) {}
+    }
     this._bumpSlotOpGen(slot);
     return { status: 'committed', savedLocal: true };
   }
@@ -9235,6 +9308,7 @@ export class LingShuGame {
       let savedLocal = false;
       let steamSynced = false;
       let serverSaved = false;
+      let diskSaved = false, diskBackup = false;
       let staleRejected = false;
       // C2：浏览器本地存储同样严守单调排序、同戳幂等与冲突保全（拒绝旧档/同戳异体覆写主档与破坏 _backup！）
       let localRes = { status: 'error', savedLocal: false };
@@ -9334,7 +9408,7 @@ export class LingShuGame {
           ) {
             staleRejected = true;
             if (body?.error === 'equal_stamp_conflict') {
-              try { localStorage.setItem(`lingshu_save_conflict_${slot}`, serialized); } catch (_) {}
+              try { localStorage.setItem(`lingshu_save_conflict_${slot}`, localSaveText(serialized)); } catch (_) {}
             }
           }
         } else if (res.ok) {
@@ -9348,6 +9422,9 @@ export class LingShuGame {
             } else {
               this._slotCommittedSession[slot] = Math.max(this._slotCommittedSession[slot] || 0, saveSessionId);
               if (body.localSaved) savedLocal = true;
+              // 桌面内置服务单独确认文件写入，云端关闭不影响本机文件。
+              diskSaved = body.ok === true && body.localSaved === true && globalThis.window?.lingshuDesktop?.isDesktop === true;
+              diskBackup = diskSaved && body.backedUp === true;
               if (body.steamSynced === true) steamSynced = true;
               else if (body.ok === true && !('steamSynced' in body)) serverSaved = true;
             }
@@ -9391,13 +9468,12 @@ export class LingShuGame {
       if (!opts.silent && saveSessionId === this._saveSessionId && (this._sessionGen || 1) === saveSessionGen) {
         if (!opts.auto) this.audio.play('click');
         const slotLbl = this.getSaveSlotLabel(slot);
-        const suffix = steamSynced
-          ? '（已同步云存档）'
-          : serverSaved
-            ? '（已保存至本机与服务端）'
-            : this._isStaticHost
-              ? '（已保存至本地浏览器存档）'
-              : '（已保存至本地浏览器存档，未同步云端）';
+        let suffix;
+        if (steamSynced) suffix = '（已同步云存档）';
+        else if (diskSaved) suffix = diskBackup ? '（本机文件已写入，上一版已备份）' : '（本机文件已写入）';
+        else if (serverSaved) suffix = savedLocal ? '（已保存至本机与服务端）' : '（仅服务端保存成功，请导出备份）';
+        else if (globalThis.window?.lingshuDesktop?.isDesktop) suffix = '（仅本机缓存成功，请导出备份）';
+        else suffix = this._isStaticHost ? '（已保存至本地浏览器存档）' : '（已保存至本地浏览器存档，未同步云端）';
         this.toast(
           opts.auto
             ? `自动存档完成（第 ${this.day} 日）${suffix}`
@@ -9465,14 +9541,14 @@ export class LingShuGame {
       try {
         const raw = localStorage.getItem(`lingshu_save_${slot}`);
         if (raw) {
-          const parsed = JSON.parse(raw);
+          const parsed = parseLocalSave(raw);
           if (isValid(parsed)) loc = parsed;
         }
       } catch (_) {}
       try {
         const bakRaw = localStorage.getItem(`lingshu_save_${slot}_backup`);
         if (bakRaw) {
-          const parsed = JSON.parse(bakRaw);
+          const parsed = parseLocalSave(bakRaw);
           if (isValid(parsed) && (!loc || this._compareSaveOrder(parsed, loc) > 0)) {
             loc = parsed;
             fromBak = true;
@@ -9637,7 +9713,7 @@ export class LingShuGame {
         if (cand === winner) continue;
         if (this._compareSaveOrder(cand.data, data) === 0 && this._canonicalJson(cand.data) !== winnerCanon) {
           try {
-            localStorage.setItem(`lingshu_save_conflict_${slot}`, JSON.stringify(cand.data));
+            localStorage.setItem(`lingshu_save_conflict_${slot}`, localSaveText(JSON.stringify(cand.data)));
             conflictPreserved = true;
           } catch (_) {}
           break;
@@ -10033,6 +10109,11 @@ export class LingShuGame {
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
+    // Descent is transient. Loading the projected cargo must also reveal
+    // everyone, including occupants of an older mid-landing save.
+    for (const unit of [...this.disciples, ...this.beasts]) {
+      if (unit?._podLanding) delete unit._podLanding;
+    }
     if (this.ui) { this.ui._trackedSpecies = null; this.ui._trackedBeastId = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
     this.ranch = null;
     Ranching.ensureRanchState(this);
@@ -10342,7 +10423,7 @@ export class LingShuGame {
       try {
         const raw = localStorage.getItem(`lingshu_save_${slot}`);
         if (raw) {
-          const parsed = JSON.parse(raw);
+          const parsed = parseLocalSave(raw);
           if (this._validateAndSanitizeSaveData(parsed).ok) {
             bestData = parsed;
             bestSource = 'local';
@@ -10352,7 +10433,7 @@ export class LingShuGame {
       try {
         const bakRaw = localStorage.getItem(`lingshu_save_${slot}_backup`);
         if (bakRaw) {
-          const parsed = JSON.parse(bakRaw);
+          const parsed = parseLocalSave(bakRaw);
           if (this._validateAndSanitizeSaveData(parsed).ok && (!bestData || this._compareSaveOrder(parsed, bestData) > 0)) {
             bestData = parsed;
             bestSource = 'backup';
@@ -10540,14 +10621,14 @@ export class LingShuGame {
     try {
       const raw = localStorage.getItem(`lingshu_save_${slot}`);
       if (raw) {
-        const p = JSON.parse(raw);
+        const p = parseLocalSave(raw);
         if (isValid(p)) candidates.push({ source: 'local', data: p });
       }
     } catch (_) {}
     try {
       const bak = localStorage.getItem(`lingshu_save_${slot}_backup`);
       if (bak) {
-        const p = JSON.parse(bak);
+        const p = parseLocalSave(bak);
         if (isValid(p)) candidates.push({ source: 'backup', data: p });
       }
     } catch (_) {}
@@ -10610,7 +10691,7 @@ export class LingShuGame {
     try {
       const prevRaw = localStorage.getItem(`lingshu_save_${slot}`);
       if (prevRaw) {
-        const prevParsed = JSON.parse(prevRaw);
+        const prevParsed = parseLocalSave(prevRaw);
         if (this._validateAndSanitizeSaveData(prevParsed).ok) existingTarget = prevParsed;
       }
     } catch (_) {}
@@ -11463,9 +11544,12 @@ export class LingShuGame {
         this.syncBackpack();
         this.ui?.renderHotbar?.();
       }
-      const _renderStart = performance.now();
-      this.renderer.render(this, rawDt);
-      this._recordFrameMetrics(now, performance.now() - _renderStart);
+      const drawDt = takeWorldFrame(this, now, rawDt, document.hidden);
+      if (drawDt !== null) {
+        const _renderStart = performance.now();
+        this.renderer.render(this, drawDt);
+        this._recordFrameMetrics(now, performance.now() - _renderStart);
+      }
 
       this.hudTick += rawDt;
       if (this.hudTick >= 0.16) {

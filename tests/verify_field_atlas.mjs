@@ -67,3 +67,28 @@ assert.match(label,/抵达/);
 label=null;g.activeLayer='siege';drawBearing(ctx,g);
 assert.equal(label,null);
 console.log('[PASS] Pinned symbols separate without moving target tiles, compass responds to movement and map layer');
+
+const scene={activeLayer:'surface',player:{x:16,y:16},_trailBearing:{tx:0,ty:-30,name:'街坊'}};
+const canvas={translate(x,y){this.x=x;this.y=y;},measureText:()=>({width:72}),fillText(line,x,y){this.title=line;this.labelY=y;}};
+const pen=new Proxy(canvas,{get(o,k){return o[k]??(()=>{});}});
+for (const zoom of [.75,1,1.375,2,2.75]) {
+  const view={left:16-512/zoom,right:16+512/zoom,top:16-300/zoom,bottom:16+300/zoom,scale:1/zoom};
+  const blocker={left:-22,right:56,top:-140,bottom:-94};
+  canvas.title=null;
+  drawBearing(pen,scene,[blocker],view);
+  assert(canvas.y>-94 && canvas.y<0);
+  assert.equal(canvas.x,16);
+  assert.match(canvas.title,/街坊.*30格/);
+  assert(canvas.y+canvas.labelY/zoom-10/zoom>=blocker.bottom);
+  canvas.title=null;
+  drawBearing(pen,scene,[view],view);
+  assert.equal(canvas.title,null);
+}
+scene._trailBearing.ty=-2;
+const point={tx:scene._trailBearing.tx,ty:scene._trailBearing.ty};
+drawBearing(pen,scene,[],{left:-200,right:260,top:-200,bottom:200,scale:.5});
+assert.match(canvas.title,/抵达/);
+assert.equal(canvas.y,-48);
+assert.equal(canvas.x,16);
+assert.deepEqual(point,{tx:scene._trailBearing.tx,ty:scene._trailBearing.ty});
+console.log('[PASS] Bearing avoids reserved labels at five zoom levels, retains angle and exact arrival point');

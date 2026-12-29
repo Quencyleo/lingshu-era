@@ -812,7 +812,7 @@ function _sampleTransient(g, a) {
   }
   a.peakGen = Math.max(a.peakGen, _n(g.power?.gen));
   for (const b of g.beasts || []) {
-    if (b && b.tamed && b.speciesId && !a.species.includes(b.speciesId)) a.species.push(b.speciesId);
+    if (b?.tamed && !b.arrivedWithParty && b.speciesId && !a.species.includes(b.speciesId)) a.species.push(b.speciesId);
   }
   const scrollIds = Object.keys(CFG.SKILL_SCROLLS || {});
   for (const sid of scrollIds) {
@@ -869,7 +869,7 @@ function _scan(g, force = false) {
   }
   // 旧存档无室内货架时，以废墟搜刮总数兜底
   if (c.interiorTotal === 0) c.interiorLooted = _n(g.stats?.ruinsLooted);
-  c.tamedNow = (g.beasts || []).filter((b) => b && b.tamed && _alive(b)).length;
+  c.tamedNow = (g.beasts || []).filter((b) => b?.tamed && !b.arrivedWithParty && _alive(b)).length;
   const lms = Array.isArray(w?.landmarks) ? w.landmarks : null;
   if (lms) {
     c.landmarksTotal = lms.length || 7;

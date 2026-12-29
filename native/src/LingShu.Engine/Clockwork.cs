@@ -18,6 +18,7 @@ public sealed class Clockwork<T, TCmd> : IDisposable where T : class
     long sim, ui;
     public string? Fault;
     public T View => view;
+    public bool Stopped => !thread.IsAlive;
     public void Send(TCmd c) { queue.Enqueue(c); signal.Set(); }
     public void PaintBeat() => Interlocked.Exchange(ref ui, Environment.TickCount64);
     public Clockwork(Action<TCmd> apply, Func<T> freeze, Action tick, Func<int> speed, Action<string> log)
@@ -33,17 +34,19 @@ public sealed class Clockwork<T, TCmd> : IDisposable where T : class
         long prev = Stopwatch.GetTimestamp(); double debt = 0;
         try
         {
-            while (!closing)
+            // Flush commands already issued by the window (in particular a last F5)
+            // before releasing the final snapshot. Do not advance time during that drain.
+            while (!closing || !queue.IsEmpty)
             {
                 Interlocked.Exchange(ref sim, Environment.TickCount64);
                 var now = Stopwatch.GetTimestamp();
                 debt += Math.Min(250, Stopwatch.GetElapsedTime(prev, now).TotalMilliseconds) * speed(); prev = now;
                 bool dirty = false;
                 for (int i = 0; i < 128 && queue.TryDequeue(out var c); i++) { apply(c); dirty = true; }
-                for (int i = 0; i < 8 && debt >= 100 && speed() > 0; i++) { tick(); debt -= 100; dirty = true; }
+                for (int i = 0; !closing && i < 8 && debt >= 100 && speed() > 0; i++) { tick(); debt -= 100; dirty = true; }
                 if (speed() == 0) debt = 0;
                 if (dirty) view = freeze();
-                signal.WaitOne(12);
+                if (!closing) signal.WaitOne(12);
             }
         }
         catch (Exception e) { Fault = e.ToString(); log("FATAL " + e); }
@@ -64,6 +67,6 @@ public sealed class Clockwork<T, TCmd> : IDisposable where T : class
     public void Dispose()
     {
         closing = true; signal.Set();
-        if (thread.Join(800)) signal.Dispose();
+        if (thread.Join(3000)) signal.Dispose();
     }
 }

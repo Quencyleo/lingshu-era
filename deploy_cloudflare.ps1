@@ -36,21 +36,21 @@ $CoreJs = @(
     "courtyardArt.js","cultivationPath.js","curioArt.js","defenseArt.js","devBotPeer.js","devconsole.js","districtArt.js","duel.js","duelArms.js",
     "duelField.js","duelForge.js","duelRealm.js","duelScrolls.js","duelSpoils.js","duelTrials.js","dutyArt.js","dwarfFortress.js","ecology.js",
     "encounterArt.js","enemyAI.js","entities.js","eventBus.js","expeditions.js","factions.js","factory.js","farmEconomy.js","farming.js",
-    "feedback.js","fieldArms.js","fieldAtlas.js","fieldDials.js","fieldPack.js","fieldSignals.js","forestArt.js","forestry.js","formation.js",
-    "fortressCatalog.js","fortressSprites.js","frontierSites.js","game.js","gateStory.js","gateStoryBook.js","gpuRenderer.js","grainRelief.js","hdBuildingsIndustry.js",
-    "hdBuildingsSect.js","hdSprites.js","herdLife.js","hillArt.js","hillSigils.js","infirmary.js","infirmaryArt.js","insigniaArt.js","intro.js",
-    "kinship.js","kitchen.js","kitchenCatalog.js","kitchenPanel.js","landmarks.js","landscapeArt.js","lanternStory.js","livingWorld.js","livingWorldSprites.js",
-    "llm.js","logisticsOverlay.js","machineArt.js","marketFlow.js","meadowArt.js","megastructures.js","mineTram.js","mountainScroll.js","multiplayer.js",
-    "netAuthority.js","nightWatch.js","orbitArt.js","orbitAtlas.js","orbitalDescent.js","orchardPanel.js","orchardWorks.js","passSiege.js","pastoralCatalog.js",
-    "pastoralSprites.js","pixelCraft.js","pixelKernel.js","planetGlobe.js","planetWorksArt.js","portArt.js","portraits.js","produceArt.js","raidDirector.js",
-    "ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","recipeBook.js","renderer.js","researchSystem.js","resonance.js",
-    "rout.js","sanctuaryArt.js","sandboxFusion.js","saveMigrator.js","scavengeMod.js","sectLives.js","sentries.js","shieldGrid.js","siegeArt.js",
-    "siegeCampaign.js","siegeFront.js","siegeOrders.js","siegeTactics.js","siegeView.js","spaceFleet.js","spaceFleetArt.js","spaceFront.js","spaceFrontArt.js",
-    "spaceOperations.js","spacebattle.js","sprites.js","starportIndustry.js","stockyard.js","stockyardArt.js","strataArt.js","strategy.js","tacticalBar.js",
-    "terrainOps.js","titanArt.js","titanTerritory.js","townArt.js","townBounds.js","townDistricts.js","townFavors.js","townFavorsPanel.js","townResidents.js",
-    "traditions.js","trailJournal.js","tramArt.js","ui.js","uiIcons.js","vehicles.js","vergeArt.js","visualUiCodex.js","visualUiComplete.js",
-    "visualUiOverhaul.js","waterwayArt.js","wildlife.js","wildlifeArt.js","wonderArt.js","wonderPuzzles.js","wonderScene.js","wonderWorkshop.js","workshopFreight.js",
-    "workshopHands.js","world.js","worldDepthAndAi.js"
+    "feedback.js","fieldArms.js","fieldAtlas.js","fieldDials.js","fieldKitArt.js","fieldPack.js","fieldSignals.js","forestArt.js","forestry.js",
+    "formation.js","fortressCatalog.js","fortressSprites.js","frameCadence.js","frontierSites.js","game.js","gateStory.js","gateStoryBook.js","gpuRenderer.js",
+    "grainRelief.js","hdBuildingsIndustry.js","hdBuildingsSect.js","hdSprites.js","herdLife.js","hillArt.js","hillSigils.js","infirmary.js","infirmaryArt.js",
+    "insigniaArt.js","intro.js","kinship.js","kitchen.js","kitchenCatalog.js","kitchenPanel.js","landmarks.js","landscapeArt.js","lanternStory.js",
+    "livingWorld.js","livingWorldSprites.js","llm.js","localTileArchive.js","logisticsOverlay.js","machineArt.js","marketFlow.js","meadowArt.js","megastructures.js",
+    "mineTram.js","mountainScroll.js","multiplayer.js","netAuthority.js","nightWatch.js","orbitArt.js","orbitAtlas.js","orbitalDescent.js","orchardPanel.js",
+    "orchardWorks.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelCraft.js","pixelKernel.js","planetGlobe.js","planetWorksArt.js","portArt.js",
+    "portraits.js","produceArt.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","recipeBook.js",
+    "renderer.js","researchSystem.js","resonance.js","roofArt.js","roomPlans.js","rout.js","sanctuaryArt.js","sandboxFusion.js","saveMigrator.js",
+    "scavengeMod.js","sectLives.js","sentries.js","shieldGrid.js","siegeArt.js","siegeCampaign.js","siegeEngineArt.js","siegeFront.js","siegeOrders.js",
+    "siegeTactics.js","siegeView.js","spaceFleet.js","spaceFleetArt.js","spaceFront.js","spaceFrontArt.js","spaceOperations.js","spacebattle.js","sprites.js",
+    "starportIndustry.js","stockyard.js","stockyardArt.js","strataArt.js","strategy.js","tacticalBar.js","terrainOps.js","titanArt.js","titanTerritory.js",
+    "townArt.js","townBounds.js","townDistricts.js","townFavors.js","townFavorsPanel.js","townResidents.js","traditions.js","trailJournal.js","tramArt.js",
+    "ui.js","uiIcons.js","vehicles.js","vergeArt.js","visualUiCodex.js","visualUiComplete.js","visualUiOverhaul.js","waterwayArt.js","wildlife.js",
+    "wildlifeArt.js","wonderArt.js","wonderPuzzles.js","wonderScene.js","wonderWorkshop.js","workshopFreight.js","workshopHands.js","world.js","worldDepthAndAi.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -104,7 +104,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.3', coreJsCount: 192, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.4', coreJsCount: 198, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -157,7 +157,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 192/192 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 198/198 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

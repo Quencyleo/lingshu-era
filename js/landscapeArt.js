@@ -1,4 +1,5 @@
 // 山野原画，枝、叶和采集材料各有独立轮廓。变体由世界坐标决定，读档与倾倒时保持一致。
+import { BUILDINGS, TILE_SIZE, getBuildingFootprint } from './config.js';
 import { registerForestArt } from './forestArt.js';
 import { MAT, PALETTES, ramp } from './pixelKernel.js';
 import { art, face, stroke, organic, glow, noiseSource, box, metal, bronze, jade, ice, ink, stone, gold, timber, lacquer } from './pixelCraft.js';
@@ -353,34 +354,36 @@ function ruin(kind) {
 // 不生成地图，不参与模拟随机序列，不向存档或同步包添加字段。
 const bounded = n => Math.min(1, Math.max(0, n));
 const fieldLooks = new WeakMap();
+const LOOK_KEY = 'lingshu_field_light_v1';
 
 function viewSwitch(doc) {
   let view = fieldLooks.get(doc);
   if (view) return view;
   const host = doc.defaultView;
   const requested = new URLSearchParams(host.location.search).get('view');
-  view = { enabled: requested === 'light', optedIn: requested === 'light' };
+  let saved;
+  try { saved = host.localStorage?.getItem(LOOK_KEY); } catch { /* 禁用本地存储时仍可切换本次画面。 */ }
+  view = { enabled: requested === 'light' || (requested !== 'original' && saved === 'light') };
   fieldLooks.set(doc, view);
   const btn = doc.createElement('button');
   btn.id = 'switchFieldLight';
   btn.type = 'button';
   btn.className = 'clock-icon-btn';
-  btn.style.cssText = 'font:600 11px system-ui;min-width:21px;padding:0 2px;';
-  btn.textContent = 'F7';
+  btn.setAttribute('aria-keyshortcuts', 'F7');
   const sync = () => {
+    btn.textContent = view.enabled ? '澄光 F7' : '原画 F7';
     btn.title = view.enabled ? '澄光 · 切回原画 [F7]' : '原画 · 开启澄光 [F7]';
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-pressed', String(view.enabled));
     btn.classList.toggle('active', view.enabled);
-    btn.style.color = view.enabled ? '#8cf7d5' : '#c3cbc2';
-    if (view.optedIn && !btn.isConnected) doc.querySelector('#clockPlaque .clock-util-group')?.prepend(btn);
+    if (!btn.isConnected) doc.querySelector('#clockPlaque .clock-util-group')?.prepend(btn);
   };
   const toggle = () => {
-    view.optedIn = true;
     view.enabled = !view.enabled;
+    try { host.localStorage?.setItem(LOOK_KEY, view.enabled ? 'light' : 'original'); } catch { /* 仅本机偏好 */ }
     sync();
   };
-  btn.addEventListener('click', () => { toggle(); btn.blur(); });
+  btn.addEventListener('click', e => { toggle(); if (e.detail) btn.blur(); });
   host.addEventListener('keydown', e => {
     if (e.code !== 'F7' || e.defaultPrevented || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey ||
         e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
@@ -425,6 +428,41 @@ function makeGleam() {
   });
 }
 
+// 同一座建筑从营造栏到落地共用帧选择。图纸方向和炉档来自图纸自身，
+// 材质画布由图集持有，缩略图仅按实际画布缓存，切换画风或重载图集无需清表。
+export function buildingPreview(sprites, id, light, state, w, h) {
+  if (!sprites) return null;
+  const bank = sprites.buildings || {};
+  if (id === 'belt') return bank['belt_' + (state?.dir ?? 1) + '_0'] || bank.belt_1_0 || bank.belt;
+  const hot = id === 'resonance_furnace' && (state?.furnaceMode === 'overclock' || state?.mode === 'overclock' || state?.overclocked);
+  const key = hot ? 'resonance_furnace_overclock' : id;
+  if (light?.active && !state?.hostile && !state?.townOwned) {
+    if (!w || !h) {
+      const fp = getBuildingFootprint(id);
+      w = (state?.bWidth || fp.w) * TILE_SIZE;
+      h = (state?.bHeight || fp.h) * TILE_SIZE;
+    }
+    const variant = light.fixture(bank, key, w, h);
+    if (variant) return variant;
+  }
+  return (state?.dormant && bank[key + '_dormant']) || bank[key + '_idle'] || bank[key + '_0'] ||
+    bank[key] || sprites.getBuildingSprite?.(id, 0, BUILDINGS[id]?.cat === 'wonder') || bank[id];
+}
+
+const buildingImages = new WeakMap();
+export function buildingThumbnail(game, id, state) {
+  if (!BUILDINGS[id]) return '';
+  const light = game?.renderer?._fieldLight;
+  const spr = buildingPreview(game?.sprites, id, light, state || (id === 'belt' ? {dir: game?.buildDir} : null));
+  if (!spr?.toDataURL) return '';
+  let image = buildingImages.get(spr);
+  if (!image) {
+    try { image = spr.toDataURL('image/png'); } catch { return ''; }
+    if (image) buildingImages.set(spr, image);
+  }
+  return image || '';
+}
+
 export class FieldLight {
   constructor(doc) {
     this.doc = doc;
@@ -463,7 +501,7 @@ export class FieldLight {
     return masks[key] ??= tintMask(this.doc, s, key);
   }
 
-  ground(ctx, trees, p) {
+  ground(ctx, trees, p, bounds) {
     if (!this.active || this.lite) return;
     ctx.save();
     try {
@@ -472,6 +510,11 @@ export class FieldLight {
         const spr = t.rSpr, w = spr.drawW || spr.width, h = spr.drawH || spr.height;
         const x = t.px + 16, y = t.py + 30;
         const wind = .018 * Math.sin(this.time * 1.45 + t.tx * .64 + t.ty);
+        if (bounds) {
+          const dx = (this.slope - wind) * h;
+          if (x + w / 2 + Math.max(0, dx) < bounds.left || x - w / 2 + Math.min(0, dx) > bounds.right ||
+              y > bounds.bottom || y + h * this.drop < bounds.top) continue;
+        }
         const shade = this.mask(spr, 'shadow');
         ctx.save();
         ctx.translate(x, y);
@@ -495,7 +538,7 @@ export class FieldLight {
   // Sparkles stay on actual water tiles and do not alter the ripple timer.
   ripple(ctx, tx, ty) {
     if (!this.active || this.lite) return;
-    const phase = (tx * 17 + ty * 131) % 19;
+    const phase = ((tx * 17 + ty * 131) % 19 + 19) % 19;
     const glow = Math.sin(tx * 1.4 + ty * .28 + this.time * 1.7);
     if (glow < .28) return;
     ctx.save();
@@ -577,14 +620,17 @@ export class FieldLight {
     } finally { ctx.restore(); }
   }
 
-  tag(ctx, x, y, text, color, hero) {
+  tag(ctx, x, y, text, color, hero, below=false) {
     ctx.font = (hero ? '600 14px' : '600 13px') + ' "Microsoft YaHei",sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const r = Math.ceil(ctx.measureText(text).width / 2) + 10;
     ctx.beginPath();
-    ctx.moveTo(x-r+5,y-12); ctx.lineTo(x+r-5,y-12); ctx.lineTo(x+r,y-7);
-    ctx.lineTo(x+r,y+6); ctx.lineTo(x+r-5,y+11); ctx.lineTo(x+4,y+11);
-    ctx.lineTo(x,y+15); ctx.lineTo(x-4,y+11); ctx.lineTo(x-r+5,y+11);
+    ctx.moveTo(x-r+5,y-12);
+    if (below) { ctx.lineTo(x-4,y-12); ctx.lineTo(x,y-16); ctx.lineTo(x+4,y-12); }
+    ctx.lineTo(x+r-5,y-12); ctx.lineTo(x+r,y-7);
+    ctx.lineTo(x+r,y+6); ctx.lineTo(x+r-5,y+11);
+    if (!below) { ctx.lineTo(x+4,y+11); ctx.lineTo(x,y+15); ctx.lineTo(x-4,y+11); }
+    ctx.lineTo(x-r+5,y+11);
     ctx.lineTo(x-r,y+6); ctx.lineTo(x-r,y-7); ctx.closePath();
     ctx.fillStyle = hero ? '#0e2929eb' : '#342519e6'; ctx.fill();
     ctx.strokeStyle = hero ? '#77d4b9dd' : '#ffcf70dd'; ctx.lineWidth = 1; ctx.stroke();

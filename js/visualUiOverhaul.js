@@ -3,7 +3,8 @@
 // 零纯文字方框堆砌，零 Emoji，零外部商业名称，100% 遵循 Tier-0 CoreRegistry 架构边界！
 
 import * as Config from './config.js';
-import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
+import { buildingThumbnail } from './landscapeArt.js';
+import { accessibleUnits, spendPersonalGoods, medicineReadout } from './coreOverhaul.js';
 import { getRealmForm } from './duelRealm.js';
 import { SHOOTING_ARTS } from './duelArms.js';
 import { ALL_TEMPERINGS as TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
@@ -58,6 +59,10 @@ const STORYTELLER_EMBLEMS = Object.freeze({
 
 function pxUrl(game, key) {
   if (!game?.sprites || !key) return '';
+  if (BUILDINGS[key]) {
+    const image = buildingThumbnail(game, key);
+    if (image) return image;
+  }
   if (!game._v600IconUrlCache) game._v600IconUrlCache = {};
   if (game._v600IconUrlCache[key] !== undefined) return game._v600IconUrlCache[key];
   const src = game.sprites.buildings?.[key]
@@ -896,50 +901,49 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       host_only:'请由掌门主持炼制', insufficient_stock:supply.field ? '随身原料不足' : '原料不足',
     })[reason] || '未能成炉，材料已保留';
     const visibleRecipes = RECIPES.filter(r => !(r.minUnlock && !g._devGodMode && !g.isUnlocked?.(r.minUnlock)));
-    if (ui.craftRecipeFilter !== 'all' && !ITEM_CATEGORY_ORDER.includes(ui.craftRecipeFilter)) ui.craftRecipeFilter = 'all';
-
-    const ordered = [...visibleRecipes]
-      .filter(r => (!ui.recipeFavOnly || favSet.has(r.id)) && (ui.craftRecipeFilter === 'all' || getRecipeCategory(r) === ui.craftRecipeFilter))
-      .sort((a, b) => (favSet.has(b.id) ? 1 : 0) - (favSet.has(a.id) ? 1 : 0));
-
+    const lockedByTech = r => !g._devGodMode && r.reqTech && !g.hasTech?.(r.reqTech);
+    const batch = r => lockedByTech(r) ? 0 : maxBatchOf(r);
+    const rank = r => lockedByTech(r) ? 2 : batch(r) > 0 ? 0 : 1;
+    // 同档先放收藏，锁定配方仍可查看原料与前置科技。满包时一次可能不够腾位，整批却能做。
+    const ordered = [...visibleRecipes].sort((a, b) =>
+      rank(a) - rank(b) || Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
+    const byId = new Map(ordered.map(r => [r.id, r]));
+    const common = {rice:'稻米 大米 水稻', wood:'木头 木材', stone:'石头 石料', iron:'铁矿', copper:'铜矿',
+      ration:'口粮 干粮', hay_bundle:'草料 干草', meat:'生肉 鲜肉'};
+    const indexed = new Map(ordered.map(r => {
+      const names = Object.keys({...r.in, ...r.out}).map(k => (ITEMS[k]?.name || k) + ' ' + (common[k] || ''));
+      return [r.id, [r.name, ...names].join(' ').toLowerCase()];
+    }));
+    const techName = r => TECHS.find(t => t.id === r.reqTech)?.name || r.reqTech;
+    const titles = [
+      ['all', '全部', ordered.length],
+      ['ready', '能做', ordered.filter(r => batch(r) > 0).length],
+      ['favorites', '收藏', ordered.filter(r => favSet.has(r.id)).length],
+      ...ITEM_CATEGORY_ORDER.filter(k => ordered.some(r => getRecipeCategory(r) === k)).map(k => [k, ITEM_CATEGORY_META[k].label]),
+    ];
+    let mode = ui.recipeFavOnly ? 'favorites' : ui.craftRecipeFilter;
+    if (!titles.some(([key]) => key === mode)) mode = 'all';
+    shell.classList.add('ls-craft-book');
     const topBar = document.createElement('div');
     topBar.className = 'v6-astrolabe-topbar';
-    const craftableN = visibleRecipes.filter(r => !(r.reqTech && !g.hasTech?.(r.reqTech)) && maxBatchOf(r) >= 1).length;
-    topBar.innerHTML = `
-      <div class="v6-astro-era-pill">
-        <span class="v6-astro-orb"></span>
-        <span>天工造物谱：可炼制 <b>${craftableN}</b> / ${visibleRecipes.length}</span>
-      </div>
-      <div class="v6-astro-legend" id="v6CraftFilterHost"></div>
-    `;
-    const fHost = topBar.querySelector('#v6CraftFilterHost');
-    const allBtn = document.createElement('button');
-    allBtn.type = 'button';
-    allBtn.className = `btn-sm ${ui.craftRecipeFilter === 'all' ? 'btn-primary btn-gold' : 'btn-secondary'}`;
-    allBtn.textContent = '全部';
-    allBtn.addEventListener('click', () => { ui.craftRecipeFilter = 'all'; ui.renderModal(); });
-    fHost.appendChild(allBtn);
-    for (const cid of ITEM_CATEGORY_ORDER) {
-      const cnt = visibleRecipes.filter(r => getRecipeCategory(r) === cid).length;
-      if (cnt === 0) continue;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `btn-sm ${ui.craftRecipeFilter === cid ? 'btn-primary btn-gold' : 'btn-secondary'}`;
-      b.textContent = ITEM_CATEGORY_META[cid].label;
-      b.addEventListener('click', () => { ui.craftRecipeFilter = cid; ui.renderModal(); });
-      fHost.appendChild(b);
-    }
-    const favB = document.createElement('button');
-    favB.type = 'button';
-    favB.className = `btn-sm ${ui.recipeFavOnly ? 'btn-primary' : 'btn-secondary'}`;
-    favB.textContent = `收藏 (${favSet.size})`;
-    favB.addEventListener('click', () => { ui.recipeFavOnly = !ui.recipeFavOnly; ui.renderModal(); });
-    fHost.appendChild(favB);
+    const filters = document.createElement('div');
+    filters.id = 'v6CraftFilterHost';
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', '筛选配方');
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.maxLength = 36;
+    search.placeholder = '搜原料或成品';
+    search.setAttribute('aria-label', '搜索配方、原料或成品');
+    search.value = ui._craftRestore?.query || '';
+    topBar.append(filters, search);
     shell.appendChild(topBar);
-
-    if (!ui._selectedRecipeId || !ordered.some(r => r.id === ui._selectedRecipeId)) {
-      ui._selectedRecipeId = ordered[0]?.id || null;
-    }
+    const refresh = focusId => {
+      if (shell.isConnected === false) return;
+      // 只在本页交付或收藏刷新时保留搜索，图鉴与修行页直达配方不继承旧筛选。
+      ui._craftRestore = {query: search.value, focusId};
+      try { ui.renderModal(); } finally { delete ui._craftRestore; }
+    };
 
     const doCraft = (r, times) => {
       const qty = Math.max(1, Math.min(times, maxBatchOf(r)));
@@ -951,7 +955,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
         const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * outMult}`).join(' ');
         g.toast?.(`炼制完成 (×${qty})${critDouble ? '【百工双成暴击！】' : ''}：${outTxt}`, 'good');
         evaluateTutorial(g);
-        ui.renderModal();
+        refresh('v6Craft1');
       };
       if (g.multiplayer?.connected && !g.multiplayer.isHost) {
         const rpc = CoreRegistry.dispatchNetCommand(g, 'fusion:craft', { recipeId: r.id, qty, inputs: r.in }, { onAck: onRes });
@@ -966,12 +970,21 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
     const dock = document.createElement('div');
     dock.className = 'v6-tech-inspector-dock';
 
-    const renderDock = (rid) => {
-      const r = ordered.find(x => x.id === rid) || ordered[0];
-      if (!r) { dock.innerHTML = '<div class="v6-empty-hint">当前分类暂无配方</div>'; return; }
-      const locked = !g._devGodMode && r.reqTech && !g.hasTech?.(r.reqTech);
-      const reqName = r.reqTech ? (TECHS.find(t => t.id === r.reqTech)?.name || r.reqTech) : '';
-      const maxC = locked ? 0 : maxBatchOf(r);
+    stage.setAttribute('role', 'group');
+    stage.setAttribute('aria-label', '配方，方向键选择');
+    dock.setAttribute('aria-live', 'polite');
+    const renderDock = rid => {
+      const r = byId.get(rid);
+      if (!r) {
+        const hint = search.value.trim() ? '没有匹配的配方' : mode === 'favorites' ? '暂无收藏，在配方详情中收藏常用配方' :
+          mode === 'ready' ? '暂时没有能做的配方，检查材料与存放空间' : '当前分类暂无配方';
+        dock.innerHTML = '<div class="v6-empty-hint">' + hint + '</div><button type="button" class="btn-secondary btn-sm">查看全部</button>';
+        dock.querySelector('button').addEventListener('click', () => activate('all'));
+        return;
+      }
+      const locked = lockedByTech(r);
+      const reqName = locked ? techName(r) : '';
+      const maxC = batch(r);
       const firstOut = Object.keys(r.out)[0];
       const u = pxUrl(g, firstOut);
       const isFav = favSet.has(r.id);
@@ -985,7 +998,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           <div class="v6-dock-title-row">
             <b>${ui._esc(r.name)}</b>
             <span class="v6-dock-era-tag">产出：${ui._esc(outTxt)}</span>
-            <button type="button" class="btn-secondary btn-sm" id="v6RecFavBtn" style="padding:1px 7px;font-size:10.5px;">${isFav ? '已收藏' : '收藏置顶'}</button>
+            <button type="button" class="btn-secondary btn-sm" id="v6RecFavBtn" aria-pressed="${isFav}">${isFav ? '已收藏' : '收藏'}</button>
           </div>
           <div class="v6-dock-desc">${ui._esc(r.desc || ITEMS[firstOut]?.desc || '')}</div>
           <div class="v6-dock-unlock-strip">${costPillsHtml(ui, g, r.in, supply.available)}</div>
@@ -1001,49 +1014,114 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           </div>
         </div>
       `;
-      dock.querySelector('#v6RecFavBtn')?.addEventListener('click', () => { g.toggleFavoriteRecipe?.(r.id); ui.renderModal(); });
+      dock.querySelector('#v6RecFavBtn')?.addEventListener('click', () => { g.toggleFavoriteRecipe?.(r.id); refresh('v6RecFavBtn'); });
       dock.querySelector('#v6Craft1')?.addEventListener('click', () => doCraft(r, 1));
       dock.querySelector('#v6Craft5')?.addEventListener('click', () => doCraft(r, 5));
       dock.querySelector('#v6CraftAll')?.addEventListener('click', () => doCraft(r, maxC));
     };
 
     const orbEls = new Map();
+    let visible = [];
+    const select = (rid, focus = false) => {
+      const prior = orbEls.get(ui._selectedRecipeId);
+      const node = orbEls.get(rid);
+      if (prior && prior !== node) {
+        prior.classList.remove('selected');
+        prior.setAttribute('aria-pressed', 'false');
+        prior.tabIndex = -1;
+      }
+      ui._selectedRecipeId = rid || null;
+      if (node) {
+        node.classList.add('selected');
+        node.setAttribute('aria-pressed', 'true');
+        node.tabIndex = 0;
+      }
+      renderDock(rid);
+      if (!node) return;
+      if (focus) node.focus({preventScroll:true});
+      // 仅滚动配方列表，不能带动整个弹窗或已选配方的操作栏。
+      const top = node.offsetTop - 6, bottom = node.offsetTop + node.offsetHeight + 6;
+      if (top < stage.scrollTop) stage.scrollTop = Math.max(0, top);
+      else if (bottom > stage.scrollTop + stage.clientHeight) stage.scrollTop = bottom - stage.clientHeight;
+    };
     for (const r of ordered) {
-      const locked = !g._devGodMode && r.reqTech && !g.hasTech?.(r.reqTech);
-      const maxC = locked ? 0 : maxBatchOf(r);
-      const firstOut = Object.keys(r.out)[0];
-      const u = pxUrl(g, firstOut);
-      const isFav = favSet.has(r.id);
-      const node = document.createElement('div');
-      node.className = `v6-vault-orb ${locked ? 'locked' : maxC > 0 ? 'ready' : 'available'} ${ui._selectedRecipeId === r.id ? 'selected' : ''}`;
+      const locked = lockedByTech(r), maxC = batch(r);
+      const u = pxUrl(g, Object.keys(r.out)[0]);
+      const node = document.createElement('button');
+      node.type = 'button';
+      node.dataset.recipe = r.id;
+      node.tabIndex = -1;
+      node.className = 'v6-vault-orb ' + (locked ? 'locked' : maxC > 0 ? 'ready' : 'available');
+      const status = locked ? '需要' + techName(r) : maxC > 0 ? '能做 ' + maxC + ' 次' : recipeReason(supply.plan(r, 1).reason);
+      const name = (favSet.has(r.id) ? '已收藏 ' : '') + r.name + ' · ' + status;
+      node.title = name;
+      node.setAttribute('aria-label', name);
+      node.setAttribute('aria-pressed', 'false');
       node.innerHTML = `
-        <div class="v6-star-medallion">
-          <div class="v6-star-ring"></div>
+        <span class="v6-star-medallion">
           ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : '<span class="v6-star-glyph">炼</span>'}
           <span class="v6-star-cost-badge">${locked ? '锁' : maxC > 0 ? `×${maxC}` : '缺'}</span>
-        </div>
-        <div class="v6-star-label">${isFav ? '◆ ' : ''}${ui._esc(r.name)}</div>
-        <div class="v6-star-mini-unlocks">
-          ${Object.keys(r.in || {}).slice(0, 3).map(k => {
-            const mu = pxUrl(g, k);
-            return mu ? `<img src="${mu}" alt="" draggable="false" />` : '';
-          }).join('')}
-        </div>
+        </span>
+        <span class="v6-star-label">${favSet.has(r.id) ? '◆ ' : ''}${ui._esc(r.name)}</span>
       `;
-      node.addEventListener('mouseenter', () => renderDock(r.id));
-      node.addEventListener('click', () => {
-        const again = ui._selectedRecipeId === r.id;
-        ui._selectedRecipeId = r.id;
-        for (const [id, el] of orbEls.entries()) el.classList.toggle('selected', id === r.id);
-        renderDock(r.id);
-        if (again && maxC >= 1) doCraft(r, 1);
-      });
+      // 浏览与消耗材料严格分离。移动鼠标及再次点击图标均不会改用另一张配方或开炉。
+      node.addEventListener('click', () => select(r.id));
       orbEls.set(r.id, node);
       stage.appendChild(node);
     }
+    const activate = (key, reset = true) => {
+      if (reset) search.value = '';
+      mode = key;
+      ui.recipeFavOnly = mode === 'favorites';
+      ui.craftRecipeFilter = ui.recipeFavOnly ? 'all' : mode;
+      for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.filter === mode));
+      const words = search.value.toLowerCase().trim().split(/\s+/);
+      visible = [];
+      for (const r of ordered) {
+        const match = mode === 'all' || (mode === 'ready' ? batch(r) > 0 :
+          mode === 'favorites' ? favSet.has(r.id) : getRecipeCategory(r) === mode);
+        const node = orbEls.get(r.id);
+        node.hidden = !match || !words.every(word => indexed.get(r.id).includes(word));
+        if (!node.hidden) visible.push(node);
+      }
+      stage.scrollTop = 0;
+      const selected = orbEls.get(ui._selectedRecipeId);
+      select(selected && !selected.hidden ? ui._selectedRecipeId : visible[0]?.dataset.recipe);
+    };
+    for (const [key, label, n] of titles) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.filter = key;
+      button.textContent = n == null ? label : label + ' ' + n;
+      button.addEventListener('click', () => activate(key));
+      filters.appendChild(button);
+    }
+    search.addEventListener('input', () => activate(mode, false));
+    search.addEventListener('keydown', e => {
+      if (e.isComposing || !visible.length || !['Enter','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(ui._selectedRecipeId, true);
+    });
+    stage.addEventListener('keydown', e => {
+      if (e.altKey || e.metaKey || e.ctrlKey || !visible.length) return;
+      const i = visible.indexOf(e.target);
+      if (i < 0) return;
+      const row = visible.findIndex(node => node.offsetTop !== visible[0].offsetTop);
+      const cols = row > 0 ? row : visible.length;
+      const next = {Home:0, End:visible.length - 1, ArrowLeft:i - 1, ArrowRight:i + 1, ArrowUp:i - cols, ArrowDown:i + cols}[e.key];
+      if (!Number.isInteger(next)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(visible[Math.max(0, Math.min(next, visible.length - 1))].dataset.recipe, true);
+    });
     shell.append(stage, dock);
-    renderDock(ui._selectedRecipeId);
     bodyEl.appendChild(shell);
+    activate(mode, false);
+    if (ui._craftRestore?.focusId) {
+      const control = dock.querySelector('#' + ui._craftRestore.focusId);
+      (control && !control.disabled ? control : orbEls.get(ui._selectedRecipeId))?.focus({preventScroll:true});
+    }
     return;
   }
 
@@ -1268,27 +1346,6 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
   dock.className = 'v6-tech-inspector-dock';
 
   const useOne = (id, def) => {
-    const isDish = Object.prototype.hasOwnProperty.call(PASTORAL_DISH_BUFFS, id);
-    if (isDish) {
-      const onDish = (res) => {
-        if (res?.ok) {
-          const bd = res.buff || PASTORAL_DISH_BUFFS[id];
-          g.audio?.play?.('harvest');
-          g.toast?.(`享用【${def.name}】，获得增益【${bd?.name || '仙膳祝福'}】！`, 'good');
-          ui.updateHud();
-        } else {
-          g.toast?.('当前无法享用该仙膳', 'warn');
-        }
-        ui.renderModal();
-      };
-      if (g.multiplayer?.connected && !g.multiplayer.isHost) {
-        const rpc = CoreRegistry.dispatchNetCommand(g, 'artisan:consume_dish', { itemId: id, x: g.player?.x ?? 0, y: g.player?.y ?? 0, layer: g.activeLayer || 'surface' }, { onAck: onDish });
-        if (!rpc?.ok) onDish(rpc);
-        return;
-      }
-      onDish(ArtisanMachines.consumePastoralDish(g, id));
-      return;
-    }
     g.useConsumable(id);
     if (def.cat === 'boss' || id === 'sky_lantern') ui.closeModal(); else ui.renderModal();
   };
@@ -1299,12 +1356,14 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
     const [id, def] = pair;
     const qty = Math.floor(g.inv?.[id] || 0);
     const u = pxUrl(g, id);
+    const medicine = medicineReadout(g,id);
+    const offsite = accessibleUnits(g,id)<1;
     const effs = [];
     if (def.hp) effs.push(`气血+${def.hp}`);
     if (def.hunger) effs.push(`饱食+${def.hunger}`);
     if (def.sanity) effs.push(`道心+${def.sanity}`);
     if (def.qi) effs.push(`灵气+${def.qi}`);
-    if (def.cult) effs.push(`修为+${def.cult}`);
+    if (def.cult && !medicine) effs.push(`修为+${def.cult}`);
     if (def.moodAll) effs.push(`全宗心情+${def.moodAll}`);
     if (def.cureBleed) effs.push('止血');
     if (def.cureInfect) effs.push('根治尸毒');
@@ -1314,11 +1373,11 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       <div class="v6-dock-emblem avail">${u ? `<img src="${u}" alt="" draggable="false" />` : '<span>丹</span>'}</div>
       <div class="v6-dock-main">
         <div class="v6-dock-title-row"><b>${ui._esc(def.name)}</b><span class="v6-dock-era-tag">库存 ×${qty}</span></div>
-        <div class="v6-dock-desc">${ui._esc(effs.join(' · ') || def.desc || '奇珍丹药')}</div>
+        <div class="v6-dock-desc">${ui._esc(medicine?.description || effs.join(' · ') || def.desc || '奇珍丹药')}</div>
       </div>
       <div class="v6-dock-action">
-        <button type="button" class="${def.cat === 'boss' ? 'btn-danger' : 'btn-primary btn-gold'} btn-sm" id="v6BagUseBtn">
-          ${def.cat === 'boss' ? '祭出召唤首领' : PASTORAL_DISH_BUFFS[id] ? '享用仙膳' : '立即服用 / 使用'}
+        <button type="button" class="${def.cat === 'boss' ? 'btn-danger' : 'btn-primary btn-gold'} btn-sm" id="v6BagUseBtn" ${offsite || medicine?.blocked ? 'disabled' : ''}>
+          ${offsite ? '请先装袋' : medicine ? medicine.status : def.cat === 'boss' ? '祭出召唤首领' : PASTORAL_DISH_BUFFS[id] ? '享用仙膳' : '立即服用 / 使用'}
         </button>
       </div>
     `;

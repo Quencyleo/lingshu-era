@@ -12,17 +12,35 @@ function scrollPool(typeId) {
   return typeId === 'boss_bronze' ? SCROLL_POOLS.bronze : SCROLL_POOLS.ordinary;
 }
 
+// 亲战的固定石数和低道心条件供结算、图鉴共用。分身只延续险情。
+export function shadowEssence(enemy, def) {
+  if (!enemy || enemy.isSplitChild || enemy._isWonderTrialGuardian) return null;
+  const shadow = enemy.typeId === 'shadow_fiend' || enemy.typeId === 'shadow_splitter';
+  const boss = !!(enemy.isBoss ?? def?.isBoss);
+  if (!shadow && !boss && !enemy.isElite && !(Number(enemy.maxHp ?? def?.hp) >= 140)) return null;
+  return {
+    shadow, stoneBonus: shadow ? 2 : 1, sanityGain: shadow ? 18 : 12, cultBonus: shadow ? 35 : 22,
+    threshold: 45, rareId: boss ? 'realm_core' : 'void_crystal', chancePct: boss ? 65 : 28,
+  };
+}
+
 export function victoryRewards(enemy, def, opts = {}) {
   const fixed = [], draw = [];
   const mult = Math.max(1, Number(opts.lootMult) || 1);
   const boss = enemy.isBoss ?? def?.isBoss;
   const guardian = !!enemy.isGuardian;
   const direct = [];
-  if (enemy._isWonderTrialGuardian) return { fixed, draw, direct, dao: 0, bounty: 0 };
+  if (enemy._isWonderTrialGuardian || enemy.isSplitChild) return { fixed, draw, direct, dao: 0, bounty: 0 };
+  const essence = opts.personal === false ? null : shadowEssence(enemy, def);
   const bonus=boss ? invitationLoot(enemy) : null;
   for (const [itemId, count] of def?.loot || []) {
     if (guardian) direct.push([itemId, count]);
     else fixed.push([itemId, Math.max(1, Math.round(count * mult)) + (itemId===bonus?.core ? bonus.qty : 0)]);
+  }
+  if (essence?.shadow) {
+    const stones = fixed.find(([id]) => id === 'spirit_stone');
+    if (stones) stones[1] += essence.stoneBonus;
+    else fixed.push(['spirit_stone', essence.stoneBonus]);
   }
   if (boss) {
     fixed.push(['void_pearl', 1]);
@@ -30,7 +48,7 @@ export function victoryRewards(enemy, def, opts = {}) {
   }
   const bounty = Math.max(0, Math.round((enemy.bonusCredits || 0) * mult));
   if (bounty) fixed.push(['credits', bounty]);
-  return { fixed, draw, dao: boss ? 1 : 0, bounty, direct };
+  return { fixed, draw, dao: boss ? 1 : 0, bounty, direct, essence };
 }
 
 export function rollVictoryRewards(table, rng = Math.random) {

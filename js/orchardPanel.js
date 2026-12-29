@@ -3,7 +3,7 @@ import { cropBaseline } from './farming.js';
 import { ARTISAN_MACHINE_RULES, BUILDINGS, CROPS, ITEMS, TILE_SIZE } from './config.js';
 import { dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { storedUnits, storageRoom } from './coreOverhaul.js';
-import { getArtisanMachineStatus } from './artisanMachines.js';
+import { getArtisanMachineStatus, artisanSeconds, caskChoice } from './artisanMachines.js';
 import * as Works from './orchardWorks.js';
 import * as Freight from './workshopFreight.js';
 import { held } from './workshopHands.js';
@@ -35,8 +35,9 @@ function finish(g,x,y,r) {
   } else if (r.outputId) {
     g.audio?.play?.('plant');
     g.triggerPlayerAction?.('plant',wx,wy);
-    g.spawnFloat?.(wx,wy-14,name(r.outputId)+' · '+r.duration+'秒','#80e9de');
-    g.toast?.('已开始加工'+name(r.outputId)+'，约 '+r.duration+' 秒','good');
+    const seconds=r.seconds??r.duration;
+    g.spawnFloat?.(wx,wy-14,name(r.outputId)+' · '+seconds+'秒','#80e9de');
+    g.toast?.('已开始加工'+name(r.outputId)+'，约 '+seconds+' 秒','good');
   } else {
     g.toast?.(r.stopped?'不再续单，剩余成品请手动取出':r.bin?'已派机运单 · 成品送到筐内入仓':'排单已记下，接仓后自动补货','good');
   }
@@ -47,7 +48,11 @@ function finish(g,x,y,r) {
 }
 export function request(g,t,cmd,args={},after) {
   const {x,y}=t;
+  const view=g.ui?._orchard;
   const onAck=r=>{
+    // 单人模式打开工位会暂停。成功投料后收起自己的工位，不能误关别处新开的面板。
+    if (r?.ok && (cmd==='artisan:load'||cmd==='artisan:seal') && view && g.ui?._orchard===view &&
+        g.ui.currentModal==='orchard' && view.x===x && view.y===y) g.ui.closeModal?.();
     const result=finish(g,x,y,r);
     after?.(result);
     return result;
@@ -95,6 +100,12 @@ const style=`
 .ow-pane img.ow-machine{width:78px;height:78px}
 .ow-pane img.ow-item{width:56px;height:56px}
 .ow-pane .ow-hero{display:flex;align-items:center;gap:14px;padding:10px 14px;background:linear-gradient(120deg,#203b40,#112638);border-bottom:1px solid var(--line)}
+.ow-pane .ow-flow.ow-chain{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;gap:3px;padding:8px 4px}
+.ow-pane .ow-chain .ow-time{white-space:normal;max-width:52px;text-align:center;color:#a6d6bf}
+.ow-pane .ow-chain .ow-good{min-width:0;font-size:12px}
+.ow-pane .ow-chain .ow-item{width:42px;height:42px}
+.ow-pane .ow-hero .ow-seal{border-color:#79bb9d;color:#b3edc7}
+@media(max-width:740px){.ow-pane .ow-hero{flex-wrap:wrap}.ow-pane .ow-hero .ow-copy{flex:1 0 60%}}
 .ow-pane .ow-copy{min-width:0;flex:1}
 .ow-pane .ow-meter{height:6px;background:#081820;margin:6px 0 4px;overflow:hidden}
 .ow-pane .ow-meter i{display:block;background:linear-gradient(90deg,#499e93,#aaeec9);height:100%}
@@ -229,10 +240,20 @@ function showRecipe(g,ui,stage,controls,t,state,active) {
   const src=el(flow,'div','ow-good');
   pic(g,src,item,'ow-item');
   el(src,'b','',name(item)+' ×1');
-  el(flow,'small','ow-time',recipe.duration+' 秒');
+  const secs=artisanSeconds(g.worlds.surface,id,t.x,t.y,recipe.duration);
+  el(flow,'small','ow-time',secs+' 秒');
   const dest=el(flow,'div','ow-good');
   pic(g,dest,output,'ow-item');
   el(dest,'b','',name(output)+' ×'+recipe.outputCount);
+  const age=Works.resolveArtisanRecipe(id,output);
+  if (age?.outputId==='artisan_aged_wine' && id==='artisan_keg') {
+    el(flow,'small','ow-time','再封坛 '+artisanSeconds(g.worlds.surface,id,t.x,t.y,age.duration)+' 秒');
+    const aged=el(flow,'div','ow-good');
+    pic(g,aged,age.outputId,'ow-item');
+    el(aged,'b','',name(age.outputId));
+    aged.title=ITEMS[age.outputId].desc;
+    flow.classList.add('ow-chain');
+  }
   const flowering=!recipe.flower || Works.blossoms(g.worlds.surface,t).has(recipe.flower);
   if (recipe.flower) {
     const box=el(controls,'div','ow-bees');
@@ -297,13 +318,18 @@ export function renderOrchard(ui,body) {
   meter.setAttribute('aria-label','加工进度');
   meter.setAttribute('aria-valuenow',String(percent));
   const route=plan ? (plan.input?name(plan.input)+' · ':'')+'补至 '+plan.target+' · '+Works.orderStatus(g,t,nodes) : rule.passive?'自行运转':'手工作业';
-  el(header,'small','',route);
+  el(header,'small','',status.rate>1 ? '曲香酒坊 · 酿造与陈化 +25% · '+route : route);
   if (job) {
     pic(g,hero,job.outputId);
     const can=Works.canClaim(g,t,g.multiplayer?.playerId,!host);
     if (job.ready && plan?.bin) el(hero,'small','ow-green','成品待送 · 停续单可手取');
     else if (job.ready && can) {
       const args={expect:job.outputId};
+      const next=caskChoice(g,t,g.multiplayer?.playerId,!host);
+      if (next) {
+        const cask=button(hero,'btn-secondary ow-seal','封坛 '+next.seconds+' 秒',()=>request(g,t,'artisan:seal',args));
+        cask.title='保留这份'+name(next.inputId)+'继续陈化，不占行囊。出坛后可饮用，抵挡一次致命战击。';
+      }
       button(hero,'btn-primary btn-gold',line?.toStore?'成品入仓':'收进行囊',()=>request(g,t,'artisan:collect',args));
       if (linked && host && !line?.toStore) button(hero,'btn-secondary','收入仓库',()=>request(g,t,'artisan:collect',{...args,toStore:true}));
     } else el(hero,'small',can?'ow-green':'ow-warn',can? status.outputName+' · '+Math.ceil(status.remainingSec)+' 秒':messages.reserved);

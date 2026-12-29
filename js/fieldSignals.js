@@ -157,6 +157,12 @@ export function mountFieldHud(ui) {
   const clock = document.getElementById('clockPlaque');
   if (!left || !dock || !clock || ui.fieldPortrait) return;
   left.prepend(dock);
+  const meals = document.createElement('div');
+  meals.className = 'field-meals';
+  meals.hidden = true;
+  meals.setAttribute('aria-label','应急干粮');
+  dock.after(meals);
+  ui.fieldMeals = meals;
   dock.classList.add('field-vitals');
   const face = document.createElement('button');
   face.type = 'button';
@@ -188,10 +194,54 @@ export function mountFieldHud(ui) {
   ui.fieldDial = sky;
 }
 
+// 从落点和存档恢复时也显示，不依赖“刚好穿过 25”这个时刻。
+function refreshRations(ui) {
+  const g=ui.game, el=ui.fieldMeals;
+  if (!el) return;
+  const rows=g.fieldMeals?.();
+  if (!rows) {
+    if (!el.hidden) el.hidden=true;
+    return;
+  }
+  el.hidden=false;
+  const starving=g.player.hunger<=0;
+  const key=[starving,...rows.map(r=>r.id+'/'+r.qty+'/'+r.gain)].join('|');
+  if (el.dataset.meals===key) return;
+  el.dataset.meals=key;
+  el.classList.toggle('starving',starving);
+  const alert=document.createElement('strong');
+  alert.textContent=starving?'挨饿掉血':'腹饥';
+  el.replaceChildren(alert);
+  for (const {id,qty,gain} of rows) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.meal=id;
+    const img=document.createElement('img');
+    img.alt='';
+    img.src=g.sprites.getItemDataUrl(id);
+    img.draggable=false;
+    const name={ration:'罐头',spirit_meal:'仙膳',rice:'灵稻'}[id];
+    button.title='吃一份'+name+' · 饱食 +'+gain+' · 可用 '+qty;
+    button.setAttribute('aria-label',button.title);
+    button.append(img,'+'+gain);
+    // 闭包固定一份食物。仓库变动时不得悄悄换成另一道菜。
+    button.addEventListener('click',()=>g.eatFieldMeal(id));
+    el.append(button);
+  }
+  if (!rows.length) {
+    const open=document.createElement('button');
+    open.type='button';
+    open.textContent='查行囊与仓库';
+    open.addEventListener('click',()=>ui.openModal('inventory','grid'));
+    el.append(open);
+  }
+}
+
 export function refreshFieldHud(ui, realm, atPeak) {
   const img = ui.fieldPortrait;
   if (!img) return;
   const g = ui.game, p = g.player;
+  refreshRations(ui);
   const sky = ui.fieldDial;
   const key = skyKey(g);
   if (sky.dataset.phase !== key) {

@@ -5,8 +5,9 @@ public sealed partial class Valley
     public int[] Find(Block b) => Enumerable.Range(0, Tiles.Length).Where(i => Tiles[i].B == b).ToArray();
     public bool Wet(int i)
     {
-        for (int x = Math.Max(0, i % W - 2); x <= Math.Min(W - 1, i % W + 2); x++)
-            for (int y = Math.Max(0, i / W - 2); y <= Math.Min(H - 1, i / W + 2); y++)
+        int reach = WaterReach;
+        for (int x = Math.Max(0, i % W - reach); x <= Math.Min(W - 1, i % W + reach); x++)
+            for (int y = Math.Max(0, i / W - reach); y <= Math.Min(H - 1, i / W + reach); y++)
                 if (Tiles[Pos(x, y)].T == Terrain.Water) return true;
         return false;
     }
@@ -28,7 +29,7 @@ public sealed partial class Valley
             if (c.B == Block.Farm && !Covered[i] && c.Count == 0)
             {
                 c.Work += People.Any(p => p.Id == 1 && p.Able) ? 3 : 2;
-                if (c.Work >= 480) { c.Work = 0; c.Count = 3 + (Ground == Biome.Plain ? 2 : 0) + (Wet(i) ? 3 : 0); Effect(i, "成熟"); }
+                if (c.Work >= 480) { c.Work = 0; c.Count = 3 + (Ground == Biome.Plain ? 2 : 0) + (Wet(i) ? 3 + WaterBonus : 0); Effect(i, "成熟"); }
             }
             if (c.B == Block.Altar && (c.Work += Rate[i]) >= 640) { c.Work = 0; Pack[3]++; Effect(i, "灵石 +1"); }
         }
@@ -144,17 +145,21 @@ public sealed partial class Valley
             if (Pass(t)) { p.Target = t; p.Task = p.Id == 0 ? "巡守" : "闲步"; }
         }
     }
-    bool Walk(Person p, int i, int range)
+    bool Walk(Person p, int i, int range, Func<int, bool>? route = null)
     {
         if (Dist(p.At, i) <= range) return true;
         if (p.Step > 0) return false;
-        int next = grid.Next(p.At, i, Pass, range);
+        int next = grid.Next(p.At, i, route ?? Pass, range);
         if (next < 0) { Idle(p); return false; }
         p.Dir = next > p.At ? (next - p.At == 1 ? 1 : 0) : (p.At - next == 1 ? 3 : 2);
         p.Prev = p.At; p.At = next; p.Step = 4; return false;
     }
     void PersonTick(Person p)
     {
+        if (p.Vigor > 0) p.Vigor--;
+        if (p.CutWait > 0) p.CutWait--;
+        if (p.WardWait > 0) p.WardWait--;
+        if (p.Parry > 0) p.Parry--;
         if (p.Step > 0) p.Step--; if (p.Cool > 0) p.Cool--;
         if (p.Trip > 0)
         {

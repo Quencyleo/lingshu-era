@@ -2,7 +2,7 @@
 import { ITEMS, TILE_SIZE } from './config.js';
 import { getCharacterPortraitDataUrl } from './characterAppearance.js';
 import {
-  TOWN_STALLS, townLedger, servicePayload, submitService, preview, slotOf, carried, reasonLabel,
+  TOWN_STALLS, townLedger, townShopSign, servicePayload, submitService, preview, slotOf, carried, reasonLabel,
 } from './townFavors.js';
 
 const itemName = id => ITEMS[id]?.name || '货物';
@@ -74,6 +74,11 @@ const style = `
 .tfp .tf-green,.tfp .tf-hero strong{color:var(--jade)}
 .tfp .tf-hero button{padding:6px 10px;color:var(--gold);border-bottom:1px solid var(--rule)}
 .tfp .tf-hero button:hover{background:#0e1726}
+.tfp .tf-hero .tf-route{display:flex;align-items:center;gap:6px;min-height:48px;color:var(--gold);font-size:13px}
+.tfp .tf-sign{position:relative;flex:none;width:36px;height:48px;display:inline-block}
+.tfp .tf-sign img:first-child{width:36px;height:48px}
+.tfp .tf-sign img+img{position:absolute;left:6px;top:10px;width:24px;height:24px}
+.tfp .tf-sold img+img{opacity:.45}
 .tfp .tf-catalog{display:flex;flex-direction:column;background:linear-gradient(135deg,#0b1926,#121d2d);padding:0 18px}
 .tfp .tf-row{display:grid;grid-template-columns:minmax(128px,1fr) minmax(242px,2.4fr) minmax(152px,1fr);gap:13px;align-items:center;padding:11px 0;border-bottom:1px solid var(--rule)}
 .tfp .tf-ware img{width:64px;height:64px;filter:drop-shadow(0 5px 3px #0006)}
@@ -123,6 +128,18 @@ function image(parent,url,portrait=false) {
   img.src=url;
 }
 const face=n=>getCharacterPortraitDataUrl(n,{dir:'south'});
+function hangingSign(g,parent,n,row,pxUrl) {
+  const sign=townShopSign(g,n,row);
+  if (!sign) return;
+  const offer=pxUrl(g,sign.offer.item), frame=g.sprites?.getItemDataUrl?.(sign.frame);
+  if (!frame || !offer) return image(parent,offer);
+  const badge=el(parent,'span','tf-sign tf-'+sign.state);
+  badge.setAttribute('role','img');
+  badge.title=itemLabel(sign.offer)+' · '+sign.status;
+  badge.setAttribute('aria-label',badge.title);
+  image(badge,frame);
+  image(badge,offer);
+}
 function link(g,bar,n,row,pxUrl) {
   const i=slotOf(n), shop=TOWN_STALLS[n.townId][i];
   const btn=el(bar,'button','tf-link');
@@ -133,7 +150,7 @@ function link(g,bar,n,row,pxUrl) {
   el(copy,'small',active && row.ready?'tf-green':'',state(g,row,shop,i)+' · 指路');
   btn.title='查看'+shop.place+'的所在位置';
   btn.addEventListener('click',()=>route(g,n));
-  image(btn,pxUrl(g,(active ? shop.joint : shop.quick).item));
+  hangingSign(g,btn,n,row,pxUrl);
 }
 export function appendTownSummary(ui,body,npc,pxUrl) {
   const g=ui.game,id=npc.townId, row=townLedger(g,id);
@@ -210,7 +227,12 @@ export function renderTrade(ui,body,npc,pxUrl) {
     row.familiar ? '两户都认得你了。取走合做成品，就能请城主引荐行家。' :
       '两户各做一次买卖，就能合做。取货后招募八五折，另有行家入宗。');
   el(title,'strong','',row.familiar?'两户熟客':row.sold[i]?'本户相识':'初来此户');
-  if (npc.counter) el(hero,'button','','查看摊位').addEventListener('click',()=>route(g,npc));
+  if (npc.counter) {
+    const dest=el(hero,'button','tf-route');
+    hangingSign(g,dest,npc,row,pxUrl);
+    el(dest,'span','','查看摊位');
+    dest.addEventListener('click',()=>route(g,npc));
+  }
   const catalog=el(shell,'div','tf-catalog');
   goodsRow(g,catalog,npc,shop,row,true,pxUrl);
   goodsRow(g,catalog,npc,shop,row,false,pxUrl);

@@ -6,6 +6,7 @@
 //   4. 严格自发光预算：全文件仅 spirit_lamp、wonder_taiji、wonder_stargate 三座建筑启用稀疏 MAT.EMISSIVE
 
 import { registerTramArt } from './tramArt.js';
+import { registerRoomArt } from './roofArt.js';
 import { box as joinery, stroke as brush, face as panel, gem as inlay } from './pixelCraft.js';
 import { registerCourtyardArt } from './courtyardArt.js';
 import { PALETTES, MAT, ramp, makeHdSprite } from './pixelKernel.js';
@@ -238,6 +239,7 @@ export function registerHdBuildingsSect(bank) {
   if (!bank || !bank.buildings || typeof document === 'undefined') return;
   const B = bank.buildings;
   registerScholarsCourt(B);
+  registerRoomArt(bank);
 
   // 清理旧版 1x 子帧残留，确保 getBuildingSprite(id, frame) 直通新版 2x Hi-Bit 资产
   delete B.spirit_lamp_0;

@@ -513,7 +513,7 @@ export const PASTORAL_ITEMS = {
   },
   artisan_coffee: {
     name: '现磨咖啡', icon: '饮', uiIcon: 'food', cat: 'food', artisan: true, price: 66, sanity: 38, qi: 55, hunger: 24, buffId: 'artisan_coffee',
-    desc: '烘香的玉米和榛子磨成的谷物咖啡。喝下后移速提高 22%，持续 150 秒。',
+    desc: '烘香的玉米和榛子磨成的谷物咖啡。喝下后移速提高 22%，攻速提高 8%，持续 150 秒。',
   },
   artisan_aged_wine: {
     name: '百岁窖藏仙酿', icon: '酿', uiIcon: 'food', cat: 'food', artisan: true, price: 240, hunger: 30, hp: 60, sanity: 95, qi: 130, cult: 135,
@@ -1269,7 +1269,7 @@ export const PASTORAL_DISH_BUFFS = Object.freeze({
   },
   artisan_coffee: {
     id: 'artisan_coffee', name: '咖啡提神', durationSec: 150,
-    speedMult: 1.22,
+    speedMult: 1.22, atkSpeedMult: 1.08,
   },
   artisan_green_tea: {
     id: 'artisan_green_tea', name: '清茗聚灵', durationSec: 150,

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><AssemblyName>LingShu</AssemblyName><ApplicationIcon>../../assets/app.ico</ApplicationIcon><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode></PropertyGroup>
 <ItemGroup><EmbeddedResource Include="../../assets/*.png"><LogicalName>art/%(Filename).png</LogicalName></EmbeddedResource></ItemGroup>
+<ItemGroup><Content Include="../../上手说明.txt" Link="上手说明.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" /></ItemGroup>
 <ItemGroup><ProjectReference Include="../../src/LingShu.Game/LingShu.Game.csproj" /></ItemGroup>
 </Project>

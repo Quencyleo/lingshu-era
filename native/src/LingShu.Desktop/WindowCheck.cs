@@ -6,6 +6,58 @@ static class WindowCheck
 {
     public static void Run(string folder)
     {
+        CheckSession(folder);
+        var home = Valley.Read(File.ReadAllText(Session.Slot(0)));
+        var port = Valley.Read(File.ReadAllText(Session.Slot(0) + ".bak"));
+        if (home.Away || !port.Away || home.Voyages != 1 || home.Site != port.Origin || port.Unloaded != 1)
+            throw new Exception("window exit overwrote the last distinct backup");
+        File.AppendAllLines(Path.Combine(folder, "window-check.txt"), ["PASS closed window keeps both home and last harbor saves"]);
+        ArchiveSafety(folder, home, port);
+    }
+    static void ArchiveSafety(string folder, Valley home, Valley port)
+    {
+        Session.Root = Path.Combine(Session.Root, "archive-check");
+        string automatic = Session.Slot(0), manual = Session.Slot(1), log = Path.Combine(folder, "window-check.txt");
+        home.SaveTo(automatic);
+        string original = File.ReadAllText(automatic);
+        File.WriteAllText(manual, "{"); File.WriteAllText(manual + ".bak", "[");
+        using (var session = new Session(null))
+        using (var win = new Window(session) { Opacity = 0, ShowInTaskbar = false })
+        using (var image = new Bitmap(win.Width, win.Height))
+        {
+            var rect = new Rectangle(Point.Empty, win.Size);
+            win.DrawToBitmap(image, rect);
+            int previous = session.Engine.View.Notice;
+            win.TestKey(Keys.F9);
+            if (!SpinWait.SpinUntil(() => session.Engine.View.Notice != previous, 2500)) throw new Exception("failed title load stalled");
+            win.DrawToBitmap(image, rect);
+            if (!win.AtTitle) throw new Exception("invalid save exposed an unsavable preview");
+            win.TestKey(Keys.F5);
+        }
+        if (File.ReadAllText(automatic) != original || File.ReadAllText(manual) != "{") throw new Exception("failed import replaced a save");
+        File.AppendAllLines(log, ["PASS malformed primary and backup return to title without saving the preview"]);
+        port.SaveTo(manual + ".bak");
+        using (var session = new Session(null))
+        {
+            session.Engine.Send(new(Op.Load, 1));
+            if (!SpinWait.SpinUntil(() => session.Engine.View.Away, 2500)) throw new Exception("backup not restored");
+            session.Engine.Send(new(Op.Speed, 0));
+        }
+        if (File.ReadAllText(automatic) != original || File.ReadAllText(manual) != "{") throw new Exception("inspecting a save changed another slot");
+        File.AppendAllLines(log, ["PASS inspect recovered manual save then close preserves automatic save byte for byte"]);
+        using (var session = new Session(null))
+        {
+            session.Engine.Send(new(Op.Load, 1));
+            session.Engine.Send(new(Op.GoHome));
+            session.Engine.Send(new(Op.Save, 1));
+        }
+        var last = Valley.Read(File.ReadAllText(manual));
+        if (last.Away || last.Voyages != 1 || !Valley.Read(File.ReadAllText(manual + ".bak")).Away)
+            throw new Exception("rapid close discarded queued F5 or replaced valid backup");
+        File.AppendAllLines(log, ["PASS queue load, return home and F5 immediately before exit with valid prior harbor backup"]);
+    }
+    static void CheckSession(string folder)
+    {
         Directory.CreateDirectory(folder);
         Session.Root = Path.Combine(Path.GetFullPath(folder), "session-" + DateTime.UtcNow.Ticks);
         using var session = new Session(null);
@@ -13,7 +65,8 @@ static class WindowCheck
         using var timer = new System.Windows.Forms.Timer() { Interval = 120 };
         var clock = Stopwatch.StartNew();
         var report = new List<string> { Session.Root };
-        int step = 0, selectedSite = -1;
+        int step = 0, selectedSite = -1, steppedTo = -1;
+        bool meeting = false, exchanged = false;
         Exception? failure = null;
         Application.ThreadException += (_, e) => { failure = e.Exception; win.Close(); };
         timer.Tick += (_, _) =>
@@ -59,6 +112,16 @@ static class WindowCheck
                     case 21: win.TestClick(356, 239, true); break;
                     case 22: if (!v.Covered[Pos(17, 11)]) return; win.TestKey(Keys.R); break;
                     case 23:
+                        if (steppedTo < 0)
+                        {
+                            var hero = v.People.Single(p => p.Id == 0);
+                            bool east = v.Pass(hero.At + 1); steppedTo = hero.At + (east ? 1 : -1);
+                            win.TestKey(Keys.H); win.TestKey(east ? Keys.Right : Keys.Left);
+                            return;
+                        }
+                        if (v.People.Single(p => p.Id == 0).At != steppedTo) return;
+                        if (v.Pack[5] != 1) throw new Exception("full-health drink was charged");
+                        report.Add("PASS real window arrow walks the hero, H saves the last bottle at full health");
                         report.Add("PASS real window R / skylight / auto-roof / R");
                         win.TestKey(Keys.Escape); break;
                     case 24: win.TestClick(618, 548); break;
@@ -82,11 +145,33 @@ static class WindowCheck
                         report.Add("PASS real window Earth pack / drag / plateau / Yangtze / globe click -> site " + v.Site);
                         win.TestKey(Keys.G); break;
                     case 31: win.TestClick(1000, 407); break;
-                    case 32: if (!v.Away) return; win.TestKey(Keys.D4); break;
+                    case 32:
+                        if (!v.Away) return;
+                        if (!meeting)
+                        {
+                            win.ClientSize = new Size(1024, 640);
+                            win.TestKey(Keys.T); meeting = true; return;
+                        }
+                        if (!exchanged)
+                        {
+                            if (v.Speed != 0) return;
+                            win.TestKey(Keys.D1); exchanged = true; return;
+                        }
+                        if (v.Bartered != 1) return;
+                        if (v.Pack[4] != 6 || v.Sales != 0 || v.Tiles[v.Find(Block.Store).Single()].Count < 8)
+                            throw new Exception("dock exchange did not reach the real ship");
+                        report.Add($"PASS real window {win.ClientSize} T pauses visit and 1 exchanges herbs for rice in the hold");
+                        win.TestKey(Keys.D4); break;
                     case 33: if (v.InBaskets == 0) return; win.TestClick(540, 561, true); break;
-                    case 34: if (v.Unloaded != 1) return; win.TestKey(Keys.G); break;
-                    case 35: win.TestClick(990, 563); break;
+                    case 34: if (v.Unloaded != 1) return; win.TestKey(Keys.E); break;
+                    case 35: if (v.WorkStage != 1 || v.InBaskets == 0) return; win.TestKey(Keys.E); break;
                     case 36:
+                        if (v.TideLevel == 0) return;
+                        if (v.TideLevel != 1 || v.WorkStage != 2 || v.Sales != 1) throw new Exception("canal state drift");
+                        report.Add("PASS real window E opens west lock and connects east canal with fresh onboard wine");
+                        win.TestKey(Keys.G); break;
+                    case 37: win.TestClick(990, 563); break;
+                    case 38:
                         if (v.Voyages != 1 || v.Away || v.Pace != 0) return;
                         if (v.Sales != 1 || v.Unloaded != 1 || v.Clock != 0) throw new Exception("voyage state drift");
                         var saved = Valley.Read(File.ReadAllText(Session.Slot(0)));
@@ -102,6 +187,6 @@ static class WindowCheck
         timer.Start(); Application.Run(win);
         File.WriteAllLines(Path.Combine(folder, "window-check.txt"), report);
         if (failure != null) throw failure;
-        if (step != 36) throw new Exception("Window exited prematurely");
+        if (step != 38) throw new Exception("Window exited prematurely");
     }
 }

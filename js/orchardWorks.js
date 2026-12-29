@@ -207,6 +207,8 @@ export function closeJob(g,t) {
 }
 export function canClaim(g,t,actorId='',remote=false) {
   const line=lineOf(g,t);
+  // 旧档酒桶可能缺少投料人。领取和续作都由房主处理，蜂箱等公共采收不受影响。
+  if (remote && t?.building?.id==='artisan_keg' && !line?.owner) return false;
   if (!line) return true;
   if (line.toStore || line.plan) return !remote;
   if (!line.owner || line.owner===(actorId||owner(g)) || (!remote && line.owner==='local')) return true;

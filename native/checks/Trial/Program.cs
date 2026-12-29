@@ -197,8 +197,17 @@ if (args.Length > 0)
     ((ISectMod)Activator.CreateInstance(assembly.GetType("Spring")!)!).Install(mods);
     v = New(); Run(v, 599); v.Advance(mods); Ok(v.Pack[4] == 5, "sample DLL receives dawn callback");
 }
+HarborChecks.Run(Ok);
+WatchChecks.Run(Ok);
 string file = Path.GetFullPath("qa/check-save.json"); Disk.Commit(file, "one"); Disk.Commit(file, "two");
 Ok(File.ReadAllText(file + ".bak") == "one" && File.ReadAllText(file) == "two", "atomic replace + backup");
+string recovery = Path.GetFullPath("qa/check-recovery.json");
+v = New(); v.SaveTo(recovery); string firstSave = v.Serialize();
+v.Advance(); v.SaveTo(recovery); v.Freeze().SaveTo(recovery);
+Ok(File.ReadAllText(recovery + ".bak") == firstSave, "unchanged close does not displace prior save");
+File.WriteAllText(recovery, "{");
+v = Read(File.ReadAllText(recovery + ".bak")); v.Advance(); v.SaveTo(recovery);
+Ok(File.ReadAllText(recovery + ".bak") == firstSave && Read(File.ReadAllText(recovery)).Tick == v.Tick, "corrupt primary never replaces valid backup");
 var sw = Stopwatch.StartNew(); int ticks = 0;
 for (int i = 0; i < 12; i++)
 {

@@ -512,7 +512,7 @@ const EXTRA_BEDROOM_LIGHT_IDS = new Set([
 ]);
 const EXTRA_WORKSHOP_IDS = new Set([
   'alchemy_stove', 'alchemy_hall', 'furnace', 'resonance_furnace', 'assembler',
-  'workbench', 'forge', 'smith_forge',
+  'workbench', 'forge', 'smith_forge', 'artisan_keg',
 ]);
 const EXTRA_STORAGE_IDS = new Set([
   'grand_warehouse', 'collector', 'warehouse', 'storage_chest', 'shelf', 'drone_hub',
@@ -887,12 +887,25 @@ export function recomputeMultiBlockStructures(world) {
         }
 
         let roomType = null;
+        let specialty = '';
+        let prodBonus = 0;
         let name = '';
         let bonusLabel = '';
         if (hasWorkshop) {
           roomType = 'workshop';
-          name = '天工工坊';
-          bonusLabel = '生产冶炼加速 +30%';
+          // Keep the old workshop type, door/flood test and all original stations.
+          // Specialties are derived only from finished furniture, never saved.
+          const alchemy = furnitureSet.has('alchemy_stove') || furnitureSet.has('alchemy_hall');
+          const industrial = ['assembler', 'furnace', 'resonance_furnace', 'workbench', 'forge', 'smith_forge']
+            .some(id => furnitureSet.has(id));
+          const brewing = furnitureSet.has('artisan_keg');
+          if (Number(alchemy) + Number(industrial) + Number(brewing) === 1) {
+            specialty = brewing ? 'cellar' : alchemy ? 'alchemy' : 'industry';
+          }
+          prodBonus = specialty === 'cellar' ? 0.25 : specialty || industrial ? 0.30 : 0;
+          name = ({ cellar: '曲香酒坊', alchemy: '炼丹房', industry: '工业车间' })[specialty] || '天工工坊';
+          bonusLabel = specialty === 'cellar' ? '酿造与陈化 +25%' :
+            specialty === 'alchemy' ? '丹药工单 +30%' : industrial ? '熔炼与装配 +30%' : '混用炉灶，分室可提速';
         } else if (hasRealBed) {
           roomType = 'bedroom';
           name = '弟子厢房';
@@ -909,6 +922,7 @@ export function recomputeMultiBlockStructures(world) {
         const roomObj = {
           id: `${roomType}_${flood.minX}_${flood.minY}_${flood.region.length}`,
           type: roomType,
+          specialty,
           name,
           bonusLabel,
           minX: flood.minX,
@@ -922,7 +936,7 @@ export function recomputeMultiBlockStructures(world) {
           area: flood.region.length,
           sheltered: true,
           restBonus: roomType === 'bedroom' ? 0.45 : 0,
-          prodBonus: roomType === 'workshop' ? 0.30 : 0,
+          prodBonus,
           tameBonus: 0,
           hasDoor: flood.reachableDoorCount > 0,
           reachableDoorCount: flood.reachableDoorCount,

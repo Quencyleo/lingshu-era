@@ -1,7 +1,8 @@
 // 战役界面只读当前城籍。战场输入统一经命令中心校验。
 import * as Campaign from './siegeCampaign.js';
 import * as Front from './siegeFront.js';
-import { TILE_SIZE } from './config.js';
+import { TILE_SIZE, ITEMS } from './config.js';
+import { accessibleUnits } from './coreOverhaul.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
 import * as Town from './cityStewardship.js';
 import * as Industry from './cityIndustry.js';
@@ -243,6 +244,38 @@ function goods(id,row) {
   return title + ' · 库存 ' + current + '/' + n * Town.storageDays(row) + others.join('') +
     (row.level === 2 ? ' · 自动送仓' : ' · 到城提货');
 }
+// 就地复产只看身上能交出的材料。星图的同一行在靠仓时计入仓货。
+export function projectStock(game,step) {
+  return Object.entries(Campaign.COSTS[step]||{}).map(([id,need])=>{
+    const have=accessibleUnits(game,id);
+    return {id,need,have,missing:Math.max(0,need-have),name:ITEMS[id]?.name||id};
+  });
+}
+function materials(game,step,onsite) {
+  const group=el('div','city-project-goods');
+  const stock=projectStock(game,step);
+  for (const {id,need,have,name,missing} of stock) {
+    const item=el('span',missing?'short':'');
+    const src=game.sprites?.getItemDataUrl?.(id);
+    if (src) {
+      const image=el('img','');
+      image.src=src;
+      image.alt=name;
+      item.appendChild(image);
+    } else item.textContent=name;
+    item.appendChild(el('b','',missing?have+'/'+need:'×'+need));
+    item.title=name+' · 可交 '+have+' / 需 '+need;
+    group.appendChild(item);
+  }
+  const short=stock.filter(r=>r.missing);
+  if (short.length) {
+    const gap=short.map(r=>r.name+' '+r.missing).join('、');
+    const advice=onsite?'随身缺 '+gap+'。回宗后可在星图调仓。':'缺 '+gap+'。靠近仓库可用仓货。';
+    group.appendChild(el('small','',advice));
+  }
+  return group;
+}
+
 function action(game, sw, row) {
   const div = el('div','siege-city-choices');
   const deliberate = (label, key, cls, title) => {
@@ -266,7 +299,29 @@ function action(game, sw, row) {
     deliberate('拆城取材','raze','btn-danger','拆毁城防，取铁 45、石 70、灵石 18、灵币 360。停征，重建需另付材料。');
   } else {
     const next = Campaign.development(row);
-    if (next) deliberate(labels[next], next, 'btn-primary', Campaign.costText(next));
+    if (next) {
+      const stock=projectStock(game,next);
+      if (stock.some(s=>s.missing)) {
+        const back=el('button','btn-sm btn-secondary','回宗看用料');
+        back.type='button';
+        back.title='离城回到出征点，打开此城星图。未搜的金库仍会保留。';
+        back.onclick=()=>{
+          if (game.activeLayer!=='siege' || game.worlds.siege!==sw || !sw.victoryClaimed ||
+              Campaign.development(row)!==next) return;
+          if (game.resolveSiegePostVictoryChoice('extract') && game.activeLayer==='surface') {
+            game.ui?.openModal?.('worldmap',null,{bypassLock:true});
+            // 小窗星图的材料和按钮在地图下方。仅回宗查料时把这一栏带入视野。
+            globalThis.requestAnimationFrame?.(()=>{
+              if (game.ui?.currentModal==='worldmap' && game.ui._astrolabeSelection?.id===sw.operation.id) {
+                document.querySelector('#modalBody .ls-astro-dock')?.scrollIntoView?.({block:'nearest'});
+              }
+            });
+          }
+        };
+        div.appendChild(back);
+        div.appendChild(el('span','siege-city-cost',labels[next]));
+      } else deliberate(labels[next], next, 'btn-primary', Campaign.costText(next));
+    }
   }
   return div;
 }
@@ -364,7 +419,10 @@ export function renderCampaign(game) {
   const backText = sw.patrol?'弃运回宗':sw.victoryClaimed ? '离城回宗' : '鸣金收兵';
   if (leave && leave.textContent.trim() !== backText) leave.textContent = backText;
   let detail = ribbon.querySelector('.siege-city-detail');
-  const key = [game.siegeBattleId, row?.mode, row?.level, row?.stock, row?.looted, s.battle?.support, s.battle?.ward, hasSimulationAuthority(game), panelStamp(game,sw,row)].join(':');
+  const project = row && Campaign.development(row);
+  const carried=project ? Object.keys(Campaign.COSTS[project]).map(k=>
+    [game.inv?.[k],game.coreOverhaul?.pocket?.[k]]) : null;
+  const key = [game.siegeBattleId, carried, row?.mode, row?.level, row?.stock, row?.looted, s.battle?.support, s.battle?.ward, hasSimulationAuthority(game), panelStamp(game,sw,row)].join(':');
   if (detail?.dataset.key !== key) {
     detail?.remove();
     detail = el('div','siege-city-detail');
@@ -398,7 +456,7 @@ export function renderCampaign(game) {
       const reward=row.distinction && !(row.looted&4)?'南库加赏 '+Campaign.stockText(...FRONT[s.id].prize)+'，重访保留。':'可先搜城，离城后仍可重访裁决。';
       const prompt = row.mode === 'pending' ? reward : goods(s.id,row);
       detail.appendChild(el('div','siege-city-note',prompt));
-      if (next && hasSimulationAuthority(game)) detail.appendChild(el('div','siege-city-cost',Campaign.costText(next)));
+      if (next && hasSimulationAuthority(game)) detail.appendChild(materials(game,next,true));
       detail.appendChild(action(game,sw,row));
       addTownPanel(game,sw,row,detail);
     } else {
@@ -459,7 +517,10 @@ export function drawCityCard(game,sh,info,actions,button,rerender) {
     info.appendChild(el('div','siege-city-note',goods(sh.id,row)));
     if(row.distinction && !(row.looted&4)) info.appendChild(el('div','city-flavor',
       '南库待领 · '+Campaign.stockText(...FRONT[sh.id].prize)));
-    if (next) info.appendChild(el('div','siege-city-cost',`${labels[next]}　${Campaign.costText(next)}`));
+    if (next) {
+      info.appendChild(el('div','siege-city-cost',labels[next]));
+      info.appendChild(materials(game,next,false));
+    }
     else if (row.mode === 'pending') info.appendChild(el('div','siege-city-cost','入城后可收编，或拆毁城防回收物资。'));
   } else {
     info.appendChild(el('div','siege-city-note',`${city.title} · ${city.plan}`));

@@ -1,7 +1,8 @@
 // 三处自由航区共用本航次货舱。工装和返航记录进入星港存档，现场位置与载荷不跨档。
 import { orbitSprite } from './orbitArt.js';
-import { firstCollision, impactTime } from './spaceFront.js';
-import { dispatchNetCommand } from './coreRegistry.js';
+import { firstCollision, impactTime, FRONTS, GATES } from './spaceFront.js';
+import { dispatchNetCommand, registerNetCommand, hasSimulationAuthority } from './coreRegistry.js';
+import { FLIGHT_AID, flightStock } from './cityIndustry.js';
 
 export const FIELD_KITS = Object.freeze({
   asteroid_belt: {
@@ -54,7 +55,8 @@ const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
 const pct = n => Math.min(1,Math.max(0,n));
 const clamp = (n,a,b) => Math.min(b,Math.max(a,n));
 const valid = n => Number.isSafeInteger(n) && n>=0 ? Math.min(n,1e8) : 0;
-const heat = op => op.time*op.temperatureRate*(op.fitted ? 0.75 : 1);
+const heatRate=op=>op.temperatureRate*(op.fitted?0.75:1);
+const heat = op => Math.max(0,op.time*heatRate(op)-(op.cooling||0));
 const isEscort = op => op?.mode==='escort' && op.phase==='active';
 const costShield = (op,f) => Math.ceil(f.maxShield*(op.fitted?0.09:0.15));
 
@@ -78,10 +80,12 @@ export function flightRigQuote(st,zone,facilities) {
   };
 }
 
+let sortieSerial=0;
 export function prepareOperation(game,sb,summary,armed=false) {
   if (!sb?.active || !sb.boss?.hiddenByZone || sb.coop || !Object.hasOwn(FIELD_KITS,sb.spaceZoneId)) return;
   const def = FIELD_KITS[sb.spaceZoneId], f = sb.flagship;
   const record = game.starportIndustry.fieldOps[def.mode];
+  const station=GATES.find(id=>FRONTS[id].area===sb.spaceZoneId);
   const powered = kind => summary.facilities?.sites?.some(s=>s.kind===kind && s.powered);
   const isTow = def.mode==='tow', isTrade = def.mode==='escort';
   const yard = powered('surface_shipyard'), relay = powered('planetary_dyson_relay');
@@ -90,6 +94,8 @@ export function prepareOperation(game,sb,summary,armed=false) {
   const body = sb.bodyFlight && !isTrade;
   const leg=record.cleared%3;
   const op = sb.fieldOp = {
+    sortie:++sortieSerial, localOrders:solo(game), paid:false, aid:null,
+    supplyFor:!record.cleared && station?FRONTS[station].name:'',
     leg, itinerary:itineraries[def.mode][leg], layers:strata[leg], temperatureRate:[13.4,14.5,11.6][leg],
     mode:def.mode, phase:'ready', fitted:record.fitted, body, def,
     shuttle:isTrade && !sb.bodyFlight && !armed,
@@ -203,6 +209,7 @@ export function operate(game,sb,stow) {
       const reserve=op.mode==='drill'?Math.round(op.layers[0][2]*op.yield):mass(op.load);
       if (reserve>sb.cargoCapacity-sb.cargoUsed) return reject(game,'cargo','还需空舱 '+reserve+' 件。按 H 运回已有货物。');
       if (!chargeFee(game,sb)) return reject(game,'materials','缺少'+op.price+'。可先完成普通作业。');
+      op.paid=true;
       op.reserve=op.mode==='drill'?0:reserve;
       op.phase='active';
       if (isEscort(op)) {
@@ -223,6 +230,7 @@ export function operate(game,sb,stow) {
     message(game,sb,'松缆 · 可靠近重挂');
   } else {
     const f=sb.flagship, cost=costShield(op,f);
+    if (op.aid?.id==='qingyun' && op.guard>=(op.fitted?4.3:3.3)) return reject(game,'guarded','青云舟盾仍在守护，不必转盾。');
     if (op.cooldown>0) return reject(game,'cooldown','分流器正在冷却。');
     if (!inReach(sb,op)) return reject(game,'distance','靠近驳船至 212 以内可转盾。');
     if (f.shield<cost) return reject(game,'shield','旗舰护盾不足。');
@@ -236,7 +244,117 @@ export function operate(game,sb,stow) {
 }
 
 export function controlOperation(game) {
-  return dispatchNetCommand(game,'starport:field_action',{});
+  const result=dispatchNetCommand(game,'starport:field_action',{});
+  if (game?.spaceBattle?.fieldOp?.controls) syncOperationHud(game.spaceBattle);
+  return result;
+}
+
+// 每次单人委托只接受一支援队。只持有该航次的编号，不跨航次缓存城中库存。
+const crews={drill:['chiyan','cybertianting'],tow:['mojia','xuantian'],escort:['qingyun','baigu']};
+const solo=g=>hasSimulationAuthority(g) && !g.multiplayer?.connected && !g._coopSaveIsolated;
+export function supportBrief(game,zone) {
+  const ids=crews[FIELD_KITS[zone]?.mode];
+  if (!solo(game) || !ids) return '';
+  const options=ids.map((id,i)=>{
+    const n=flightStock(game,id)?.aid;
+    return n?(i?'B ':'V ')+FLIGHT_AID[id].name+' ×'+n:'';
+  }).filter(Boolean);
+  if (options.length) return options.join(' / ');
+  if (ids.some(id=>game.siegeCampaign?.[id]?.office?.built&2)) return '到地表军坊交单补充调令';
+  return '';
+}
+const minesNear=op=>op.mines.filter(m=>m.hp>0 && distance(op.point,m)<=360)
+  .sort((a,b)=>distance(op.point,a)-distance(op.point,b)).slice(0,2);
+function alertFor(sb,op,id) {
+  if (op.aid) return '本航次已经调援';
+  if (!op.paid || op.phase!=='active') return '接下委托后可调援';
+  if (op.mode==='drill') {
+    if (heat(op)>=100 || distance(op.point,sb.flagship)>154) return '钻杆已脱离或过热';
+    if (id==='chiyan') return heat(op)<32?'井温达到 32% 可降温':'';
+    if (!op.depth) return '先采出首层矿样';
+    if (!op.layers[op.depth]) return '已到井底，请收钻';
+    return nextSample(sb,op).n>sb.cargoCapacity-sb.cargoUsed-op.reserve?'余舱不足':'';
+  }
+  if (op.mode==='tow') {
+    if (!(op.integrity>0) || op.time>=42) return '重舱已损毁或超时';
+    if (id==='mojia') return op.attached?'断缆后可远程接回':'';
+    return minesNear(op).length?'':'动力舱周围 360 内无雷';
+  }
+  if (!(op.hp>0) || op.time>=44) return '驳船已损毁或超时';
+  if (id==='qingyun') return op.guard>0?'舟盾仍在守护':'';
+  return op.hp>=op.maxHp?'驳船完好':'';
+}
+
+function assist(game,sb,op,id) {
+  if (id==='chiyan') {
+    op.cooling=32;
+    return '井温减少 32 点';
+  }
+  if (id==='cybertianting') {
+    op.skip=Math.max(0,op.layers[op.depth][0]-op.time*op.speed);
+    takeSample(game,sb,op,nextSample(sb,op),false);
+    return '直达第 '+op.depth+' 层';
+  }
+  if (id==='mojia') {
+    // 临时放长缆绳，回到安全范围后收紧。不能永久增加绞盘上限。
+    op.extraCable=Math.max(0,distance(sb.flagship,op.point)+50-op.limit);
+    op.integrity=Math.min(sb.postSupport?.forge?3:2,op.integrity+1);
+    op.attached=true;
+    op.approach=false;
+    return '已遥接动力舱';
+  }
+  if (id==='xuantian') {
+    const mines=minesNear(op);
+    for (const m of mines) {
+      m.hp=0; m.fuse=null;
+      sb.floats?.push({x:m.x,y:m.y-24,text:'引信斩断',col:'#a4e6ff',life:1,maxLife:1});
+    }
+    return '清除 '+mines.length+' 枚磁雷';
+  }
+  if (id==='qingyun') {
+    op.guard=6;
+    return '驳船守护 6 秒';
+  }
+  const n=Math.min(op.maxHp-op.hp,Math.ceil(op.maxHp*0.4));
+  op.hp+=n;
+  return '驳船耐久 +'+n;
+}
+
+registerNetCommand('siege:flight_aid',{
+  domain:'siege',syncChannel:'siege_campaign',allowGuest:false,
+  validate(game,input) {
+    if (!solo(game)) return {ok:false,reason:'solo_only'};
+    return Number.isSafeInteger(input?.sortie) && (input.index===0 || input.index===1)
+      ? {ok:true}:{ok:false,reason:'invalid_input'};
+  },
+  executeHost(game,input,ctx) {
+    if (!solo(game) || ctx?.isRemoteGuest || ctx?.isCoop) return {ok:false,reason:'solo_only'};
+    const sb=game.spaceBattle, op=sb?.fieldOp;
+    if (!op?.localOrders || !sb.active || sb.coop || sb.front || !sb.boss?.hiddenByZone || !(sb.flagship?.hp>0) ||
+        sb.victorySeq || sb.defeatSeq || sb.unloaded || op.closed || op.shuttle ||
+        op.def!==FIELD_KITS[sb.spaceZoneId] || op.mode!==op.def?.mode || op.sortie!==input?.sortie ||
+        (input.index!==0 && input.index!==1)) return {ok:false,reason:'inactive'};
+    const id=crews[op.mode][input.index], stock=flightStock(game,id);
+    if (!stock) return {ok:false,reason:'no_order'};
+    const warning=alertFor(sb,op,id);
+    if (warning) return {ok:false,reason:'not_needed',warning};
+    stock.aid--;
+    op.aid={id,left:stock.aid};
+    const action=assist(game,sb,op,id);
+    op.aid.report=FLIGHT_AID[id].name+' · '+action;
+    game.addLog?.(op.aid.report+'，剩余调令 '+stock.aid+'。','gold');
+    // 战果列在作业面板。旗舰上方留给连续出矿的矿样和伤害数字。
+    game.audio?.play?.('coin');
+    return {ok:true,id,left:stock.aid};
+  },
+},{source:'spaceOperations'});
+
+export function callCityAid(game,index) {
+  const sb=game.spaceBattle;
+  const out=dispatchNetCommand(game,'siege:flight_aid',{sortie:sb?.fieldOp?.sortie,index});
+  if (!out.ok && out.warning) game.toast?.(out.warning,'warn');
+  if (sb?.fieldOp?.controls) syncOperationHud(sb);
+  return out;
 }
 
 export function guidance(sb,manual) {
@@ -286,16 +404,25 @@ function drill(game,sb,op,stow,hit) {
     return;
   }
   const layer=op.layers[op.depth];
-  if (!layer || op.time*op.speed<layer[0]) return;
-  const [,id,base,label]=layer, n=Math.max(1,Math.round(base*op.yield))+(op.depth===4 && sb.postSupport?.mirror?1:0);
-  if (n>sb.cargoCapacity-sb.cargoUsed-op.reserve) {
+  if (!layer || op.time*op.speed+(op.skip||0)<layer[0]) return;
+  const sample=nextSample(sb,op);
+  if (sample.n>sb.cargoCapacity-sb.cargoUsed-op.reserve) {
     if (!recoverSample(game,sb,stow)) finish(game,sb,false,'余舱不足');
     return;
   }
+  takeSample(game,sb,op,sample);
+}
+
+function nextSample(sb,op) {
+  const [,id,base,label]=op.layers[op.depth];
+  const n=Math.max(1,Math.round(base*op.yield))+(op.depth===4 && sb.postSupport?.mirror?1:0);
+  return {id,n,label};
+}
+function takeSample(game,sb,op,{id,n,label},announce=true) {
   op.sample[id]=(op.sample[id]||0)+n;
   op.reserve+=n;
   op.depth++;
-  message(game,sb,label+' +'+n,op.def.color);
+  if (announce) message(game,sb,label+' +'+n,op.def.color);
   if (op.depth===2) raiders(sb,op);
 }
 
@@ -318,9 +445,12 @@ export function hitMagnet(game,sb,shot) {
 function tow(game,sb,op,dt,stow) {
   const pod=op.point,f=sb.flagship;
   if (op.time>=42) return finish(game,sb,false,'动力舱信标熄灭');
-  const d=distance(f,pod), pull=op.attached ? Math.max(0,d-70)*(op.fitted?10:8) : 0;
-  op.tension=op.attached ? pct((d-80)/(op.limit-80)) : 0;
-  if (op.attached && d>op.limit) {
+  const d=distance(f,pod), pull=op.attached ? clamp(d-70,0,op.limit)*(op.fitted?10:8) : 0;
+  if (d<=op.limit || !op.attached) op.extraCable=0;
+  else if (op.extraCable) op.extraCable=Math.min(op.extraCable,d+50-op.limit);
+  const reach=op.limit+(op.extraCable||0);
+  op.tension=op.attached ? pct((d-80)/(reach-80)) : 0;
+  if (op.attached && d>reach) {
     op.attached=false;
     message(game,sb,'绳断 · 可靠近重挂','#ff9472');
   } else if (pull>0) {
@@ -578,7 +708,57 @@ export function operationPreview(icon) {
   return preview;
 }
 
-export function mountOperationHud(game,sb,root) {
+function mountOrders(game,sb,panel,op) {
+  const ids=crews[op.mode];
+  if (!op.localOrders || !solo(game) || !ids?.some(id=>flightStock(game,id))) return;
+  const tray=document.createElement('div'), note=document.createElement('span');
+  tray.className='sb-panel sb-field-orders';
+  tray.id='sbCityOrders';
+  tray.appendChild(note);
+  const buttons=ids.map((id,index)=>{
+    const key=index?'B':'V', btn=document.createElement('button');
+    btn.id='sbAid'+key;
+    btn.type='button';
+    // 与战后军坊用同一辆车，方便从航区认回出力的城。
+    const vehicle=game.sprites?.props?.['siege_company_'+id];
+    let caption=btn;
+    if (vehicle?.width && vehicle.height) {
+      const badge=document.createElement('canvas');
+      badge.width=vehicle.width;
+      badge.height=vehicle.height;
+      badge.getContext('2d')?.drawImage(vehicle,0,0);
+      badge.setAttribute('aria-hidden','true');
+      btn.appendChild(badge);
+      caption=btn.appendChild(document.createElement('span'));
+    }
+    btn.addEventListener('click',e=>{
+      e.stopPropagation();
+      if (!btn.disabled && game.spaceBattle===sb && sb.active && sb.fieldOp===op) callCityAid(game,index);
+    });
+    tray.appendChild(btn);
+    return {id,key,btn,caption};
+  });
+  panel.appendChild(tray);
+  op.controls.orders=()=>{
+    tray.hidden=!solo(game) || op.shuttle || op.closed || !['ready','active'].includes(op.phase);
+    if (tray.hidden) return;
+    note.textContent=op.aid ? op.aid.report+' · 调令余 '+op.aid.left :
+      op.phase==='active'?'本航限调一令':'开工后可调援';
+    for (const {id,key,btn,caption} of buttons) {
+      const stock=flightStock(game,id);
+      btn.hidden=!!op.aid || !stock;
+      if (btn.hidden) { btn.disabled=true; continue; }
+      const warning=alertFor(sb,op,id);
+      const text=key+' '+FLIGHT_AID[id].name+' ×'+stock.aid;
+      if (caption.textContent!==text) caption.textContent=text;
+      btn.title=(warning?warning+'。':'')+FLIGHT_AID[id].tip+'。消耗地表军坊调令 1 枚。';
+      btn.disabled=!!warning;
+    }
+  };
+  op.controls.orders();
+}
+
+export function mountOperationHud(game,sb,root,returnTrip) {
   const op=sb.fieldOp;
   if (!op) return;
   const panel=document.createElement('section');
@@ -588,23 +768,34 @@ export function mountOperationHud(game,sb,root) {
   panel.innerHTML='<div class="sb-op-caption"><div><strong></strong><span></span></div><div class="sb-op-track"><i></i></div><small></small></div><button type="button"></button>';
   panel.prepend?.(operationPreview(op.def.icon));
   root.appendChild(panel);
-  const button=panel.querySelector('button');
-  op.controls={ button, label:panel.querySelector('strong'), detail:panel.querySelector('small'),
+  const button=panel.querySelector('button'), home=document.createElement('button');
+  home.type='button';
+  home.id='sbReturnCargo';
+  home.style.color='#91efd7';
+  home.title='结束本次航行。未装入货舱的货物不会带回。';
+  home.hidden=true;
+  home.addEventListener('click',e=>{
+    e.stopPropagation();
+    if (e.detail>1 || home.disabled || game.spaceBattle!==sb || !sb.active || !['secured','lost'].includes(op.phase)) return;
+    returnTrip?.();
+  });
+  panel.appendChild(home);
+  op.controls={ button, home, label:panel.querySelector('strong'), detail:panel.querySelector('small'),
     cargo:panel.querySelector('span'), fill:panel.querySelector('i') };
+  mountOrders(game,sb,panel,op);
   button.title=op.def.instruction+'  C 或按下左摇杆。';
   button.style.color=op.def.color;
   button.addEventListener('click',e=>{
     e.stopPropagation();
     if (game.spaceBattle!==sb || !sb.active) return;
     controlOperation(game);
-    syncOperationHud(sb);
   });
 }
 
 export function syncOperationHud(sb) {
   const op=sb.fieldOp;
   if (!op?.controls) return;
-  const {button,label,detail,cargo,fill}=op.controls;
+  const {button,home,label,detail,cargo,fill}=op.controls;
   const {mode,phase,def}=op, dock=inReach(sb,op), f=sb.flagship;
   let bar=sb.cargoUsed/sb.cargoCapacity, alarm=false;
   let line='', action='';
@@ -625,7 +816,9 @@ export function syncOperationHud(sb) {
       bar=pct(heat(op)/100);
       alarm=bar>=0.78;
       action='收钻';
-      line='井温 '+Math.floor(bar*100)+'% · '+op.depth+'/5 层 · '+(op.depth===5?'立刻收钻':'下层 '+op.layers[op.depth][3]);
+      const left=Math.max(0,(100-heat(op))/heatRate(op));
+      line='井温 '+Math.floor(bar*100)+'% · '+op.depth+'/5 层 · '+(op.depth===5?'立刻收钻':'下层 '+op.layers[op.depth][3])+
+        ' · '+left.toFixed(1)+' 秒过热';
     } else if (mode==='tow') {
       bar=op.tension;
       alarm=bar>0.82;
@@ -643,13 +836,14 @@ export function syncOperationHud(sb) {
   } else {
     bar=phase==='secured'?1:0;
     alarm=phase==='lost';
-    line=op.report;
+    line=op.report+(phase==='secured' && op.supplyFor?' · 返航记入'+op.supplyFor+'供货':'');
   }
   label.textContent=def.name+(op.fitted?' · 改':'');
   label.style.color=def.color;
   const local=mode==='drill'?'陨岩 '+sb.asteroids.length:mode==='tow'?'沉船 '+sb.derelicts.filter(w=>!w.salvaged).length:op.itinerary;
   const held=op.reserve?'+'+op.reserve:'';
-  cargo.textContent=local+'  舱 '+sb.cargoUsed+held+'/'+sb.cargoCapacity+'  H 返航';
+  const settled=phase==='secured' || phase==='lost';
+  cargo.textContent=local+'  舱 '+sb.cargoUsed+held+'/'+sb.cargoCapacity+(settled?'':'  H 返航');
   fill.style.transform='scaleX('+pct(bar)+')';
   fill.style.background=alarm?'#fe8960':def.color;
   detail.textContent=line;
@@ -657,4 +851,8 @@ export function syncOperationHud(sb) {
   button.hidden=!action;
   button.textContent='C  '+action;
   button.disabled=isEscort(op) && op.cooldown>0;
+  home.hidden=!settled;
+  home.disabled=!!sb.defeatSeq || !(f.hp>0);
+  home.textContent=sb.cargoUsed?'H 卸货返航':'H 返航';
+  op.controls.orders?.();
 }

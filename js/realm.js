@@ -1,3 +1,4 @@
+import { grantTriumph } from './cultivationPath.js';
 // 《灵枢纪元》程序化多房间肉鸽秘境引擎 (js/realm.js)
 // -----------------------------------------------------------------------------
 // · 三大主题程序化秘境：上古剑墟秘境 (sword_ruin) / 旧世天工地库 (cyber_vault) / 星海虚空裂隙 (void_rift)
@@ -3543,6 +3544,7 @@ function _showSettlementOverlay(summary) {
   const safePills = Object.entries(summary.sealedGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(87,196,173,.16);border:1px solid #57c4ad;color:#7de8d2">[封存] ${_esc(_itemLabel(k))}×${v}</span>`);
   const bagPills = Object.entries(summary.bagGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(250,204,21,.12);border:1px solid rgba(250,204,21,.45);color:#fef08a">${_esc(_itemLabel(k))}×${v}</span>`);
   const allPills = [...safePills, ...bagPills];
+  if (summary.triumph) allPills.push(`<span style="font-size:12px;color:#91e6d2">${_esc(summary.triumph)}</span>`);
   if (summary.cultGranted > 0) allPills.push(`<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(192,132,252,.18);border:1px solid #c084fc;color:#f3d5ff">+${summary.cultGranted} 修为</span>`);
 
   wrap.innerHTML = `
@@ -4166,7 +4168,7 @@ export function extractSecretRealm(game, victory = false, opts = {}) {
   const alreadyClaimed = run.claimed || game.stats.realmClaimedRuns.includes(run.runId);
   const sealedGranted = {};
   const bagGranted = {};
-  let cultGranted = 0;
+  let cultGranted = 0, triumph = '';
 
   if (!alreadyClaimed) {
     run.claimed = true;
@@ -4203,6 +4205,7 @@ export function extractSecretRealm(game, victory = false, opts = {}) {
     game.stats.realmRuns = (game.stats.realmRuns || 0) + 1;
     if (victory) {
       game.stats.realmClears = (game.stats.realmClears || 0) + 1;
+      triumph = grantTriumph(game);
       game.stats.ach = game.stats.ach || {};
       game.stats.ach.realmClears = (game.stats.ach.realmClears || 0) + 1;
     }
@@ -4250,6 +4253,7 @@ export function extractSecretRealm(game, victory = false, opts = {}) {
     sealedGranted,
     bagGranted,
     cultGranted,
+    ...(triumph ? { triumph } : {}),
   };
 
   const totalCore = (sealedGranted.realm_core || 0) + (bagGranted.realm_core || 0);

@@ -119,10 +119,16 @@ function isMultiTileSubPart(b, tx, ty) {
 export function getMultiBlockRoomAt(world, tx, ty) {
   if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
   const key = `${tx},${ty}`;
+  // The exact tile index includes concave room cut-outs. Do not grant a
+  // bonus just because the tile lies in the room's bounding rectangle.
+  if (world._multiBlockDirty && world._buildingCoords instanceof Set) {
+    World.getRoomAtTile(world, tx, ty);
+  }
   const index = world._roomByTile;
   if (index) {
     const hit = typeof index.get === 'function' ? index.get(key) : index[key];
     if (hit && typeof hit === 'object') return hit;
+    if (index instanceof Map && hit == null) return null;
     if (typeof hit === 'number' && Array.isArray(world.multiBlockRooms)) {
       return world.multiBlockRooms[hit] || null;
     }
@@ -162,7 +168,8 @@ export function getMultiBlockRoomAt(world, tx, ty) {
 export function getWorkshopSpeedMult(world, tx, ty) {
   const room = getMultiBlockRoomAt(world, tx, ty);
   const rType = room?.type || room?.kind;
-  return rType === 'workshop' ? 1.30 : 1.0;
+  if (rType !== 'workshop' || room.specialty === 'cellar' || room.specialty === 'alchemy') return 1;
+  return 1 + (room.prodBonus ?? 0.30);
 }
 
 /** 校验山岩钻机储量（#18：若存在必须为正有限安全整数，拒收 0/负数/小数/字符串） */
@@ -1613,10 +1620,10 @@ export function updateFactory(game, dt, snapshot = null) {
 
   // 丹药由手动炼制或宗门工单统一扣料、入账。灶台只反映工单进度，旧档计时不再单独产丹。
   if (alchemyStoves.length) {
-    let station = 0;
     for (const tile of alchemyStoves) {
       const b = tile.building;
-      b.inWorkshop = getWorkshopSpeedMult(world, tile.x, tile.y) > 1;
+      b.inWorkshop = getMultiBlockRoomAt(world, tile.x, tile.y)?.specialty === 'alchemy';
+      if (b.billOutput) delete b.billOutput;
       b.timer = b.workProgress = 0;
       b.opStatus = 'idle';
     }
@@ -1624,10 +1631,11 @@ export function updateFactory(game, dt, snapshot = null) {
       if (!bill?.enabled || !PILL_RECIPES.has(bill.recipeId)) continue;
       const status = getWorkBillStatus(game, bill);
       if (status.state !== 'running') continue;
-      const b = alchemyStoves[station++].building;
-      b.opStatus = 'running';
-      b.workProgress = status.progress;
-      if (station >= alchemyStoves.length) break;
+      const t = alchemyStoves.find(tile => tile.x===status.station?.x && tile.y===status.station?.y);
+      if (!t) continue;
+      t.building.opStatus = 'running';
+      t.building.workProgress = status.progress;
+      Object.defineProperty(t.building,'billOutput',{value:status.output,configurable:true,enumerable:false});
     }
   }
   // Settle physical arrivals before any station may draw from the warehouse.

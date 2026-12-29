@@ -1,11 +1,11 @@
 // 百艺行功。每一脉由实际经历点亮，按模拟时间消退，不依赖墙钟或读档时间。
-import { CROPS, ITEMS, REALMS } from './config.js';
+import { CROPS, ITEMS, REALMS, PASTORAL_DISH_BUFFS } from './config.js';
 import { registerModuleState } from './saveMigrator.js';
 
 export const DISCIPLINES = Object.freeze({
-  field: { name: '灵耕', icon: 'rice', hint: '收割、垂钓、驯养或牧场取产', tone: '#95d58c' },
-  forge: { name: '百工', icon: 'steel_bearing', hint: '建成建筑、制作、凿山或投产', tone: '#ffc978' },
-  sword: { name: '问剑', icon: 'flying_sword', hint: '退敌、守关或攻取城池', tone: '#ff997e' },
+  field: { name: '灵耕', icon: 'rice', hint: '采野果灵草、收割、垂钓或牧养', tone: '#95d58c' },
+  forge: { name: '百工', icon: 'steel_bearing', hint: '砍倒树木、采矿、建成建筑或制作', tone: '#ffc978' },
+  sword: { name: '问剑', icon: 'flying_sword', hint: '亲自退敌、守关或攻取城池', tone: '#ff997e' },
   road: { name: '远游', icon: 'void_crystal', hint: '探新地、访奇观、掘遗迹或打捞古舰', tone: '#98c7ff' },
 });
 const paths = Object.keys(DISCIPLINES);
@@ -59,11 +59,17 @@ const catalysts = [
 ];
 
 function fresh() {
-  return { pulses: { field: 0, forge: 0, sword: 0, road: 0 }, queue: [], path: [], total: 0, brews: 0 };
+  return { pulses: { field: 0, forge: 0, sword: 0, road: 0 }, queue: [], medicine: null, triumph: null, path: [], total: 0, brews: 0 };
 }
-function normalize(raw) {
+function normalize(raw, player) {
   const state = fresh();
   if (!raw || typeof raw !== 'object') return state;
+  state.medicine = normalizeMedicine(raw.medicine);
+  const t = raw.triumph;
+  if ((t?.realm === 5 || t?.realm === 6) && (!player || t.realm === player.realm) &&
+      Number.isFinite(t.left) && t.left > 0 && t.left <= SEC_PER_DOSE) {
+    state.triumph = { realm: t.realm, left: t.left };
+  }
   state.total = clamp(raw.total, 1e9);
   state.brews = Math.floor(clamp(raw.brews, 1e7));
   for (const key of paths) state.pulses[key] = clamp(raw.pulses?.[key], LANE_LIMIT);
@@ -76,10 +82,23 @@ function normalize(raw) {
   return state;
 }
 export function practice(game) {
-  return game.cultivationPath ??= fresh();
+  const st = game.cultivationPath ??= fresh();
+  if (st.triumph && game.player && st.triumph.realm !== game.player.realm) st.triumph = null;
+  return st;
+}
+
+// 只由本人的秘境或星战胜利结算调用。远游按普通脉处理，凯旋不参与化药、击杀或同行加成。
+export function grantTriumph(game) {
+  const realm = game?.player?.realm;
+  if (realm !== 5 && realm !== 6) return '';
+  practice(game).triumph = { realm, left: SEC_PER_DOSE };
+  pulse(game, 'road', LANE_LIMIT);
+  const note = `凯旋行功 · 远游已启，同境药膳配三脉，行功提速15%（${SEC_PER_DOSE}秒，本境内有效）`;
+  game.addLog?.(note, 'gold');
+  return note;
 }
 registerModuleState('cultivation_path', {
-  version: 1, defaultState: fresh, serialize: g => normalize(g.cultivationPath),
+  version: 1, defaultState: fresh, serialize: g => normalize(g.cultivationPath, g.player),
   hydrate(game, state) { game.cultivationPath = normalize(state); },
 }, { source: 'cultivationPath' });
 
@@ -87,6 +106,69 @@ export function pulse(game, key, seconds) {
   if (!game?.player || !(seconds > 0) || !Object.hasOwn(DISCIPLINES, key) || game.player.realm >= 7) return;
   const st = practice(game);
   st.pulses[key] = clamp(st.pulses[key] + seconds, LANE_LIMIT);
+}
+
+// 每次只行一味药。同味不能在暂停中叠加，强药可以顶替弱药，急救不打断原有药力。
+export function hasMedicine(id) {
+  return typeof id === 'string' && Object.hasOwn(ITEMS,id) && ITEMS[id].cult > 0 && !Object.hasOwn(PASTORAL_DISH_BUFFS,id);
+}
+
+function normalizeMedicine(raw) {
+  if (!hasMedicine(raw?.id) || !Number.isInteger(raw.realm) || raw.realm < 0 || raw.realm >= REALMS.length-1) return null;
+  if (!Number.isInteger(raw.potency) || raw.potency <= 0 || raw.potency > Math.round(ITEMS[raw.id].cult * 1.62)) return null;
+  if (!Number.isFinite(raw.left) || !(raw.left > 0) || raw.left > raw.potency) return null;
+  return { id:raw.id, realm:raw.realm, potency:raw.potency, left:raw.left };
+}
+
+const headroom = p => REALMS[p.realm+1] ? Math.max(0, REALMS[p.realm].reqCult - (p.cult || 0)) : 0;
+
+export function medicinePlan(game, id, mult = 1) {
+  const p = game.player;
+  if (!hasMedicine(id) || !p) return null;
+  const room = headroom(p), m = game.cultivationPath?.medicine;
+  const active = room && m?.realm === p.realm ? m : null;
+  const potency = Math.round(ITEMS[id].cult * Math.min(1.62, mult));
+  // 只在空槽起效时给首段修为。换药仅抬高剩余值，不反复领取首段。
+  const replace = !!active && potency > active.potency && room > active.left;
+  const accepted = !active || replace ? Math.min(room,potency) : 0;
+  const instant = active ? 0 : Math.min(accepted, Math.round(potency * .20), Math.ceil((REALMS[p.realm]?.reqCult || 0)*.04));
+  const next = accepted > instant ? {id, realm:p.realm, potency, left:accepted-instant} : null;
+  return { active, instant, next, replace, accepted, potency };
+}
+
+export function startMedicine(game, plan) {
+  if (!plan.accepted) return;
+  const st = practice(game);
+  game.player.cult = (game.player.cult || 0) + plan.instant;
+  st.medicine = plan.next;
+  st.poll = 0;
+}
+
+function medicineReading(p, m, lanes, vigor, boost, alchemy) {
+  if (!m || m.realm !== p.realm) return null;
+  const left = Math.min(headroom(p),m.left);
+  if (!(left > 0)) return null;
+  const base = .8 * m.potency / (20 + Math.min(55,ITEMS[m.id].cult*.23));
+  const effort = lanes ? 1 + .22 * (lanes - 1) : alchemy ? .8 : 0;
+  const rate = base * (1 + .08 * p.realm) * vigor * effort * boost * (alchemy ? 1.5 : 1);
+  return { id:m.id, left, rate, sec:rate > 0 ? Math.ceil(left/rate) : 0, alchemy:!!alchemy };
+}
+
+export function medicineStatus(game) {
+  const st = game?.cultivationPath;
+  return st?.medicine ? practiceReading(game,st.modifiers,st).medicine : null;
+}
+
+function digestMedicine(game, st, reading, dt) {
+  if (!reading) { st.medicine = null; return; }
+  if (!reading.rate) return;
+  const time = reading.alchemy ? dt : Math.min(dt, Math.max(...paths.map(k=>st.pulses[k])));
+  const amount = Math.min(reading.left,reading.rate * time);
+  st.medicine.left = reading.left - amount;
+  game.player.cult = (game.player.cult || 0) + amount;
+  if (st.medicine.left > 1e-7) return;
+  st.medicine = null;
+  game.spawnFloat?.(game.player.x,game.player.y-36,'药力化尽','#91e6d2');
 }
 
 export function brewCost(game, crop, count = 1) {
@@ -120,7 +202,7 @@ function sampleWork(game, st) {
     [s.cropsHarvested, 'field', 40], [s.fishCaught, 'field', 70], [s.tamedCount, 'field', 145],
     [game.ranch?.stats?.productsCollected, 'field', 24], [s.craftsDone, 'forge', 34],
     [s.buildingsPlaced, 'forge', 46], [s.mountainRocksDug, 'forge', 38], [s.industrialDelivered, 'forge', 4],
-    [s.kills, 'sword', 31], [s.raidsDefeated, 'sword', 98], [s.siegeWins, 'sword', 180],
+    [Math.max(0, (s.kills || 0) - (s.guardKills || 0)), 'sword', 31], [s.raidsDefeated, 'sword', 98], [s.siegeWins, 'sword', 180],
     [s.passSiegesWon, 'sword', 170], [s.ruinsLooted, 'road', 90], [s.landmarksDiscovered, 'road', 150],
     [game.starportIndustry?.totalWrecksSalvaged, 'road', 85], [game.starportIndustry?.totalOresMinedInSpace, 'road', 5],
   ];
@@ -153,14 +235,25 @@ export function practiceReading(game, modifiers, st = practice(game)) {
   const boost = dose ? 1 + 0.6 / (1 + Math.max(0, (p.realm || 0) - dose.grade)) : 1;
   const vigor = p.downed || p.hp <= 0 ? 0 : (p.hunger ?? 80) <= 10 ? 0.4 : 1;
   const effort = lanes ? 0.47 + 0.21 * lanes : 0;
-  const rate = (perSecond[p.realm || 0] || 0) * effort * vigor * boost *
+  const baseRate = (perSecond[p.realm || 0] || 0) * effort * vigor * boost *
     Math.min(1.85, modifiers?.totalMult || 1);
-  return { rate, dose, lanes, boost, vigor, limit: LANE_LIMIT, capacity: MAX_DOSES };
+  const medicine = medicineReading(p, st.medicine, lanes, vigor, boost, modifiers?.alchemy);
+  const triumph = st.triumph?.realm === p.realm ? st.triumph : null;
+  const active = !!(triumph && lanes >= 3 && dose?.grade === p.realm && baseRate > 0 && headroom(p));
+  const rate = active ? baseRate * 1.15 : baseRate;
+  return { rate, baseRate, triumph, active, dose, lanes, boost, vigor, medicine, limit: LANE_LIMIT, capacity: MAX_DOSES };
 }
 
 export function tickPractice(game, dt, getModifiers) {
   const p = game.player;
-  if (!p || p.realm >= REALMS.length - 1 || !(dt > 0) || !Number.isFinite(dt)) return;
+  if (!p || !(dt > 0) || !Number.isFinite(dt)) return;
+  if (p.realm >= REALMS.length - 1) {
+    if (game.cultivationPath) {
+      game.cultivationPath.medicine = null;
+      game.cultivationPath.triumph = null;
+    }
+    return;
+  }
   // 满境无须囤积修为。保留本境需求的 5%作为溢出余量，等待灵材时不耗灵饮。
   p.cult = Math.min(p.cult || 0, Math.floor(REALMS[p.realm || 0].reqCult * 1.05));
   const st = practice(game);
@@ -186,15 +279,31 @@ export function tickPractice(game, dt, getModifiers) {
     st.qi = cycle.qi;
     st.modifiers = getModifiers(game);
   }
-  const { rate, dose } = practiceReading(game, st.modifiers, st);
+  const { rate, baseRate, triumph, active, dose, medicine } = practiceReading(game, st.modifiers, st);
+  // 取第三长的脉时，避免跨帧多扣凯旋。先化药，再按这一刻的修为余量计行功。
+  let eligible = active ? Math.min(dt, triumph.left, dose.left) : 0;
+  if (eligible > 0) {
+    let sustained = 0;
+    for (const key of paths) if (st.pulses[key] >= eligible) sustained++;
+    if (sustained < 3) eligible = paths.map(k => st.pulses[k]).sort((a,b) => b-a)[2];
+  }
+  if (st.medicine) digestMedicine(game,st,medicine,dt);
   for (const key of paths) st.pulses[key] = Math.max(0, st.pulses[key] - dt);
   if (!rate || (p.cult || 0) >= REALMS[p.realm || 0].reqCult) return;
   const timeLeft = dose ? Math.min(dt, dose.left) : dt;
-  const amount = Math.min(REALMS[p.realm || 0].reqCult - (p.cult || 0), rate * timeLeft);
+  const room = REALMS[p.realm || 0].reqCult - (p.cult || 0);
+  const spedTime = Math.min(eligible, room / rate);
+  const sped = Math.min(room, spedTime * rate);
+  const regular = Math.min(room - sped, baseRate * (timeLeft - spedTime));
+  const amount = sped + regular;
+  if (spedTime > 0) {
+    triumph.left -= spedTime;
+    if (triumph.left <= 1e-7) st.triumph = null;
+  }
   p.cult = (p.cult || 0) + amount;
   st.total += amount;
   if (!dose) return;
-  const time = Math.min(dose.left, amount / rate);
+  const time = Math.min(dose.left, spedTime + regular / baseRate);
   const type = cropUses.get(dose.crop);
   if (type === 'stock') p.hp = Math.min(p.maxHp || 110, (p.hp || 0) + time * 0.65);
   if (type === 'tea') p.sanity = Math.min(100, (p.sanity ?? 100) + time * 0.36);

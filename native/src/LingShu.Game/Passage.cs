@@ -26,7 +26,7 @@ public sealed partial class Valley
             hull.Max(i => i / W) - hull.Min(i => i / W) >= 8) return "客港泊位最多容纳 17 × 8 格的船";
         if (Foes.Count != 0 || People.Any(p => !p.Able)) return "先击退来敌，等所有门人归队并恢复行动";
         if (Trader != null && hull.Contains(Trader.At)) return "商旅还在船上，请等他下船";
-        return Pack[3] < Fare ? $"往返需要 {Fare} 灵石" : "";
+        return Pack[3] < NextFare ? $"往返需要 {NextFare} 灵石" : "";
     }
 
     static Robot Carry(Robot bot, HashSet<int> hull, int delta)
@@ -44,6 +44,7 @@ public sealed partial class Valley
         var map = new Atlas(Seed);
         int destination = map.Port(Site, country);
         if (destination < 0) { Hint("此星图没有对应的客港"); return; }
+        Equipped = HasWorkshop(hull);
         Land region = map.Cells[destination];
         var port = new Valley { Seed = Seed, Site = destination, Ground = region.Kind, Local = country };
         port.GenerateTerrain(region);
@@ -70,19 +71,27 @@ public sealed partial class Valley
         }).ToList();
         Trader = null;
         Tiles = port.Tiles; Site = destination; Local = country; Ground = region.Kind;
-        Schema = 2; Clock = 0; Unloaded = 0; Pack[3] -= Fare;
+        Schema = 2; Clock = 0; Unloaded = 0; Pack[3] -= NextFare; PilotSeal = false;
         Fx.Clear(); Rebuild();
         Message($"停靠{Ports[country]} · 船坊照常开工，右键市集交酒，G 返航。");
     }
 
     void BuildQuay()
     {
-        for (int y = 5; y <= 17; y++) for (int x = 12; x <= 30; x++)
+        for (int y = 4; y <= 19; y++) for (int x = 10; x <= 32; x++)
         {
-            bool wharf = y is 14 or 15 or 16;
-            bool basin = !wharf && y < 14 && (Local == 0 || x is >= 13 and <= 29 && y >= 6);
-            if (wharf) Tiles[Pos(x, y)] = new() { F = Base.Floor };
-            else if (basin) Tiles[Pos(x, y)] = new() { T = Local == 0 ? Terrain.Water : Terrain.Grass };
+            bool wharf = y is 14 or 15 or 16 && x is >= 12 and <= 30;
+            if (wharf) { Tiles[Pos(x, y)] = new() { F = Base.Floor }; continue; }
+            if (Local == 0)
+            {
+                if (y <= 13 || y == 17 && x is >= 13 and <= 29) Tiles[Pos(x, y)] = new() { T = Terrain.Water };
+                else if (y <= 18) Tiles[Pos(x, y)] = default;
+            }
+            else
+            {
+                bool ridge = y <= 5 || y < 14 && x is < 12 or > 30;
+                Tiles[Pos(x, y)] = ridge ? new() { T = y == 5 && x % 6 == 0 ? Terrain.Ore : Terrain.Rock } : default;
+            }
         }
         Tiles[Home].B = Block.Lamp;
     }
@@ -90,6 +99,10 @@ public sealed partial class Valley
     void PortCommand(Cmd c)
     {
         if (c.Op == Op.GoHome) { GoHome(); return; }
+        if (c.Op == Op.Barter) { Barter(c.Arg); return; }
+        if (c.Op == Op.Quay || c.Op == Op.Touch && c.Arg == -1 &&
+            (Local == 0 ? c.Tile is LeftLock or RightLock : c.Tile == Furnace))
+        { OrderWork(c.Tile); return; }
         if (c.Op == Op.Unload || c.Op == Op.Touch && c.Tile == Home && c.Arg == -1) { Unload(); return; }
         if (c.Op == Op.Touch && grid.Has(c.Tile) && Tiles[c.Tile].F == Base.Deck &&
             (c.Arg == -1 && Tiles[c.Tile].B is Block.Store or Block.Keg or Block.Basket ||
@@ -119,6 +132,7 @@ public sealed partial class Valley
         if (Anchor is not { } home) return;
         var hull = Hull(home.Berth);
         int delta = home.Helm - home.Berth;
+        string completion = WorkStage == 2 ? WorksName(Local) + "已启用。" : "";
         var land = (Cell[])home.Shore.Clone();
         foreach (int i in hull) land[i + delta] = Tiles[i];
         Bots = home.LandBots.Select(b => b with { }).Concat(Bots.Select(b => Carry(b, hull, delta))).ToList();
@@ -126,19 +140,24 @@ public sealed partial class Valley
         Trader = home.Trader is null ? null : home.Trader with { };
         Tiles = land; Site = home.Site; Local = home.Local; Ground = home.Ground; Clock = home.Clock;
         Anchor = null; Schema = 1; Voyages++; Pace = 0; Fx.Clear(); Rebuild();
-        Message($"第 {Voyages} 趟归航 · 已交 {Unloaded} 壶，船货带回原泊位。空格继续。");
+        Equipped = false; WorkStage = FiredAt = Bartered = 0;
+        Message($"第 {Voyages} 趟归航 · 已交 {Unloaded} 壶。{completion}船货带回原泊位，空格继续。");
     }
 
     void ValidatePassage()
     {
+        if (TideLevel is < 0 or > MaxWorks || ForgeLevel is < 0 or > MaxWorks || WorkStage is < 0 or > 2 ||
+            Bartered is < 0 or > 2 || !Away && (Equipped || WorkStage != 0 || FiredAt != 0 || Bartered != 0) ||
+            Away && PilotSeal != (Local == 0 && Bartered == 2) ||
+            Away && (FiredAt < 0 || FiredAt > Clock || WorkStage > 0 && Unloaded < 1 || WorkStage == 2 && WorkLevel < 1))
+            throw new InvalidDataException("港口工事存档不匹配");
         if (Anchor is not { } home) return;
-        bool ValidCrew(Person p) => grid.Has(p.At) && p.Id is >= 0 and < 5;
         var hull = Hull(home.Berth);
         if (Local is < 0 or > 1 || Clock is < 0 or >= PortTicks || Unloaded is < 0 or > OrderSize ||
             home.Site < 0 || home.Site >= Atlas.SiteCount(Seed) || home.Site == Site || home.Local is < 0 or > 2 ||
-            !Enum.IsDefined(home.Ground) || home.Shore.Length != W * H || home.Shore[Home].B != Block.Lamp ||
-            home.Shore.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.F) || !Enum.IsDefined(c.Roof)) ||
-            home.Roster.Any(p => !ValidCrew(p)) || home.LandBots.Any(b => !grid.Has(b.At)) ||
+            !Enum.IsDefined(home.Ground) || home.Shore is not { Length: W * H } || home.Shore[Home].B != Block.Lamp ||
+            home.Shore.Any(c => !ValidCell(c)) || home.Footprint == null || home.Roster == null || home.LandBots == null ||
+            home.Roster.Any(p => !ValidCrew(p)) || home.LandBots.Any(b => !ValidBot(b)) ||
             home.Trader is { } m && (!grid.Has(m.At) || m.Country is < 0 or > 2) ||
             !grid.Has(home.Helm) || hull.Count < 8 || hull.Count != home.Footprint.Length ||
             !hull.SetEquals(home.Footprint.Select(i => Destination(i, home.Helm, home.Berth))) ||

@@ -28,9 +28,18 @@ sealed partial class View
             d.Bar(341, 47, 180, 6, Math.Min(DayTicks, v.Clock), DayTicks, v.Clock >= Dark ? Blue : Gold);
             d.Fill(341 + 180 * Dark / DayTicks, 43, 2, 14, Red);
         }
-        d.Sprite("spirit_lamp", 570, 60, 40);
-        d.Text("灯火 " + v.Lamp, 601, 10, 126, 29, 17, Mint, 0, true); d.Bar(604, 46, 102, 6, v.Lamp, 100, Mint);
-        Button(746, 15, 112, 42, v.Pace == 0 ? "开始  ▸" : "暂 停", () => Key(Keys.Space), v.Pace == 0, "空格 · 暂停时仍可建造、投料");
+        if (v.Away)
+        {
+            d.Sprite("i_spirit_wine", 570, 56, 38);
+            d.Text($"船筐 {v.InBaskets} 壶", 601, 10, 126, 29, 17, Gold, 0, true);
+            d.Bar(604, 46, 102, 6, v.Unloaded, OrderSize, Gold);
+        }
+        else
+        {
+            d.Sprite("spirit_lamp", 570, 60, 40);
+            d.Text("灯火 " + v.Lamp, 601, 10, 126, 29, 17, Mint, 0, true); d.Bar(604, 46, 102, 6, v.Lamp, 100, Mint);
+        }
+        Button(746, 15, 112, 42, v.Pace == 0 ? "空格开工" : "暂 停", () => Key(Keys.Space), v.Pace == 0, "空格 · 暂停时仍可建造、投料");
         for (int k = 0; k < 3; k++)
         {
             int speed = 1 << k;
@@ -43,9 +52,30 @@ sealed partial class View
     (string, string) Objective()
     {
         var v = world; int keg = Array.FindIndex(v.Tiles, c => c.B == Block.Keg);
-        if (v.Away) return ($"{Ports[v.Local]}   ·   交酒 {v.Unloaded}/{OrderSize}",
-            v.Unloaded >= OrderSize ? "订单已满。按 G 返航，余货和正在酿的酒都会随船回去。" :
-            $"空手右键市集交酒，每壶换 {Rewards[v.Local]}。只收船筐里的酒，按 G 可提前返航。");
+        if (v.Away)
+        {
+            string title = $"{Ports[v.Local]}   ·   交酒 {v.Unloaded}/{OrderSize}";
+            int due = v.Unloaded == 0 ? 1 : v.FinishedHere ? 0 : v.WorkCost;
+            if (v.InBaskets < due)
+            {
+                if (!v.Tiles.Any(t => t.B == Block.Basket)) return (title, "船上缺成品筐。按 G 带货返航，在舟板上放一只成品筐。");
+                if (v.Pack[5] > 0) return (title, "背包里有酒。左键选米酒，右键船上成品筐装货。");
+                if (keg < 0) return (title, "船上没有酒桶。按 G 回谷，带酒装入船筐再启航。");
+                bool working = v.Bots.Count > 0 && v.Tiles.Any(t => t.B == Block.Store);
+                if (v.Bots.Any(b => b.Task == "道路不通")) return (title, "机关人走不通。可空手右键取酒，再装入船筐。返航后检查舱门。");
+                if (!working && v.Tiles.Any(t => t.B == Block.Keg && t.Count > 0))
+                    return (title, "空手右键取酒，左键选背包米酒，再右键船筐装酒。");
+                if (v.Tiles.Any(t => t.B == Block.Keg && (t.Work > 0 || t.Count > 0)) ||
+                    working && (v.Bots.Any(b => b.Cargo != 0) || v.Tiles.Any(t => t.B == Block.Store && t.Count >= 2)))
+                    return (title, working ? "船坊正在酿酒装筐。等酒入筐再交付，按 T 可与码头街坊换货。" : "船坊正在酿酒。等酒熟，空手右键收酒，再放进船筐。");
+                if (v.Pack[0] < 2) return (title, v.Local == 0 && v.Bartered == 0 ?
+                    "船上缺米，按 T 找汀兰换米。也可按 G 带着余货回谷。" : "船上缺米。按 G 回谷收稻，给原料仓补米再来。");
+                return (title, working ? "船坊缺米。左键选背包稻米，再右键船舱里的原料仓补米。" : "左键选稻米，再右键船上酒桶投 2 米。熟酒需手动装筐。");
+            }
+            return (title, v.Unloaded >= OrderSize ? "商单已满。按 G 返航，余酒与在制品随船回谷。" :
+                v.Unloaded > 0 && !v.FinishedHere ? $"余酒可卖给市集，也可留 {v.WorkCost} 壶施工。按 E 赴工，G 返航。" :
+                $"空手右键市集交酒，每壶换 {Rewards[v.Local]}。只收船筐里的酒，按 G 可提前返航。");
+        }
         if (helm >= 0) return ("选新泊位", "按船舵定位。移到南边的空地，整片变青后右键确认。红格有障碍。");
         if (v.People.Any(p => p.Hp <= 0)) return ("有人倒下了", "切到守备，右键用回春救人。也可以等门人带药来救。");
         if (v.Foes.Count > 0) return ("山道来袭", "守备栏选落雷，右键轰击敌群。受伤时用回春，灯火不足就修灯。");
@@ -55,9 +85,10 @@ sealed partial class View
         {
             if (v.Tiles[keg].Work > 0 && v.Rate[keg] == 4) return ("酒坊有屋顶了", "满铺地板，酿酒效率翻倍。按空格开始计时，酒熟后空手右键取酒。");
             if (v.Tiles[keg].Work > 0) return ("把酒坊围起来", "营造 → 木墙，补上门左边的缺口。按 R 检查顶棚，室内满铺地板效率翻倍。");
+            if (v.Pack[0] < 2) return ("米不够了", "空手右键原料仓取米，或等露天稻田成熟。按 M 也能向邻国购米。");
             return ("第一壶米酒", "左键点下方背包的稻米，举在手上，再右键点金框酒桶。空格开工。");
         }
-        if (v.Sales == 0 && v.Pack[5] > 0) return ("这壶酒留给谁", "打开山河卖酒可赚第一笔钱。也能留给渡口来客，或右键送给门人。");
+        if (v.Sales == 0 && v.Pack[5] > 0) return ("这壶酒留给谁", "M 卖酒，或留给渡口来客。来敌时按 H 让顾长风饮酒护身。");
         if (v.Tiles.Any(c => c.B is Block.Keg or Block.Basket && c.Count > 0) && v.Bots.Count == 0) return ("酒香满谷", "按 Esc 放下物品，空手右键点熟酒桶。米酒会进背包。");
         if (v.Sales > 0 && v.Bots.Count == 0) return ("让机关人接手", "工坊 → 机关人，右键放在路上。把米放进原料仓，留出门，等它送酒入筐。");
         if (v.Bots.Count > 0 && v.Contract == -1) return ("谁来收酒", "山河 → 签上门酒契。筐里有货，商队就会进谷。若把酒坊封死，客人也进不来。");
@@ -68,10 +99,15 @@ sealed partial class View
     {
         var v = world;
         d.Fill(Edge, Top, 360, Height - Top, JadePanel); d.Rule(Edge, Top, Edge, Height, Line);
-        var (title, help) = Objective();
         d.Fill(1095, 88, 330, 117, C(0x213a3b)); d.Fill(1095, 88, 4, 117, Gold);
-        d.Text(title, 1112, 97, 292, 31, 21, Gold, 0, true);
-        d.Para(help, 1113, 135, 299, 64, 16, White);
+        if (v.Foes.Count != 0) WatchPanel();
+        else if (lesson != Lesson.None) BrewGuide();
+        else
+        {
+            var (title, help) = Objective();
+            d.Text(title, 1112, 97, 292, 31, 21, Gold, 0, true);
+            d.Para(help, 1113, 135, 299, 64, 16, White);
+        }
         d.Text($"山门  /  {v.People.Count} 人", 1098, 213, 190, 34, 17, White, 0, true);
         d.Text($"床 {v.Beds}    米 {v.Pack[0]}    钱 {v.Pack[6]}", 1240, 213, 182, 34, 14, Dim, 2);
         int y = 253;
@@ -92,11 +128,29 @@ sealed partial class View
         var member = v.People.Find(p => p.Id == selected);
         if (member != null)
         {
-            d.Text(Book.Lore[member.Id], 1097, y + 2, 332, 27, 15, White);
-            d.Text(member.Memory, 1098, y + 35, 225, 30, 14, Dim);
+            bool hero = member.Id == 0 && !v.Away;
+            d.Text(hero ? "方向键走位并开工，停步驻守" : Book.Lore[member.Id], 1097, y + 2, 332, 27, 15, White);
+            if (hero)
+            {
+                Button(1097, y + 32, 128, 33, member.Vigor > 0 ? $"酒劲 {(member.Vigor + 9) / 10} 秒" : "饮酒   H",
+                    () => Key(Keys.H), member.Vigor > 0, "耗 1 壶酒，回血 30，八秒内出剑与减伤各加 6", 15);
+                d.Text($"酒 {v.Pack[5]} 壶", 1230, y + 32, 99, 33, 15, member.Vigor > 0 ? Gold : Dim, 1);
+            }
+            else if (v.Away)
+                Button(1097, y + 32, 328, 33, $"T   与{v.Neighbor}交谈    ·    " +
+                    (v.Bartered > 0 ? "本趟已换" : v.Local == 0 ? "补米 / 省船资" : "助锻 / 炼灵石"), MeetNeighbor, false, "每趟可选一项，交谈时暂停", 15);
+            else d.Text(member.Memory, 1098, y + 35, 225, 30, 14, Dim);
             if (!v.Away) Button(1335, y + 32, 90, 33, "自主", () => send(new(Op.Focus, 0, -1, selected)), false, "取消驻守或指派，恢复自主行动", 14);
         }
-        y += 80; d.Rule(1097, y, 1424, y, Line);
+        y += 80;
+        if (v.Away) { QuayPanel(y); y += 132; }
+        else if (v.TideLevel + v.ForgeLevel > 0)
+        {
+            d.Text($"水渠 {v.TideLevel}/2    灌溉 {v.WaterReach} 格    增产 {v.WaterBonus} 米", 1097, y, 325, 26, 15, Mint);
+            d.Text($"军炉 {v.ForgeLevel}/2    弩伤 {v.TowerDamage}    归灯减伤 {v.LampArmor}", 1097, y + 27, 325, 26, 15, Gold);
+            y += 62;
+        }
+        d.Rule(1097, y, 1424, y, Line);
         d.Text("谷 中 纪 事", 1096, y + 5, 185, 34, 16, Gold, 0, true);
         Button(1343, y + 6, 80, 30, "展开", () => Open("log"), false, "查看完整纪事", 14);
         y += 44;
@@ -105,7 +159,8 @@ sealed partial class View
             d.Text(note, 1097, y, 328, 25, 14, Dim); y += 28;
         }
         d.Fill(1096, 839, 328, 45, Black);
-        d.Text(v.Raid && v.Clock < Dark ? $"今夜防线：{(v.Front % W == 0 ? "西道" : "东道")}    ·    备好弩台" : "鼠标滚轮缩放    ·    WASD 移动", 1096, 840, 328, 41, 15, Mint, 1);
+        d.Text(v.Foes.Count > 0 ? "H 饮酒    ·    空格暂停下令" :
+            v.Raid && v.Clock < Dark ? $"今夜防线：{(v.Front % W == 0 ? "西道" : "东道")}    ·    Z 定位" : "方向键走位    ·    WASD 移镜", 1096, 840, 328, 41, 15, Mint, 1);
     }
     static readonly Block[][] groups = [[],[Block.Wall,Block.Door,Block.Floor,Block.Bed,Block.Table,Block.Bridge,Block.Harvest,Block.Remove],
         [Block.Farm,Block.Keg,Block.Store,Block.Basket,Block.Bot,Block.Altar,Block.Harvest,Block.Remove],
@@ -129,6 +184,8 @@ sealed partial class View
             for (int k = 0; k < tabs.Length; k++)
             {
                 int j = k; Button(14 + k * 96, Bottom + 8, 89, 32, tabs[k], () => { tab = j; Clear(); }, tab == k, "", 15);
+                if (tab != k && (k == 1 && lesson == Lesson.Wall || k == 0 && lesson == Lesson.Rice))
+                    d.Trim(14 + k * 96, Bottom + 8, 89, 32, Gold);
             }
             Button(498, Bottom + 8, 99, 32, "屋顶  R", ToggleRoof, roofs, "检查与规划每一格屋顶，不遮挡门人和家具", 15);
             Button(604, Bottom + 8, 90, 32, "走商  G", OpenPassage, v.Shipyard && v.Voyages == 0, "查看航线，把整座船坊开到客港", 15);
@@ -153,7 +210,8 @@ sealed partial class View
                 else { tool = tool == b ? Block.None : b; }
             }, tab == 0 ? itemHints[k] : Book.Plans[b].Hint + "   " + Cost(b));
             d.Fill(x, y, w - 6, 65, on ? C(0x495140) : hover ? C(0x2c4645) : JadePanel);
-            if (on) d.Trim(x, y, w - 6, 65, Gold); else d.Frame(x, y, w - 6, 65, hover ? Mint : Line);
+            bool next = k == 0 && (tab == 0 && lesson == Lesson.Rice || tab == 1 && lesson == Lesson.Wall);
+            if (on || next) d.Trim(x, y, w - 6, 65, Gold); else d.Frame(x, y, w - 6, 65, hover ? Mint : Line);
             if (tab == 0)
             {
                 ItemPic(k, x + 32, y + 54, 43);

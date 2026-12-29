@@ -5,6 +5,7 @@ import { registerOrbitArt } from './orbitArt.js';
 import { registerPortArt } from './portArt.js';
 import { registerLandscapeArt } from './landscapeArt.js';
 import { registerWildlifeArt } from './wildlifeArt.js';
+import { registerFieldKitArt } from './fieldKitArt.js';
 import { registerProduceArt } from './produceArt.js';
 import { makeAlchemyStove } from './apothecaryArt.js';
 import { registerWaterways } from './waterwayArt.js';
@@ -397,7 +398,8 @@ export function registerHdSprites(bank) {
   registerFieldDials(bank);
   registerSiegeArt(bank);
 
-  bank.buildings.alchemy_stove = makeAlchemyStove();
+  for (let f = 0; f < 4; f++) bank.buildings['alchemy_stove_' + f] = makeAlchemyStove(f);
+  bank.buildings.alchemy_stove = bank.buildings.alchemy_stove_0;
 
   // 聚变堆的备用贴图
   for (let f = 0; f < 4; f++) {
@@ -1235,6 +1237,7 @@ export function registerHdSprites(bank) {
     bank.items.tool_axe = bank.items.tool_axe_t0;
     bank.items.tool_hoe = bank.items.tool_hoe_t0;
     registerProduceArt(bank);
+    registerFieldKitArt(bank);
 
     // 7) 三阶科研设施 Hi-Bit 64x72 精灵（遵循左上光照 (-0.6,-0.7)、botPad=3、零枕形阴影）
     const TM = PALETTES.timber;

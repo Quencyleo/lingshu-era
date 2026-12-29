@@ -2,7 +2,8 @@
 // 默认「开始游戏」绝不锁屏、不弹长篇文字墙：直接落地地图可操作，仅在屏幕中上方轻现 1.8 秒水墨淡入标题后自动散去；
 // 同时完整保留 openPrologueReplay(game) 供玩家在标题页或设置内随时主动回看完整 12 秒电影感开场序章。
 
-import { DISCIPLE_NAMES, DISCIPLE_BACKGROUNDS, DISCIPLE_TRAITS } from './config.js';
+import { DISCIPLE_NAMES, DISCIPLE_BACKGROUNDS, DISCIPLE_TRAITS, TILE_SIZE } from './config.js';
+import { registerModuleState } from './saveMigrator.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 
 // ============================================================================
@@ -397,6 +398,41 @@ export function rollPartyForScenario(scenarioId = 'crashlanded') {
   return list;
 }
 
+// In-flight cargo is separate from goods already lying on the ground.
+// Rebuild stock and positions from the scenario, never from a saved bill.
+export function supplyPods(scenario, cx, cy) {
+  const drops = scenario?.scatterDrops;
+  if (!scenario?.dropPodLanding || !drops?.length) return [];
+  const offsets = [[74,-22],[-72,-16],[16,-68]];
+  const count = Math.min(offsets.length, Math.ceil(drops.length / 3));
+  const size = Math.ceil(drops.length / count);
+  return offsets.slice(0,count).map(([dx,dy],i)=>({
+    kind:'supply', serial:i, x:cx+dx, y:cy+dy, delay:.65+i*.32, duration:.86,
+    elapsed:0, landed:false, shockTimer:0, label:'灵舱补给',
+    drops:drops.slice(i*size,(i+1)*size),
+  }));
+}
+
+registerModuleState('landing_cargo',{
+  version:1, defaultState:()=>({pending:[]}),
+  serialize(game) {
+    return { pending:(game.openingDropPods || []).filter(p=>p?.kind==='supply' && !p.landed)
+      .map(p=>[p.serial,p.elapsed]) };
+  },
+  hydrate(game, state) {
+    const world=game.worlds?.surface, id=game.openingConfig?.scenario;
+    if (!world || !Object.hasOwn(OPENING_SCENARIOS,id) || !Array.isArray(state?.pending)) return;
+    const pending=state.pending.slice(0,3);
+    const pods=supplyPods(OPENING_SCENARIOS[id],(world.spawnX+.5)*TILE_SIZE,(world.spawnY+.5)*TILE_SIZE);
+    game.openingDropPods=pods.filter(p=>{
+      const time=pending.find(row=>Array.isArray(row) && row[0]===p.serial)?.[1];
+      if (!Number.isFinite(time) || time<0 || time>=p.delay+p.duration) return false;
+      p.elapsed=time;
+      return true;
+    });
+  },
+},{source:'intro'});
+
 export function buildOpeningChronicleNotice(game, cfg = {}) {
   const sc = OPENING_SCENARIOS[cfg.scenario] || OPENING_SCENARIOS.crashlanded;
   const st = STORYTELLERS[cfg.storyteller] || STORYTELLERS.qingyun;
@@ -423,21 +459,21 @@ let activeQuickBanner = null;
 
 const QUICK_BANNER_CSS = `
 .ls-quick-title-banner{
-  position:fixed;left:50%;top:15vh;transform:translate(-50%,-8px);z-index:8400;
+  position:fixed;left:50%;top:clamp(82px,14vh,148px);transform:translate(-50%,-8px);z-index:8400;
   pointer-events:none;user-select:none;text-align:center;
-  padding:14px 38px 13px;min-width:300px;max-width:86vw;
+  box-sizing:border-box;padding:10px 25px 11px;width:clamp(254px,36vw,480px);max-width:86vw;
   font-family:var(--font-cn,var(--font-serif,"Noto Serif SC","Songti SC","SimSun",serif));
   background:radial-gradient(ellipse at 50% 50%,rgba(14,18,22,.82) 0%,rgba(14,18,22,.52) 62%,rgba(14,18,22,0) 100%);
   opacity:0;animation:lsQuickTitleFade var(--ls-qt-dur,1.8s) cubic-bezier(.22,.61,.36,1) forwards;
 }
 .ls-quick-title-eyebrow{
-  font-size:11px;letter-spacing:6px;color:#8ef0d8;opacity:.88;margin-bottom:4px;
+  font-size:12px;letter-spacing:2px;color:#aef4e3;margin-bottom:3px;
   text-shadow:0 1px 4px rgba(0,0,0,.85);
 }
 .ls-quick-title-main{
   font-size:clamp(22px,3.2vw,32px);font-weight:900;letter-spacing:6px;color:#fbe6b2;
   text-shadow:0 2px 0 #1b1008,0 0 18px rgba(251,191,36,.42),0 4px 16px rgba(0,0,0,.85);
-  white-space:nowrap;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .ls-quick-title-rule{
   width:180px;height:2px;margin:7px auto 6px;
@@ -447,6 +483,12 @@ const QUICK_BANNER_CSS = `
   font-size:12px;letter-spacing:2.5px;color:rgba(241,245,249,.86);
   text-shadow:0 1px 6px rgba(0,0,0,.92);
 }
+@media(max-height:620px),(max-width:980px){
+  .ls-quick-title-banner{top:80px;padding:6px 10px;width:288px}
+  .ls-quick-title-main{font-size:21px;letter-spacing:3px}
+  .ls-quick-title-eyebrow,.ls-quick-title-sub{letter-spacing:1px;font-size:11px}
+}
+body:has(#modalBackdrop:not(.hidden)) .ls-quick-title-banner{visibility:hidden}
 @keyframes lsQuickTitleFade{
   0%{opacity:0;transform:translate(-50%,-12px) scale(.97);}
   17%{opacity:1;transform:translate(-50%,0) scale(1);}

@@ -237,7 +237,7 @@ export function apothecaryIcons(kit) {
 }
 
 // 双螭抱焰炉。主界面投料时所见丹炉与地表建筑共用，炉火以炭芯明暗表现。
-export function makeAlchemyStove() {
+export function makeAlchemyStove(frame = 0) {
   const verdigris = ramp('#377e75',{warm:'#cde5a8',cool:'#10152e',contrast:1.4});
   const copper = ramp('#b86b3d',{warm:'#ffe69c',cool:'#251528',contrast:1.6});
   return art(64,88,s=>{
@@ -266,8 +266,10 @@ export function makeAlchemyStove() {
     for(const x of [7,47]) box(s,x,71,10,8,bronze,3,metal);
     ring(32,68,21,7,copper,4);
     s.disc(32,68,16,5,ink.dk,4,metal);
-    for (const [x,h] of [[21,6],[27,11],[32,14],[38,8],[43,10]]) {
-      face(s,[x-4,68,x-3,65,x+1,68-h,x+1,64,x+4,62,x+4,68],ember.md,5);
+    const phase=frame & 3, dx=[0,-1,0,1][phase], top=[39,40,41,40][phase];
+    for (const [x,base] of [[21,6],[27,11],[32,14],[38,8],[43,10]]) {
+      const h=base+[0,2,0,-2][(phase+x)&3];
+      face(s,[x-4,68,x-3,65,x+1-dx,68-h,x+1,64,x+4,62,x+4,68],ember.md,5);
       face(s,[x-3,69,x,68-h*.6,x+3,69],ember.b,5);
       s.line(x-1,68,x,65,ember.lt,5,MAT.SPARKLE,2);
     }
@@ -298,8 +300,11 @@ export function makeAlchemyStove() {
     }
     ring(32,45,9,9,bronze,12);
     s.disc(32,45,7,7,ink.dk,13,metal);
-    face(s,[27,48,27,43,30,46,30,41,33,39,33,44,36,42,37,47,34,50,30,50],ember.b,14);
-    face(s,[30,48,32,43,35,48,33,50,31,50],ember.hi,14,MAT.SPARKLE);
+    // 炉膛内火舌轮转，火光在铜圈下沿反射，鼎身和炉底保持不动。
+    face(s,[27,48,27,43+dx,30,46,30+dx,top+2,33+dx,top,33,44,36,42-dx,37,47,34,50,30,50],ember.b,14);
+    face(s,[30,48,32+dx,top+4,35,48,33,50,31,50],ember.hi,14,MAT.SPARKLE);
+    s.line(29+dx,51,34+dx,51,phase===2?copper.lt:ember.lt,14,metal);
+    s.px(36-dx,46+dx,ember.hi,14,MAT.SPARKLE);
     box(s,27,56,11,5,bronze,15,metal);
     gem(s,32,59,4,jade,15,false);
     turn(15,[4,8,11,13,14,15,15,15,16,17,17,18,18,18],verdigris,16);

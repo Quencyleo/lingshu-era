@@ -144,7 +144,7 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
   </svg>`;
 }
 
-export function drawBearing(ctx,g) {
+export function drawBearing(ctx,g,avoid=[],view=null) {
   const dest=g.activeLayer==='cavern'?surveyBearing(g):
     g.activeLayer==='surface'?(urgentBearing(g) || hillBearing(g) || g._trailBearing || g.worldDepth?.compassTarget):null;
   const p=g.player;
@@ -153,22 +153,45 @@ export function drawBearing(ctx,g) {
   const dist=Math.hypot(dx,dy);
   if (!Number.isFinite(dist)) return;
   const close=dist<3*TILE_SIZE;
-  const d=close?dist:Math.min(128,dist);
-  const x=Math.round(p.x+d*dx/(dist||1)),y=Math.round(p.y+d*dy/(dist||1));
+  const title=String(dest.name||'目标')+(close?' · 抵达':' · '+Math.round(dist/TILE_SIZE)+'格');
+  const scale=view?.scale || 1;
+  const symbol=view ? Math.max(.6,Math.min(1.2,1.4*scale)) : 1;
   ctx.save();
-  ctx.translate(x,y);
+  ctx.font='bold '+(view?13:10)+'px sans-serif';
+  const half=(ctx.measureText?.(title)?.width || title.length*12)*scale*.5+4*scale;
+  const clear=(x,y,rx,ry)=>!(view && (x-rx<view.left || x+rx>view.right ||
+      y-ry<view.top || y+ry>view.bottom)) &&
+    !avoid.some(r=>x+rx>r.left && x-rx<r.right && y+ry>r.top && y-ry<r.bottom);
+  // 远途只沿原方向内收，不让文字压住货物、应急口粮与门人名册。
+  // 抵达后以实址为准。字放不下时保留指向，不在画面里另造一个目的地。
+  const gap=12*symbol+12*scale;
+  const start=Math.min(128,dist), stop=close?start:Math.min(46,start);
+  let mark=null;
+  for (let d=start;d>=stop;d-=12) {
+    const x=Math.round(p.x+d*dx/(dist||1)),y=Math.round(p.y+d*dy/(dist||1));
+    if (!clear(x,y,12*symbol,12*symbol)) continue;
+    mark??={x,y};
+    const offset=clear(x,y-gap,half,10*scale)?-gap:clear(x,y+gap,half,10*scale)?gap:null;
+    if (offset!=null) { mark={x,y,offset}; break; }
+  }
+  if (!mark) { ctx.restore(); return; }
+  ctx.translate(mark.x,mark.y);
   const a=Math.atan2(dy,dx);
   ctx.lineWidth=2;
   ctx.lineJoin='round';
   ctx.strokeStyle='#183638';
   ctx.fillStyle=dest.urgent?'#ffb097':'#ffe8a1';
   ctx.save();
+  if (symbol!==1) ctx.scale(symbol,symbol);
   ctx.rotate(a);
   ctx.beginPath();ctx.moveTo(10,0);ctx.lineTo(-6,-6);ctx.lineTo(-3,0);ctx.lineTo(-6,6);ctx.closePath();
   ctx.stroke();ctx.fill();ctx.restore();
-  ctx.textAlign='center';ctx.font='bold 10px sans-serif';ctx.lineWidth=3;
-  const title=String(dest.name||'目标')+(close?' · 抵达':' · '+Math.round(dist/TILE_SIZE)+'格');
-  ctx.strokeText(title,0,-14);ctx.fillText(title,0,-14);ctx.restore();
+  if (mark.offset!=null) {
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=3;
+    if (scale!==1) ctx.scale(scale,scale);
+    ctx.strokeText(title,0,mark.offset/scale);ctx.fillText(title,0,mark.offset/scale);
+  }
+  ctx.restore();
 
 }
 

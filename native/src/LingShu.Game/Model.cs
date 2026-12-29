@@ -9,7 +9,7 @@ public enum Base { Earth, Floor, Deck }
 public enum Ceiling { Auto, Covered, Open }
 public enum Item { Rice, Wood, Stone, Jade, Herb, Wine, Coin }
 public enum Block { None, Lamp, Wall, Door, Floor, Bridge, Farm, Bed, Keg, Store, Basket, Bot, Tower, Spike, Altar, Table, Deck, Helm, Motor, Sword, Ruin, Pillar, Remove, Harvest, Lightning, Heal, Fix, Roof, Skylight, AutoRoof }
-public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome }
+public enum Op { Speed, Place, Touch, Order, Decide, Trade, Focus, Launch, Continue, Save, Load, Fresh, Cancel, Moor, Flotilla, Sail, Unload, GoHome, Stride, Drink, Quay, Barter, Cut, Ward }
 public readonly record struct Cmd(Op Op, int Arg = 0, int Tile = -1, int Who = 0);
 public record Plan(string Name, string Hint, int Wood = 0, int Stone = 0, int Jade = 0, int Coin = 0);
 public static class Book
@@ -68,6 +68,7 @@ public struct Cell
 }
 public sealed record Person
 {
+    public int Vigor, CutWait, WardWait, Parry;
     public int Id, At, Prev = -1, Step, Dir, Hp = 100, Trust = 70, Level, Target = -1, Work, Cool, Down, Trip, Guard, Study;
     public Block Relic;
     public string Task = "待命", Memory = "初入山谷";
@@ -82,9 +83,14 @@ public sealed record Robot
 public sealed record Hostile
 {
     public int At, Prev = -1, Hp, Max, Step, Cool, Type;
+    public int Aim = -1, Windup, Recover;
 }
 public sealed record Decision(string Title, string Body, int Portrait, string[] Options, int Actor = -1);
-public sealed record Vfx(int At, int From, string Label, int Life, int Kind);
+public sealed record Vfx(int At, int From, string Label, int Life, int Kind)
+{
+    // Display-only, absent from saves. The UI can finish a pulse even while the world is paused.
+    public long Born { get; } = Environment.TickCount64;
+}
 public sealed partial class Valley
 {
     public const int W = 42, H = 30, Home = 15 * W + 21, DayTicks = 600, Dark = 430;
@@ -121,7 +127,11 @@ public sealed partial class Valley
         History.Insert(0, $"{Day}日  {s}"); if (History.Count > 70) History.RemoveAt(History.Count - 1);
         Hint(s);
     }
-    public void Effect(int t, string s, int type = 0, int from = -1) => Fx.Add(new(t, from, s, 12, type));
+    public void Effect(int t, string s, int type = 0, int from = -1)
+    {
+        if (Fx.Count >= 48) Fx.RemoveAt(0);
+        Fx.Add(new(t, from, s, 12, type));
+    }
     public int Qty(Item i) => Pack[(int)i];
     public bool Pass(int i) => grid.Has(i) && Tiles[i].B != Block.Wall &&
         (Tiles[i].T is Terrain.Grass or Terrain.Herb || Tiles[i].B == Block.Bridge);
@@ -152,6 +162,7 @@ public sealed partial class Valley
                 (t.Roof == Ceiling.Covered || t.Roof == Ceiling.Auto && Rooms[i] > 0);
             Rate[i] = !Indoor(i) ? 2 : bare[Rooms[i]] ? 3 : 4;
         }
+        FindWorkshops();
         Revision++;
     }
     public Valley Freeze()
@@ -164,17 +175,43 @@ public sealed partial class Valley
     }
     static readonly JsonSerializerOptions options = new() { IncludeFields = true };
     public string Serialize() => JsonSerializer.Serialize(this, options);
+    public void SaveTo(string path)
+    {
+        var payload = Serialize();
+        // The same validation protects manual saves, voyage transitions and the final snapshot.
+        Read(payload);
+        Disk.Commit(path, payload, previous =>
+        {
+            try { Read(previous); return true; }
+            catch (Exception e) when (e is JsonException or InvalidDataException or NullReferenceException) { return false; }
+        });
+    }
     public static Valley Read(string json)
     {
         var v = JsonSerializer.Deserialize<Valley>(json, options) ?? throw new InvalidDataException();
-        if (v.Schema != (v.Away ? 2 : 1) || v.Tiles.Length != W * H || v.Tiles[Home].B != Block.Lamp || v.Pack.Length != 7 || v.Rep.Length != 3 ||
-          v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) || v.TradeDay.Length != 3 || v.People.Any(a => !v.grid.Has(a.At) || a.Id < 0 || a.Id >= 5) ||
-          v.Bots.Any(a => !v.grid.Has(a.At)) || v.Foes.Any(a => !v.grid.Has(a.At)) || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) ||
-          v.Tiles.Any(c => !Enum.IsDefined(c.B) || c.B.IsRoofOrder() || !Enum.IsDefined(c.T) || !Enum.IsDefined(c.Roof))) throw new InvalidDataException("存档格式不匹配");
+        if (v.Schema != (v.Away ? 2 : 1) || v.Tiles is not { Length: W * H } || v.Tiles[Home].B != Block.Lamp ||
+            v.Pack is not { Length: 7 } || v.Pack.Any(x => x < 0) || v.Rep is not { Length: 3 } ||
+            v.Local is < 0 or > 2 || !Enum.IsDefined(v.Ground) || v.Clock < 0 || v.Pace is not (0 or 1 or 2 or 4) ||
+            v.Contract is < -1 or > 2 || v.Trader is { } m && (!v.grid.Has(m.At) || m.Country is < 0 or > 2) ||
+            v.TradeDay is not { Length: 3 } || v.People == null || v.People.Any(a => !v.ValidCrew(a)) ||
+            v.Bots == null || v.Bots.Any(a => !v.ValidBot(a)) || v.Foes == null || v.Foes.Any(e => !v.ValidFoe(e)) ||
+            v.History == null || v.Site < 0 || v.Site >= Atlas.SiteCount(v.Seed) || v.Tiles.Any(c => !ValidCell(c)))
+            throw new InvalidDataException("存档格式不匹配");
         if (v.Seed == Atlas.EarthSeed && !Atlas.HasEarth) throw new InvalidDataException("请恢复地球地图包后再读档");
         v.ValidatePassage();
         int rev = v.Revision; v.Rebuild(); v.Revision = rev; return v;
     }
+    static bool ValidCell(Cell c) => Enum.IsDefined(c.B) && !c.B.IsRoofOrder() && Enum.IsDefined(c.T) &&
+        Enum.IsDefined(c.F) && Enum.IsDefined(c.Roof) && c.Count >= 0;
+    bool ValidCrew(Person p) => p != null && grid.Has(p.At) && p.Id is >= 0 and < 5 && p.Dir is >= 0 and <= 3 &&
+        (p.Target == -1 || grid.Has(p.Target)) && p.Vigor is >= 0 and <= WineTicks &&
+        p.Parry is >= 0 and <= ParryTicks && p.CutWait is >= 0 and <= CutDelay && p.WardWait is >= 0 and <= WardDelay;
+    bool ValidBot(Robot b) => b != null && grid.Has(b.At) && (b.To == -1 || grid.Has(b.To)) &&
+        (b.Reserved == -1 || grid.Has(b.Reserved));
+    bool ValidFoe(Hostile e) => e != null && grid.Has(e.At) && e.Type is >= 0 and <= 2 &&
+        e.Windup >= 0 && e.Windup <= WarningTicks(e.Type) && e.Recover is >= 0 and <= 50 &&
+        (e.Windup == 0 ? e.Aim == -1 : grid.Has(e.Aim) && (e.Type == 2 && Dist(e.At, e.Aim) <= 3 ||
+        e.Type == 1 && Dist(e.At, e.Aim) is >= 2 and <= 4 && (e.At / W == e.Aim / W || e.At % W == e.Aim % W)));
 }
 public sealed class ModHub : IRegistry
 {

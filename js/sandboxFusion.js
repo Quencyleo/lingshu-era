@@ -2,6 +2,8 @@ import { registerNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { receiveToPocket, storedUnits, isPlayerNearStorage, getPocketUsage, settleFieldSpend,
   canPocketAccept, reconcilePocketAndStorage, warehouseCounts } from './coreOverhaul.js';
 import { exchangeTreasuryStock } from './coopProduction.js';
+import { recordDiscipleFirst } from './sectLives.js';
+import { shadowEssence } from './combatRewards.js';
 // ============================================================================
 // 《灵枢纪元：万象宗门》v3.6.0 —— 五象合一深度沙盒核心引擎 (js/sandboxFusion.js)
 // ----------------------------------------------------------------------------
@@ -562,6 +564,9 @@ export function validateSandboxFusionPayload(raw) {
     if (!Number.isSafeInteger(b.target) || b.target < 1 || b.target > 9999) return { ok: false, reason: 'invalid_bill_target' };
     if (!Number.isSafeInteger(b.remaining) || b.remaining < 0 || b.remaining > 9999) return { ok: false, reason: 'invalid_bill_remaining' };
     if (typeof b.enabled !== 'boolean') return { ok: false, reason: 'invalid_bill_enabled' };
+    if (b.work != null && (!Number.isFinite(b.work) || b.work<0 || b.work>=5)) {
+      return { ok:false, reason:'invalid_bill_work' };
+    }
   }
   if (!isPlainObject(raw.bundles)) return { ok: false, reason: 'invalid_bundles' };
   for (const [bid, arr] of Object.entries(raw.bundles)) {
@@ -607,6 +612,7 @@ export function serializeSandboxFusion(game) {
       target: clamp(Math.floor(Number(b.target) || 1), 1, 9999),
       remaining: clamp(Math.floor(Number(b.remaining) || 0), 0, 9999),
       enabled: Boolean(b.enabled),
+      ...(b.work>0 && b.work<5 ? {work:b.work} : {}),
       ...(b.shared ? { shared: true } : {}),
     })),
     bundles: Object.fromEntries(
@@ -854,31 +860,58 @@ export function getNightWatch(game) {
   return eligible[shift % eligible.length];
 }
 
+const pillProducts = new Set(['pill_qi','pill_foundation','pill_nine_turn','peach_elixir','dragon_pill','void_tonic']);
+const billRecipes = new Map(RECIPES.map(r=>[r.id,r]));
+const stations = new Set(['alchemy_stove','alchemy_hall','sect_palace','furnace','assembler','academy','ferment_barrel','artisan_keg','drying_rack']);
+
 function hasActiveWorkshopAndCrafter(game) {
-  const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
-  let crafters = 0;
-  const watch = getNightWatch(game);
-  for (const d of disciples) {
-    if (!availableResident(d) || d === watch || d.state?.startsWith?.('激战')) continue;
-    const craftPrio = Number(d.workPriorities?.craft ?? (d.jobs?.craft === false ? 0 : 3));
-    if (craftPrio > 0) crafters++;
+  const workers=[];
+  const watch=getNightWatch(game);
+  for (const d of game.disciples || []) {
+    if (!availableResident(d) || d===watch || d._podLanding || d.state?.startsWith?.('激战')) continue;
+    if (Number(d.workPriorities?.craft ?? (d.jobs?.craft===false?0:3))>0) workers.push(d);
+    if (workers.length===2) break;
   }
-  if (crafters <= 0) return { ready: false, crafters: 0, hasStation: false };
-  const sw = game?.worlds?.surface;
-  let hasStation = false;
-  const stationIds = new Set(['alchemy_stove', 'alchemy_hall', 'sect_palace', 'furnace', 'assembler', 'academy', 'ferment_barrel', 'artisan_keg', 'drying_rack']);
-  if (sw?._buildingCoords) {
+  const sw=game.worlds?.surface;
+  const stoves=[];
+  let hasStation=false;
+  if (workers.length && sw?._buildingCoords) {
     for (const key of sw._buildingCoords) {
-      const [tx, ty] = key.split(',').map(Number);
-      const t = WorldMod.getTile?.(sw, tx, ty, false);
-      const b = t?.building;
-      if (b && !b.blueprint && !b.isBlueprint && !b.hostile && !b.dormant && Number(b.hp) > 0 && stationIds.has(b.id)) {
-        hasStation = true;
-        break;
+      const [x,y]=key.split(',').map(Number);
+      const t=WorldMod.getTile(sw,x,y,false), b=t?.building;
+      if (!b || b.blueprint || b.isBlueprint || b.hostile || b.dormant || b.isPart || !(b.hp>0) || !stations.has(b.id)) continue;
+      hasStation=true;
+      if (b.id==='alchemy_stove' || b.id==='alchemy_hall') {
+        const room=WorldMod.getRoomAtTile(sw,x,y);
+        stoves.push({x,y,bonus:room?.specialty==='alchemy' ? room.prodBonus : 0});
       }
     }
   }
-  return { ready: crafters > 0 && hasStation, crafters, hasStation };
+  stoves.sort((a,b)=>b.bonus-a.bonus || a.y-b.y || a.x-b.x);
+  return { workers, crafters:workers.length, hasStation, stoves };
+}
+
+// Select no more than two actual workers, and no more than one batch on a
+// given stove. An unavailable earlier order leaves its slot to the next one.
+function allocateBills(game, workshop, rows) {
+  const active=[];
+  let nextStove=0;
+  if (!workshop.hasStation) return active;
+  for (const bill of rows) {
+    if (active.length>=workshop.workers.length) break;
+    const recipe=bill?.enabled && billRecipes.get(bill.recipeId);
+    if (!recipe || (recipe.reqTech && !game.hasTech?.(recipe.reqTech) && !game._devGodMode)) continue;
+    const output=Object.keys(recipe.out)[0];
+    const stock=bill.shared ? game.coopTreasury?.items : game.inv;
+    if (!output || (bill.mode==='count' ? bill.remaining<=0 : (stock?.[output]||0)>=bill.target)) continue;
+    const pill=pillProducts.has(output);
+    if (pill && nextStove>=workshop.stoves.length) continue;
+    if (Object.entries(recipe.in).some(([id,n])=>(bill.shared ? stock?.[id]||0 : billStock(game,id))<n)) continue;
+    if (!bill.shared && recipeSupply(game,true).plan(recipe,1).reason==='warehouse_full') continue;
+    const stove=pill ? workshop.stoves[nextStove++] : null;
+    active.push({bill, recipe, output, stove, worker:workshop.workers[active.length]});
+  }
+  return active;
 }
 
 export function getWorkBillStatus(game, bill) {
@@ -916,8 +949,17 @@ export function getWorkBillStatus(game, bill) {
   if (!bill.shared && recipeSupply(game,true).plan(recipe,1).reason === 'warehouse_full') {
     return { state:'warehouse_full', text:'仓容不足，请先腾出成品空间', color:'#fbbf24' };
   }
-  const progress = (_tickStateByGame.get(game)?.billAccum || 0) / 5;
-  return { state: 'running', text: '排产就绪（约 5 秒内自动成单）', color: '#38f9d7', progress };
+  if (pillProducts.has(primaryOut) && !workshop.stoves.length) {
+    return {state:'no_station',text:'炼丹需要可用的炼丹灶或丹坊',color:'#fbbf24'};
+  }
+  const slot=allocateBills(game,workshop,game.sandboxFusion?.bills || [bill]).find(row=>row.bill===bill || row.bill.id===bill.id);
+  const progress=(bill.work||0)/5;
+  if (!slot) return {state:'queued',text:'等待门人或空炉',color:'#d5b881',progress};
+  const rate=1+(slot.stove?.bonus||0);
+  const time=((5-(bill.work||0))/rate).toFixed(1);
+  const who=slot.worker.name||'门人';
+  const text=who+(rate>1?' · 炼丹房 +30%':'')+' · 余 '+time+' 秒';
+  return {state:'running',text,color:'#38f9d7',progress,station:slot.stove,output:primaryOut};
 }
 
 export function blendFreshnessOnGain(game, itemId, addedQty = 1) {
@@ -1054,64 +1096,41 @@ function billStock(game,id,foodFloor=0) {
   return Math.max(0,storedUnits(game,id)-hold);
 }
 
-function tickWorkBills(game) {
-  if (!isHostAuthority(game)) return 0;
-  const st = ensureSandboxFusionState(game);
-  if (!st.bills.length && !isStewarding(game)) return 0;
-  const workshop = hasActiveWorkshopAndCrafter(game);
-  if (!workshop.ready) return 0;
-
-  let executed = 0;
-  const maxPerTick = Math.min(2, workshop.crafters);
-  for (const bill of st.bills) {
-    if (executed >= maxPerTick) break;
-    if (!bill || !bill.enabled) continue;
-    const recipe = RECIPES.find(r => r.id === bill.recipeId);
-    if (!recipe) continue;
-    if (recipe.reqTech && !game.hasTech?.(recipe.reqTech) && !game._devGodMode) continue;
-    const primaryOut = Object.keys(recipe.out || {})[0];
-    if (!primaryOut) continue;
-
-    if (bill.mode === 'until') {
-      const stock = bill.shared ? game.coopTreasury?.items : game.inv;
-      const curStock = Math.floor(Number(stock?.[primaryOut]) || 0);
-      if (curStock >= bill.target) continue;
-    } else if (bill.mode === 'count') {
-      if (bill.remaining <= 0) {
-        bill.enabled = false;
-        continue;
-      }
+// Work belongs to the order. Moving a stove, pausing the order, a wall
+// breach or changing staff can affect future work only. Inputs and output
+// settle once in the same transaction as a manual batch.
+function tickWorkBills(game, st, ts, dt) {
+  if (!isHostAuthority(game)) return;
+  const workshop=hasActiveWorkshopAndCrafter(game);
+  if (!workshop.hasStation) return;
+  const active=allocateBills(game,workshop,st.bills);
+  for (const {bill,recipe,output,stove,worker} of active) {
+    const work=(bill.work || 0)+dt*(1+(stove?.bonus || 0));
+    if (work<5-1e-8) { bill.work=work; continue; }
+    const result=bill.shared ? exchangeTreasuryStock(game,recipe.in,recipe.out) :
+      makeRecipe(game,recipe.id,1,true);
+    if (!result.ok) continue;
+    bill.work=Math.max(0,work-5)%5;
+    st.stats.billsFulfilled=(st.stats.billsFulfilled||0)+1;
+    if (bill.mode==='count' && --bill.remaining<=0) {
+      bill.enabled=false;
+      bill.work=0;
     }
-
-    if (!bill.shared && Object.entries(recipe.in).some(([id, n]) => billStock(game,id)<n)) continue;
-    const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : makeRecipe(game, recipe.id, 1, true);
-    if (res.ok) {
-      executed++;
-      st.stats.billsFulfilled = (st.stats.billsFulfilled || 0) + 1;
-      if (bill.mode === 'count') {
-        bill.remaining = Math.max(0, bill.remaining - 1);
-        if (bill.remaining <= 0) bill.enabled = false;
-      }
-      const outName = ITEMS[primaryOut]?.name || primaryOut;
-      const outQty = (recipe.out[primaryOut] || 1) * res.outMult;
-      game.addLog?.(
-        `[宗门工单] 门人按单炼成 ${outName}×${outQty}${res.critDouble ? '（百工双成暴击！）' : ''}`,
-        'note'
-      );
-    }
+    const qty=recipe.out[output]*(result.outMult||1);
+    if (!bill.shared) recordDiscipleFirst(game,worker,stove?'pill':'craft',output,qty,stove);
+    game.addLog?.(`[宗门工单] ${worker.name||'门人'}制成 ${ITEMS[output]?.name||output}×${qty}${result.critDouble?'（百工双成）':''}`,'note');
   }
-  if (executed < maxPerTick) {
-    const recipeId = mealOrder(game, st);
-    if (recipeId) {
-      const res = makeRecipe(game, recipeId, 1, true);
-      if (res.ok) {
-        const n = RECIPES.find(r => r.id === recipeId).out.spirit_meal * res.outMult;
-        game.addLog?.('内务 · 灶房补制灵米仙膳 ×' + n, 'note');
-        executed++;
-      }
-    }
+  if (active.length>=workshop.workers.length) return;
+  const recipeId=mealOrder(game,st);
+  if (!recipeId) { ts.mealWork=0; return; }
+  ts.mealWork=(ts.mealWork||0)+dt;
+  if(ts.mealWork<5-1e-8) return;
+  ts.mealWork=Math.max(0,ts.mealWork-5)%5;
+  const res=makeRecipe(game,recipeId,1,true);
+  if(res.ok) {
+    const n=billRecipes.get(recipeId).out.spirit_meal*res.outMult;
+    game.addLog?.('内务 · 灶房补制灵米仙膳 ×'+n,'note');
   }
-  return executed;
 }
 
 // ============================================================================
@@ -1517,36 +1536,29 @@ export function onNewDayFusion(game) {
  * 当掌门击杀虚空影魔，或在道心 < 45 的心魔试炼态下斩杀强敌/妖王时，
  * 掉落稀世灵粹（纯化灵石 + 概率虚空结晶/秘境阵芯）并瞬回道心与修为！
  */
-export function onEnemyKilledInFusion(game, enemy) {
-  if (!game?.player || !enemy) return null;
+export function onEnemyKilledInFusion(game, enemy, opts = {}) {
+  if (!game?.player || !enemy || enemy._essenceSettled || !isHostAuthority(game)) return null;
+  const offer = shadowEssence(enemy);
   const sanity = Number(game.player.sanity ?? 100);
-  const isShadow = enemy.typeId === 'shadow_fiend' || enemy.typeId === 'shadow_splitter';
-  const lowSanityTrial = sanity < 45;
-  if (!isShadow && !(lowSanityTrial && (enemy.isBoss || enemy.isElite || enemy.maxHp >= 140))) {
-    return null;
-  }
-
+  if (!offer || (!offer.shadow && !(sanity < offer.threshold))) return null;
+  enemy._essenceSettled = true;
   const st = ensureSandboxFusionState(game);
-  const stoneBonus = isShadow ? 2 : 1;
-  game.addItem?.('spirit_stone', stoneBonus);
-  let rareDrop = null;
-  if (lowSanityTrial && Math.random() < (enemy.isBoss ? 0.65 : 0.28)) {
-    rareDrop = enemy.isBoss ? 'realm_core' : 'void_crystal';
-    if (Object.prototype.hasOwnProperty.call(ITEMS, rareDrop)) {
-      game.addItem?.(rareDrop, 1);
-    } else {
-      rareDrop = null;
-    }
-  }
-  game.player.sanity = Math.min(100, sanity + (isShadow ? 18 : 12));
-  game.player.cultivation = (game.player.cultivation || 0) + (isShadow ? 35 : 22);
-  st.stats.shadowEssenceClaims = (st.stats.shadowEssenceClaims || 0) + 1;
+  const { stoneBonus, cultBonus, rareId } = offer;
+  const rareDrop = sanity < offer.threshold && Math.random()*100 < offer.chancePct && ITEMS[rareId]
+    ? rareId : null;
 
-  const extraLbl = rareDrop ? ` + ${ITEMS[rareDrop]?.name || rareDrop}×1` : '';
-  game.spawnFloat?.(enemy.x, enemy.y - 28, `斩魔淬魂 +${stoneBonus}灵石${extraLbl}`, '#c084fc');
+  // 兼容旧模块单独调用。战斗统一经地面战利品结算，修为只走战斗衰减与上限。
+  if (!opts.toGround) {
+    game.addItem?.('spirit_stone', stoneBonus);
+    if (rareDrop) game.addItem?.(rareDrop, 1);
+  }
+  game.player.sanity = Math.min(100, sanity + offer.sanityGain);
+  st.stats.shadowEssenceClaims = (st.stats.shadowEssenceClaims || 0) + 1;
+  const extraLbl = rareDrop ? ` · ${ITEMS[rareDrop].name}×1` : '';
+  game.spawnFloat?.(enemy.x, enemy.y - 28, '斩魔淬魂', '#c084fc');
   game.spawnParticles?.(enemy.x, enemy.y, '#c084fc', 12);
-  game.addLog?.(`【斩魔淬魂】道心破妄！斩杀 ${enemy.name || '心魔'} 炼得纯化灵石×${stoneBonus}${extraLbl}，道心回稳！`, 'gold');
-  return { stoneBonus, rareDrop };
+  game.addLog?.(`【斩魔淬魂】斩杀${enemy.name || '心魔'}，道心回稳。额外${opts.toGround ? '掉落' : '获得'}灵石×${stoneBonus}${extraLbl}。`, 'gold');
+  return { stoneBonus, rareDrop, cultBonus, shadow: offer.shadow };
 }
 
 // ============================================================================
@@ -1922,11 +1934,14 @@ export function updateSandboxFusion(game, dt) {
     ts.pruneAccum = 0;
     pruneTaskReservations(game);
   }
-  ts.billAccum += dt;
-  if (ts.billAccum >= 5.0) {
-    ts.billAccum = 0;
-    tickWorkBills(game);
-  }
+  if (st.bills.length || isStewarding(game)) {
+    ts.billAccum += dt;
+    if (ts.billAccum>=.05-1e-8) {
+      const workTime=ts.billAccum;
+      ts.billAccum=0;
+      tickWorkBills(game,st,ts,workTime);
+    }
+  } else ts.billAccum=0;
   // 玩家处于动态环境灵脉共鸣时缓慢滋养道心/灵气
   const res = getActiveTileResonance(game);
   if (res && game.player && !game.player.downed) {

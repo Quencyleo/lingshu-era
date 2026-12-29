@@ -1,3 +1,4 @@
+import { grantTriumph } from './cultivationPath.js';
 import { shipArt } from './portArt.js';
 // 灵枢纪元 · 360° 深空仙舟星舰舰队大战引擎（零外部资源，纯程序化高清像素 60 FPS）
 // 适用于 scaleIndex >= 2（恒星系 / 银河星系 / 诸天星海 / 宇宙 / 无尽多元）星域亲征决战。
@@ -2090,6 +2091,16 @@ html body.space-battle-active #coopChatBar {
 }
 .sb-operation button:disabled { opacity:.58; }
 .sb-operation button:is(:hover,:focus-visible) { background:#294253; }
+.sb-field-orders {
+  position:absolute; top:calc(100% + 4px); left:0; right:0; display:flex; flex-wrap:wrap;
+  justify-content:center; align-items:center; gap:6px; padding:4px 9px; color:#f5dc90;
+  border-color:#e9c98477; font-size:12px;
+}
+.sb-field-orders[hidden], .sb-field-orders button[hidden] { display:none; }
+.sb-field-orders > span { flex:1; text-align:center; white-space:nowrap; }
+.sb-field-orders button { padding:5px 9px; color:#fee4a1; white-space:nowrap; }
+.sb-field-orders button canvas { width:28px; height:22px; margin:-3px 5px -3px 0; vertical-align:middle; image-rendering:pixelated; }
+.sb-field-orders button:disabled { cursor:default; color:#c6d5e3; opacity:.75; }
 @media (max-width:720px) {
   .sb-operation { left:282px; right:8px; width:auto; gap:5px; }
   .sb-operation canvas { display:none !important; }
@@ -2675,7 +2686,7 @@ function mountSpaceBattleHud(game, sb) {
       </button>
     </div>
   `;
-  SpaceOps.mountOperationHud(game,sb,root);
+  SpaceOps.mountOperationHud(game,sb,root,()=>handleSpaceBattleKeyDown(game,'KeyH'));
   if (Front.hostilePost(sb)) {
     const prompt=root.querySelector('#sbBossWarn');
     prompt.style.pointerEvents='auto';
@@ -4350,6 +4361,10 @@ export function handleSpaceBattleKeyDown(game, code, repeat = false) {
     if (!repeat) SpaceOps.controlOperation(game);
     return true;
   }
+  if ((code==='KeyV' || code==='KeyB') && sb.fieldOp?.controls?.orders) {
+    if (!repeat) SpaceOps.callCityAid(game,code==='KeyV'?0:1);
+    return true;
+  }
   if (code === 'KeyH' && sb.boss?.hiddenByZone && !sb.defeatSeq) {
     endSpaceBattle(game, true);
     return true;
@@ -4604,6 +4619,7 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
     const voidReward = post?Math.floor(frontRate * rewardMult):Math.max(1, Math.round(Math.min(8, s - 1) * rewardMult));
     const alloyReward = post?Math.round(4*frontRate):Math.max(4, s * 3);
 
+    let triumph = '';
     if (canClaimRewards) {
       game.addItem?.('credits', creditReward);
       game.addItem?.('science', sciReward);
@@ -4620,6 +4636,7 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
 
       game.stats = game.stats || {};
       game.stats.spaceWins = (game.stats.spaceWins || 0) + 1;
+      triumph = grantTriumph(game);
       game.stats.spaceWinsByScale = game.stats.spaceWinsByScale || {};
       game.stats.spaceWinsByScale[s] = (game.stats.spaceWinsByScale[s] || 0) + 1;
       game.stats.ach = game.stats.ach || {};
@@ -4640,9 +4657,9 @@ export function endSpaceBattle(game, victory = false, opts = {}) {
 
     const metaName = sb.scaleMeta?.shortName || '深空星域';
     game.toast?.(
-      post?node.name+' · '+post.report+' · '+creditReward+' 币':sb.apexTrial
+      (triumph ? '凯旋行功480秒 · 同境药膳配三脉提速15% · ' : '') + (post?node.name+' · '+post.report+' · '+creditReward+' 币':sb.apexTrial
         ? `[凯旋] 万界归宗大捷！亲手斩落【太初归源星主】，已解锁【ACH_APEX_TRIAL】与「◆ 携带法则轮回转生 (NG+)」！（+${creditReward}灵币 +${sciReward}科研 +${voidReward}虚空结晶）`
-        : `[凯旋] 星海大捷！太初仙舟舰队击碎【${node.name}】泰坦母舰！缴获 +${creditReward}灵币 +${spiritReward}灵石 +${sciReward}科研 +${mechReward}机甲核 +${voidReward}虚空结晶！`,
+        : `[凯旋] 星海大捷！太初仙舟舰队击碎【${node.name}】泰坦母舰！缴获 +${creditReward}灵币 +${spiritReward}灵石 +${sciReward}科研 +${mechReward}机甲核 +${voidReward}虚空结晶！`),
       'good'
     );
     game.addLog?.(

@@ -1,3 +1,4 @@
+import { artisanSeconds, caskChoice } from './artisanMachines.js';
 // 手势只有选中态，不能持有第二份库存。读档、更换掌门或耗尽时自动放下。
 import { BUILDINGS, ITEMS, TILE_SIZE } from './config.js';
 import { getTile } from './world.js';
@@ -102,8 +103,9 @@ export function rightClick(g,shift,request,inspect) {
   if (isChest(b)) return binAction(g,t,id,shift && !!binAt(g,t));
   if (!machineAt(g.worlds.surface,tx,ty)) return false;
   if (!inReach(g,t)) {
-    if (!id) return false;
-    g.toast?.('请走到'+BUILDINGS[b.id].name+'五格内再投料','warn');
+    // 点中真实工位就提示距离，不消耗灵气闪避到一堵墙上。
+    const gap=Math.hypot(g.player.x/TILE_SIZE-tx-.5,g.player.y/TILE_SIZE-ty-.5);
+    g.toast?.(BUILDINGS[b.id].name+' · 再靠近 '+Math.max(1,Math.ceil(gap-5))+' 格可操作','warn');
     return true;
   }
   if (shift || lineOf(g,t)?.plan) inspect(g,t,tx,ty,true);
@@ -114,7 +116,7 @@ export function rightClick(g,shift,request,inspect) {
     });
   } else if (b.artisan?.inputId) {
     const j=b.artisan;
-    g.toast?.(name(j.outputId)+'还需 '+Math.ceil(j.duration-j.progress)+' 秒 · Shift 右键查看工位','info');
+    g.toast?.(name(j.outputId)+'还需 '+Math.ceil(artisanSeconds(g.worlds.surface,b.id,tx,ty,j.duration-j.progress))+' 秒 · Shift 右键查看工位','info');
   } else if (id) {
     if (!resolveArtisanRecipe(b.id,id)) g.toast?.(BUILDINGS[b.id].name+'不收'+name(id)+' · Shift 右键看配方','warn');
     else request(g,t,'artisan:load',{inputItemId:id},()=>held(g));
@@ -136,10 +138,11 @@ export function hoverHint(g,t) {
   const job=b.artisan, plan=lineOf(g,t)?.plan;
   if (plan?.bin) return (job?.ready?'待送筐':'机运')+' → '+plan.bin+' · 右键管理';
   if (plan) return '自动补货 · 右键管理';
-  if (job?.ready) return '右键收取'+name(job.outputId);
-  if (job?.inputId) return name(job.outputId)+' · 还需 '+Math.ceil(job.duration-job.progress)+' 秒';
+  if (job?.ready) return '右键收取'+name(job.outputId)+
+    (caskChoice(g,t,g.multiplayer?.playerId,!hasSimulationAuthority(g))?' · Shift 右键可封坛':'');
+  if (job?.inputId) return name(job.outputId)+' · 还需 '+Math.ceil(artisanSeconds(g.worlds.surface,b.id,t.x,t.y,job.duration-job.progress))+' 秒';
   const recipe=resolveArtisanRecipe(b.id,hand);
-  return recipe?'右键投'+name(hand)+' → '+name(recipe.outputId)+' · '+recipe.duration+'秒':
+  return recipe?'右键投'+name(hand)+' → '+name(recipe.outputId)+' · '+artisanSeconds(g.worlds.surface,b.id,t.x,t.y,recipe.duration)+'秒':
     hand?'不收'+name(hand)+' · Shift 右键看配方':'右键查看 · E 举料';
 }
 

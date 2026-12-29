@@ -11,6 +11,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     Point mouse = new(-1, -1);
     Block tool;
     public bool IsLanding => page == "landing";
+    public void ReturnToTitle() { page = "landing"; Show("存档不可读，未覆盖当前游戏"); }
     public bool Live => page == "" && world?.Event == null && world?.Victory == 0;
     public Action? Exit;
     public void Move(int x, int y, bool pressed = false)
@@ -42,6 +43,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].rect.Contains(mouse)) { hits[i].action(); return; }
         }
         if (!Live) return;
+        if (right && hand < 0 && world.Away && neighborHit.Contains(mouse)) { MeetNeighbor(); return; }
         if (roofs && roofBox.Contains(mouse)) return;
         int u = CellAt(mouse.X, mouse.Y);
         if (u < 0) { if (right) Clear(); return; }
@@ -81,13 +83,14 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
     {
         if (!exists(slot)) { Show("还没有该存档"); return; }
         send(new(Op.Load, slot)); page = ""; roofs = false; Clear(); tab = 0; selected = 0; baked = -1;
-        cx = 21; cy = 15; tile = 46;
+        cx = 21; cy = 14; tile = 46;
     }
     public void Key(Keys key)
     {
         if (page == "study") { StudyKey(key); return; }
         if (page != "")
         {
+            if (page == "neighbor" && key is Keys.D1 or Keys.D2) { PickOffer(key == Keys.D1 ? 1 : 2); return; }
             if (IsLanding && ChartKey(key)) return;
             if (key == Keys.Escape && page != "landing") Close();
             else if (key == Keys.Enter && page == "landing") ChoosePlace();
@@ -98,6 +101,22 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (key == Keys.Escape) { if (tool != Block.None || hand >= 0 || helm >= 0) Clear(); else if (roofs) ToggleRoof(); else Open("menu"); return; }
         switch (key)
         {
+            case Keys.Left: case Keys.Right: case Keys.Up: case Keys.Down:
+                if (world.People.Find(p => p.Id == 0 && p.Able) is { } lead)
+                {
+                    Select(lead.Id);
+                    if (X(lead.At) < 2 * tile || X(lead.At) > Edge - 2 * tile ||
+                        Y(lead.At) < Top + 2 * tile || Y(lead.At) > Bottom - 2 * tile)
+                    { cx = lead.At % W; cy = lead.At / W; Pan(0, 0); }
+                }
+                send(new(Op.Stride, key switch { Keys.Left => 0, Keys.Right => 1, Keys.Up => 2, _ => 3 }));
+                break;
+            case Keys.H: if (!world.Away) send(new(Op.Drink)); break;
+            case Keys.J: if (!world.Away) send(new(Op.Cut)); break;
+            case Keys.K: if (!world.Away) send(new(Op.Ward)); break;
+            case Keys.Z: WatchFront(); break;
+            case Keys.E: if (world.Away) Commission(); break;
+            case Keys.T: MeetNeighbor(); break;
             case Keys.G: OpenPassage(); break;
             case Keys.F: if (!world.Away) SelectShip(); else OpenPassage(); break;
             case Keys.V: if (!world.Away) Inspect(); break;
@@ -138,6 +157,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (wasAway != v.Away)
         {
             wasAway = v.Away; Clear(); roofs = false; tab = 0; baked = -1;
+            if (!v.Away && page is "neighbor" or "passage") page = "";
             cx = 21; cy = v.Away ? 12 : 14; tile = 46;
         }
         d.Begin(g); g.Clear(Black); hits.Clear(); tip = "";
@@ -148,7 +168,7 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
         if (page == "landing") { Landing(); }
         else
         {
-            Map(); Header(); Side(); Bar();
+            CheckBrew(); Map(); Header(); Side(); Bar();
             if (v.Event != null || v.Victory != 0 || page != "")
             {
                 hits.Clear(); tip = ""; d.Fill(0, 0, Width, Height, C(0x071218, 165));
@@ -168,10 +188,12 @@ sealed partial class View(Action<Cmd> send, Func<int, bool> exists) : IDisposabl
             int w = Math.Clamp(toast.Length * 16 + 45, 150, 820);
             d.Fill(Edge / 2 - w / 2, Top + 12, w, 34, C(0x0c1e26, 235)); d.Text(toast, Edge / 2 - w / 2, Top + 12, w, 34, 15, Gold, 1);
         }
-        if (Live && hand >= 0 && mouse.X >= 0)
+        if (Live && hand >= 0 && CellAt(mouse.X, mouse.Y) >= 0)
         {
-            d.Oval(mouse.X + 8, mouse.Y - 43, 44, 44, C(0x10171a, 200));
-            ItemPic(hand, mouse.X + 30, mouse.Y - 3, 36);
+            int x = mouse.X + (mouse.X > Edge - 59 ? -42 : 42);
+            int y = mouse.Y + (mouse.Y > Bottom - 55 ? -35 : 35);
+            d.Oval(x - 17, y - 17, 34, 34, C(0x10171a, 220));
+            ItemPic(hand, x, y + 14, 28);
         }
     }
     public void Dispose() { InvalidateStudy(); d.Dispose(); terrain?.Dispose(); planet?.Dispose(); globe.Dispose(); }

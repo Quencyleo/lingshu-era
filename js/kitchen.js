@@ -1,3 +1,4 @@
+import { recordDiscipleFirst } from './sectLives.js';
 import { KITCHEN_MENU } from './kitchenCatalog.js';
 import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
@@ -71,11 +72,13 @@ function readHarvest(raw,today) {
   }
   return out;
 }
-export function noteFieldDelivery(g,batch) {
+export function noteFieldDelivery(g,batch,tile=null) {
   if (!hasSimulationAuthority(g) || !batch?.ok || batch.source!=='farm' || batch.ground ||
       batch.actorId==='player' || !cropId(batch.itemId) || !count(batch.quantity)) return;
-  const worker=g.disciples?.find(d=>d.id===batch.actorId);
-  if (!worker && batch.actorId!=='disciple') return;
+  // 旧档没有采收人，或有重号门人时仍累计公田收成，个人经历不能猜归属。
+  const matches=batch.actorId!=null && batch.actorId!=='disciple' ? g.disciples?.filter(d=>d.id===batch.actorId) : null;
+  if (!matches?.length && batch.actorId!=='disciple') return;
+  const worker=matches?.length===1 ? matches[0] : null;
   const k=g.kitchen??=empty(),r=k.harvest??=emptyHarvest(),day=dayOf(g);
   let line=r.days.find(x=>x.day===day);
   if (!line) {
@@ -90,6 +93,7 @@ export function noteFieldDelivery(g,batch) {
   r.plots++;
   r.units+=qty;
   r.last={name:cut(worker?.name,24),day,item,qty};
+  if (worker) recordDiscipleFirst(g,worker,'crop',item,qty,tile);
 }
 
 function clean(raw,today) {
@@ -443,6 +447,7 @@ export function runCookDuty(g,d,dt,stepToDuty,speed) {
   if (order.target>1) k.orders.push(order);
   else k.rev++;
   note(g,'cook',order.id,menu.portions,d);
+  recordDiscipleFirst(g,d,'cook',order.id,menu.portions,h);
   reconcilePocketAndStorage(g);
   g.syncBackpack?.();
   d.bubble={ text:menu.name+'出锅，趁热！',timer:3 };

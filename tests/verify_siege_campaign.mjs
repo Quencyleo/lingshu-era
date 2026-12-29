@@ -6,6 +6,8 @@ import * as Town from '../js/cityStewardship.js';
 import * as Streets from '../js/cityScene.js';
 import * as Industry from '../js/cityIndustry.js';
 import * as Tactics from '../js/siegeTactics.js';
+import { engineFrame } from '../js/siegeEngineArt.js';
+import { projectStock } from '../js/siegeView.js';
 import { ensureCoreOverhaulState, reconcilePocketAndStorage } from '../js/coreOverhaul.js';
 import * as Entities from '../js/entities.js';
 import * as World from '../js/world.js';
@@ -491,6 +493,50 @@ function carry(g,goods) {
   st.stored = {};
   reconcilePocketAndStorage(g);
 }
+// 远方的城主不遮挡接管提示。军械随真实行进换向，静止时不推帧。
+{
+  const g=fixture();
+  enter(g,'mojia');
+  const boss={isBoss:true,hp:70,maxHp:70,x:g.player.x+12*TILE_SIZE,y:g.player.y};
+  assert.equal(Entities.showsBossBar(g,boss),false);
+  boss.hp--;
+  assert(Entities.showsBossBar(g,boss));
+  boss.hp=70;
+  boss.x-=TILE_SIZE;
+  assert(Entities.showsBossBar(g,boss));
+  boss.hp=0;
+  assert(!Entities.showsBossBar(g,boss));
+  const d={x:1,y:1},kind='siege_ram';
+  const bank={siege_ram_south_0:1,siege_ram_east_1:2,siege_ram_west_strike:3,siege_ram_west_0:4};
+  const frame=(dir='south',active=false,low=false)=>engineFrame(bank,d,kind,dir,{active},low);
+  assert.equal(frame(),1);
+  d.x+=8;
+  assert.equal(frame(),2);
+  assert.equal(frame(),2);
+  assert.equal(frame('west',true),3);
+  assert.equal(frame('west',true,true),4);
+}
+{
+  const g=fixture();
+  g.ui={};
+  win(g,'mojia');
+  assert(g.resolveSiegePostVictoryChoice('annex'));
+  carry(g,Campaign.COSTS.workshop);
+  g.coreOverhaul.pocket={wood:4};
+  g.coreOverhaul.stored={stone:16,wood:14,copper:6};
+  const shortages=()=>Object.fromEntries(projectStock(g,'workshop').map(s=>[s.id,s.missing]));
+  const wins=g.stats.siegeWins;
+  assert.deepEqual(shortages(),{credits:0,stone:16,wood:14,copper:6});
+  assert(g.resolveSiegePostVictoryChoice('extract'));
+  assert.equal(g.activeLayer,'surface');
+  assert.deepEqual(g.ui._astrolabeSelection,{kind:'stronghold',id:'mojia'});
+  assert.deepEqual(shortages(),{credits:0,stone:0,wood:0,copper:0});
+  assert(Campaign.manage(g,'mojia','workshop'));
+  assert(!Campaign.manage(g,'mojia','workshop'));
+  assert.equal(g.stats.siegeWins,wins);
+  for (const id in Campaign.COSTS.workshop) assert.equal(g.inv[id]||0,0);
+}
+console.log('[PASS] Siege visibility, directional engines, field shortages, return to selected city and single workshop payment');
 function visitMark(g,[x,y,,kind,index]) {
   reach(g,x,y,0);
   const mark = Campaign.tracking(g);

@@ -1333,6 +1333,17 @@ export function mountFleetDesk(game,summary,uid,panel) {
   } else add(act,'span','fleet-ok',st.yardCredit?'舰体完好 · 余一次免费检修':'舰体完好 · 每舰一件');
 }
 
+// 只切换星图选区，出航、交货和投产仍由各自的显式指令执行。
+function selectLane(game,zone,post) {
+  const ui=game.ui;
+  if (!ui || game.spaceBattle?.active || !Object.hasOwn(SPACE_ZONES,zone)) return;
+  if (post && !orderStarship(game,'plot',post).ok) return;
+  ui._astrolabeSelection={kind:'space_zone',id:zone};
+  ui._astrolabeOrbit=true;
+  if (ui.currentModal==='worldmap' && ui.renderModal) ui.renderModal();
+  else ui.openModal?.('worldmap');
+}
+
 function mountFrontWorkshop(game,host) {
   const line=document.createElement('div');
   line.className='sb-front-picker';
@@ -1395,24 +1406,37 @@ function mountFrontWorkshop(game,host) {
       notes.appendChild(assist);
       return;
     }
-    const quote=Front.postQuote(st,selected,scanSurfaceAerospaceFacilities(game));
+    const facilities=scanSurfaceAerospaceFacilities(game);
+    const quote=Front.postQuote(st,selected,facilities);
     const stock=Object.fromEntries(Object.keys(quote.cost).map(id=>[id,storedUnits(game,id)]));
     const missing=missingMaterials(stock,quote.cost);
     const action=document.createElement('button');
     action.type='button'; action.className='btn-primary btn-sm';
     const cost=formatCostShort(quote.cost,ITEMS);
     action.style.cssText='font-size:11px;white-space:normal;line-height:1.4;min-height:26px';
+    notes.appendChild(action);
+    if (!st.fieldOps[def.mode]?.cleared) {
+      action.dataset.supply=def.area;
+      action.textContent='转到'+def.supply+' · 完成一次并返航';
+      action.title='仅切换航区。按 C 驶近，再按 C 开工。投产还需通电的干船坞或轨道锚站，以及 '+cost;
+      action.onclick=()=>selectLane(game,def.area);
+      return;
+    }
+    if (quote.reason==='no_yard') {
+      const site=facilities.firstShipyardTile;
+      action.textContent=site?'查看断电船坞 · 也可建轨道锚站':'查看干船坞选址 · 也可建轨道锚站';
+      action.title='作业已完成，投产还需造船设施和 '+cost;
+      action.onclick=()=>{ if (!game.spaceBattle?.active) openFacilityMap(game,'surface_shipyard',{tile:site}); };
+      return;
+    }
     action.title=(rec.owned?'投产取仓储物料 ':'重建多耗 5 合金板、8 铁锭。复战可接管。总计 ')+cost;
     action.disabled=!!quote.reason || !!missing;
-    action.textContent=quote.reason==='no_yard'?'需通电的干船坞或轨道锚站':
-      quote.reason==='no_supply'?'先完成一次'+def.supply+'并安全返航':
-      missing?'仓库还需 '+missing:(quote.rebuild?'重建投产':'投产')+' · '+cost;
+    action.textContent=missing?'仓库还需 '+missing:(quote.rebuild?'重建投产':'投产')+' · '+cost;
     action.onclick=()=>{
       const res=orderStarship(game,'restore_post',selected);
       if (res.ok) game.ui?.updateHud?.();
       render();
     };
-    notes.appendChild(action);
   }
   render();
   host.appendChild(line);
@@ -1441,12 +1465,26 @@ export function mountFlightWorkshop(game,host,zone) {
     const effect=document.createElement('div');
     effect.textContent='本航次 '+quote.itinerary+' · '+quote.effect+(game.player?.realm>=6 && quote.mode!=='escort'?' · 肉身作业消耗 12 灵力':'');
     info.appendChild(effect);
-    const post=Front.GATES.find(id=>Front.FRONTS[id].area===zone && st.posts[id].online);
+    const post=Front.GATES.find(id=>Front.FRONTS[id].area===zone);
     if (post) {
-      const bonus=document.createElement('div');
-      bonus.style.color=Front.FRONTS[post].color;
-      bonus.textContent=Front.FRONTS[post].name+' · '+Front.FRONTS[post].effect;
-      info.appendChild(bonus);
+      const def=Front.FRONTS[post], rec=st.posts[post];
+      const route=document.createElement('div');
+      route.style.cssText='display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap';
+      const link=document.createElement('button');
+      link.type='button';
+      link.dataset.planPost=post;
+      link.style.cssText='padding:0;border:0;background:none;cursor:pointer;text-decoration:underline;text-underline-offset:2px;font:inherit';
+      link.style.color=def.color;
+      link.textContent=def.name+' · '+(rec.online?'已投产':!rec.wins?'待攻取':!quote.cleared?'待供货':'查看投产');
+      link.title='转到封锁线前哨。'+def.project+'投产后，'+def.effect;
+      link.onclick=()=>selectLane(game,'blockade_fleet',post);
+      route.appendChild(link);
+      const detail=document.createElement('span');
+      const support=SpaceOps.supportBrief(game,zone);
+      detail.textContent=rec.online?def.effect:support || (quote.cleared?'供货完成 · 可查看封锁线前哨':'完成本区作业并返航，满足前哨供货条件');
+      if (support) detail.title='地表军坊调令 · '+support+'。开工后每航次限一枚。';
+      route.appendChild(detail);
+      info.appendChild(route);
     }
     if (!quote.fitted) {
       const note=document.createElement('div');

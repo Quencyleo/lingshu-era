@@ -18,12 +18,12 @@ export const BODY_PARTS = Object.freeze({
 export const CONDITION_DEFS = Object.freeze({
   bleeding: Object.freeze({
     id: 'bleeding', name: '外伤流血', icon: '血', color: '#ef4444',
-    treatments: Object.freeze(['hemostatic_bandage', 'bandage', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
+    treatments: Object.freeze(['hemostatic_bandage', 'bandage', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir', 'dragon_pill']),
     desc: '持续渗血损耗气血与躯干完好度，可用【止血灵绷/战术绷带】或【纳米止血腺】立即止血。',
   }),
   infection: Object.freeze({
     id: 'infection', name: '尸毒感染', icon: '毒', color: '#84cc16',
-    treatments: Object.freeze(['antiseptic_elixir', 'antibiotic', 'antibiotics', 'detox_elixir', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
+    treatments: Object.freeze(['antiseptic_elixir', 'antibiotic', 'antibiotics', 'detox_elixir', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir', 'dragon_pill']),
     desc: '魔尸爪牙侵入经脉，持续损耗气血与道心，须服【消毒解毒丹/清毒抗生素】彻底清毒。',
   }),
   fracture: Object.freeze({
@@ -620,7 +620,7 @@ export function isAnatomyMedicalItem(itemId) {
   return false;
 }
 
-export function treatCondition(game, itemId, targetCondition = null) {
+export function treatCondition(game, itemId, targetCondition = null, spend = null) {
   if (!game || typeof itemId !== 'string') return { ok: false, reason: 'invalid_args' };
   const st = ensureAnatomyState(game);
   const inv = game.inv;
@@ -668,7 +668,9 @@ export function treatCondition(game, itemId, targetCondition = null) {
     return { ok: false, reason: 'nothing_to_treat' };
   }
 
-  inv[consumedItemId] = Math.max(0, (Number(inv[consumedItemId]) || 0) - 1);
+  if (spend) {
+    if (!spend(game,{[consumedItemId]:1})) return {ok:false,reason:'missing_item',itemId};
+  } else inv[consumedItemId] = Math.max(0, (Number(inv[consumedItemId]) || 0) - 1);
   const cured = [];
   if (matched.length > 0) {
     st.conditions = st.conditions.filter(c => {

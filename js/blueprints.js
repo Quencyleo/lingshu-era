@@ -10,6 +10,7 @@
 
 import { BUILDINGS, ITEMS, TILE_SIZE, resolveMineableVeinOutput, getBuildingFootprint } from './config.js';
 import * as World from './world.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
 import {
   getTile as getWorldTile,
   markTileDirty,
@@ -595,7 +596,8 @@ export function validateCustomBlueprintPlacement(game, bpOrId, tx, ty) {
  * - Pass 1：调用 validateCustomBlueprintPlacement（内部以 getTile(..., true) 实体化全格）完成全部地形/作物/矿脉/科技/费用预检；
  * - Pass 2：快照库存 → 扣除总建材 → 逐格干净落地；若任意单格发生异常或二次断言失败，立即完整回滚所有已写入地块与库存！
  */
-export function placeCustomBlueprint(game, bpOrId, tx, ty) {
+export function placeCustomBlueprint(game, bpOrId, tx, ty, settle = null) {
+  if (!hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   // ===== Pass 1: 实体化全部目标格 + 完整占地与建材预检 =====
   const check = validateCustomBlueprintPlacement(game, bpOrId, tx, ty);
   if (!check.ok) {
@@ -723,6 +725,9 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
       placed += 1;
       if (asBlueprint) blueprints += 1;
     }
+    // A room layout quotes an isolated bill. Charge the actual wallet only
+    // once the last tile succeeds, still inside the all-or-nothing rollback.
+    if (settle && !settle()) throw new Error('可用材料不足，请回仓取材');
   } catch (err) {
     rollback();
     const reason = err?.message ? `铺设蓝图失败已完整回滚：${err.message}` : '铺设蓝图失败，已回滚全部地块与建材';

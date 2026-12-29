@@ -153,12 +153,59 @@ static class Program
         Verify(v.Away && v.Site != homeSite && v.Local == 0 && originalWork > 0 && v.Tiles[v.Find(Block.Keg).Single()].Work == originalWork, "G -> river port with in-progress production");
         Wait(100); Shot("port");
         Verify(v.InBaskets == 1, "delivery at the new port");
+        Click(770, 607); // At tick 100 the ferrier has stepped off the east mooring.
+        Verify(v.Speed == 0, "clicking a harbor resident pauses the visit");
+        Shot("ferrier"); scene.Key(Keys.Escape); Wait(0);
         Click(540, 561, true); Verify(v.Unloaded == 1 && v.InBaskets == 0, "right click port market");
+        scene.Key(Keys.E); Wait(15); Shot("west-lock");
+        Verify(v.WorkStage == 1 && v.Equipped, "crew opens the west lock with workshop tools");
+        Wait(135); scene.Key(Keys.E); Wait(22); Shot("towpath"); Wait(50);
+        Verify(v.TideLevel == 1 && v.WorkStage == 2 && v.Sales == 1, "east canal uses one produced bottle without paying twice");
+        Shot("canal");
+        scene.Key(Keys.T); Shot(); scene.Key(Keys.D2); Wait(0);
+        Verify(v.Bartered == 2 && v.PilotSeal && v.Sales == 1 && v.InBaskets == 0, "a real third bottle buys a seal instead of a second sale");
         scene.Move(-1, -1); ms += 4200; scene.Key(Keys.G); Shot("receipt");
         Click(990, 563);
         Verify(!v.Away && v.Site == homeSite && v.Clock == 44 && v.Voyages == 1 && v.Pace == 0, "return button restores origin, brew and time");
-        scene.Key(Keys.G); Shot(); Click(1000, 584); Wait(34); Shot("stone-port");
+        int beforeFare = v.Pack[3];
+        scene.Key(Keys.G); Shot("pilot"); Click(1000, 584); Wait(34); Shot("stone-port");
         Verify(v.Away && v.Local == 1 && v.Origin == homeSite, "second destination is playable");
+        Verify(v.Pack[3] == beforeFare - 1 && !v.PilotSeal, "next voyage redeems the seal exactly once");
+        int wood = v.Pack[1]; scene.Key(Keys.T); Shot("smith");
+        Click(500, 623); Wait(1);
+        Verify(v.Bellows && v.Pack[1] == wood - 4, "clicking a smith offer widens the heat window");
+        Shot("refill");
+        int rice = v.Pack[0], store = v.Find(Block.Store).Single();
+        Click(90, 850); Click(540 + (store % W - 21) * 46, 423 + (store / W - 12) * 46, true);
+        scene.Key(Keys.Escape); Wait(132);
+        Verify(v.Pack[0] == rice - 6 && v.InBaskets == 1, "left bag -> working hold -> fresh delivery at a second port");
+        Click(540, 561, true); scene.Key(Keys.E); Wait(70); Shot("forge");
+        Verify(v.WorkStage == 1, "the second port uses a timed forge");
+        for (int i = 0; i < 230 && (!v.HotEnough || v.InBaskets < 1); i++) v.Advance();
+        Wait(0); Shot("forge-ready");
+        Verify(v.Away && v.InBaskets == 1 && v.HotEnough, "a fresh bottle arrives in time for a hot strike");
+        scene.Key(Keys.E); Wait(1); Shot("tempered");
+        Verify(v.ForgeLevel == 1 && v.InBaskets == 0 && v.Sales == 2, "hot strike pays once and does not count as a sale");
+        scene.Key(Keys.G); Shot(); Click(990, 563); Shot("homeworks");
+        Verify(!v.Away && v.Clock == 44 && v.TowerDamage == 19 && v.WaterReach == 4 && v.Voyages == 2,
+            "harbor work takes effect in the original valley");
+        v = Valley.Start(2728, -1, 1);
+        v.Day = 7; v.Clock = 505; v.Pace = 1;
+        foreach (var p in v.People)
+        {
+            p.Task = "驻守"; p.At = p.Target = p.Id == 0 ? Home + 2 : Home - 3 + p.Id * W;
+        }
+        for (int x = 22; x <= 29; x++) v.Tiles[Pos(x, 15)] = default;
+        v.Foes.Add(new() { At = Home + 4, Hp = 135, Max = 135, Type = 2 });
+        v.Foes.Add(new() { At = Home - 4, Hp = 55, Max = 55, Type = 1 });
+        v.Rebuild(); Wait(1); ms += 4200; scene.Key(Keys.Z); Shot("watch-warn");
+        Verify(v.Foes.All(e => e.Windup > 0), "two enemy types telegraph different attack zones");
+        scene.Key(Keys.J); Shot("watch-cut");
+        Verify(v.Foes[0].Windup == 0 && v.People[0].CutWait == CutDelay, "J interrupts the nearby dragon");
+        Wait(6); scene.Key(Keys.Left); Wait(4); scene.Key(Keys.K); Shot("watch-guard");
+        Verify(v.People[0].At == Home + 1 && v.People[0].Parry > 0, "arrows put the keeper within guard range");
+        Wait(5); Shot("watch-riposte");
+        Verify(v.Lamp == 100 && v.People[0].CutWait == 0 && v.People[0].Parry == 0, "K protects the lamp and resets J");
         File.WriteAllLines(Path.Combine(dir, "smoke.txt"), report);
     }
 }

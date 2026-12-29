@@ -4,6 +4,39 @@ sealed partial class View
 {
     int helm = -1;
     HashSet<int> hull = [];
+    readonly HashSet<int> masts = [], gangways = [], figureheads = [];
+
+    // Anchors follow the connected deck, not a bounding rectangle. Only fit a sail above
+    // an unobstructed edge so the rig cannot conceal a workshop or another vessel.
+    void RigShips()
+    {
+        var v = world;
+        masts.Clear(); gangways.Clear(); figureheads.Clear();
+        var fitted = new HashSet<int>();
+        foreach (int at in v.Find(Block.Helm))
+        {
+            if (fitted.Contains(at)) continue;
+            var cells = v.Hull(at);
+            if (cells.Count < 8) continue;
+            fitted.UnionWith(cells);
+            int prow = cells.Where(i => i % W < W - 1 && v.Tiles[i].B == Block.None &&
+                !cells.Contains(i + 1) && v.Tiles[i + 1].B == Block.None && v.Tiles[i + 1].F != Base.Deck)
+                .OrderByDescending(i => i % W).ThenBy(i => Math.Abs(i / W - at / W)).FirstOrDefault(-1);
+            if (prow >= 0 && prow % W >= at % W) figureheads.Add(prow);
+            int mast = cells.Where(i => i % W > 0 && i % W < W - 2 && i / W > 2 &&
+                cells.Contains(i + 1) && v.Tiles[i].B == Block.None && v.Tiles[i + 1].B == Block.None &&
+                !cells.Contains(i - W) && !cells.Contains(i - W + 1) && v.Tiles[i - 1].B is Block.None or Block.Wall &&
+                Enumerable.Range(1, 3).All(y => Enumerable.Range(-1, 4).All(x =>
+                    v.Tiles[i - W * y + x] is { B: Block.None, F: not Base.Deck })))
+                .OrderBy(i => Math.Abs(i % W - at % W + 1) * 2 + Math.Abs(i / W - at / W + 2)).FirstOrDefault(-1);
+            if (mast >= 0) masts.Add(mast);
+            int gate = cells.Where(i => i / W < H - 1 && v.Pass(i) && !cells.Contains(i + W) &&
+                v.Pass(i + W) && (!v.Away || v.Tiles[i + W].F == Base.Floor))
+                .OrderByDescending(i => v.Tiles[i].B == Block.Door).ThenByDescending(i => i / W)
+                .ThenBy(i => Math.Abs(i % W - at % W)).FirstOrDefault(-1);
+            if (gate >= 0) gangways.Add(gate);
+        }
+    }
     public void DockView()
     {
         page = ""; tile = 50; cx = 22; cy = 14; selected = 2; tab = 4; roofs = false; Clear();
@@ -50,12 +83,27 @@ sealed partial class View
         int u = i % W, v = i / W, h = tile / 2;
         bool left = FloorAt(u - 1, v) != Base.Deck, right = FloorAt(u + 1, v) != Base.Deck;
         bool north = FloorAt(u, v - 1) != Base.Deck, south = FloorAt(u, v + 1) != Base.Deck;
-        if (right) d.Fill(x + h, y - h + 6, tile / 7, tile - 6, C(0x10202a, 100));
+        bool fitting = helm < 0 && tool == Block.None && !roofs;
+        bool tide = world.Away && world.Local == 0;
+        int wet = (anim / 200 + u) % 3, depth = tile * 5 / 8;
+        int rail = tile * 3 / 8;
+        if (left) d.Draw("voyage_rim_aft", x - h - rail / 2, y - h, rail, tile);
+        if (right) d.Draw("voyage_rim_stem", x + h - rail / 2, y - h, rail, tile);
         if (south)
         {
-            d.Fill(x - h, y + h, tile, 6, C(0x32212c));
-            d.Fill(x - h + 2, y + h, tile - 3, 3, C(0x855035));
-            d.Fill(x - h + 2, y + h + 5, tile, tile / 5, C(0x071818, 113));
+            bool a = left || FloorAt(u - 1, v + 1) == Base.Deck;
+            bool b = right || FloorAt(u + 1, v + 1) == Base.Deck;
+            string part = a && b ? "cap" : a ? "stern" : b ? "stem" : u % 2 == 0 ? "brace" : "porthole";
+            bool blocked = v < H - 1 && world.Tiles[i + W].B != Block.None;
+            if (blocked || !fitting) depth = tile / 5;
+            int baseY = y + h - 3;
+            if (fitting && !blocked)
+                d.Oval(x - h + tile / 10, baseY + depth - tile / 5, tile, tile / 4, C(0x081e27, 122));
+            d.Draw("voyage_bilge_" + part, x - h, baseY, tile, depth);
+            if (fitting && !blocked && tide && v < H - 1 && world.Tiles[i + W].T == Terrain.Water)
+                d.Draw("voyage_wake_" + wet, x - h, baseY + depth * 2 / 3, tile, tile * 13 / 32);
+            if (fitting && !blocked && gangways.Contains(i))
+                d.Sprite("voyage_gangway", x, baseY + tile * 4 / 5, tile);
         }
         if (north || south)
         {
@@ -76,45 +124,36 @@ sealed partial class View
             }
         }
         if (left && world.Tiles[i].B == Block.Motor) d.Glow(x - h, y, h + 4, C(0x75f8e4, 106));
+        if (!fitting) return;
+        if (left && south && world.Tiles[i].B == Block.Motor && v < H - 1 &&
+            world.Tiles[i + W].B == Block.None && (u == 0 || world.Tiles[i - 1].B == Block.None))
+        {
+            int turn = world.Speed > 0 ? anim / 135 % 4 : 0;
+            int px = x - h, py = y + tile;
+            d.Sprite("voyage_paddle_" + turn, px, py, tile * 6 / 5);
+            if (tide) d.Sprite("voyage_wake_" + wet, px, py + tile / 6, tile);
+        }
+        if (figureheads.Contains(i))
+            d.Sprite("voyage_bow", x + h / 2, y + h, tile * 7 / 5);
+        if (masts.Contains(i))
+        {
+            int w = world.Away ? tile * 5 / 2 : tile * 2;
+            d.Sprite("voyage_sail", x + h, y + h - 1, w);
+        }
     }
     void Machinery(Block b, int x, int y, int size)
     {
-        var m = d.G.Save(); d.G.TranslateTransform(x - size / 2, y - size); d.G.ScaleTransform(size / 48f, size / 48f);
-        void R(int a, int c, int w, int h, int rgb) => d.Fill(a, c, w, h, C(rgb));
-        const int ink = 0x212532, gold = 0xe6a346, jade = 0x428489;
-        R(4, 6, 40, 38, ink); R(6, 7, 36, 34, 0x374d59); R(7, 7, 33, 2, 0x739295);
-        R(7, 12, 34, 25, 0x202d38);
-        if (b == Block.Motor)
+        int pulse = size >= 40 && world.Pace > 0 ? anim / 155 % 3 : 0;
+        if (b == Block.Motor && size >= 40)
         {
-            if (size >= 40)
+            int l = size / 2;
+            d.Glow(x - l, y - l, l + 8, C(0x72ece6, 135));
+            for (int j = -1; j <= 1; j++)
             {
-                int pulse = world.Pace > 0 ? anim / 90 % 3 : 0;
-                d.Glow(-5, 24, 24, C(0x6af7e0, 150));
-                R(-6 - pulse * 3, 18, 17 + pulse * 3, 11, 0x247b96); R(-3 - pulse * 2, 21, 14 + pulse * 2, 6, 0x78f7e3);
-            }
-            R(0, 12, 15, 24, ink); R(1, 14, 13, 20, jade); R(1, 20, 14, 8, 0x88e6d9);
-            R(11, 7, 23, 34, 0x263a46); R(13, 9, 19, 30, jade);
-            for (int k = 0; k < 3; k++)
-            {
-                R(9 + 9 * k, 7, 4, 34, 0x7f4525); R(9 + 9 * k, 8, 3, 30, gold); R(9 + 9 * k, 10, 3, 4, 0xffdb84);
-            }
-            R(31, 13, 11, 23, ink); R(33, 16, 7, 16, 0x41837d); R(35, 17, 3, 12, 0x84ffe1);
-        }
-        else
-        {
-            d.Oval(8, 8, 32, 32, C(0x244c58)); d.G.DrawEllipse(d.Pen(C(gold), 3), 9, 9, 30, 30);
-            for (int k = 0; k < 8; k++)
-            {
-                double a = Math.PI * k / 4;
-                int px = 24 + (int)Math.Round(19 * Math.Cos(a)), py = 24 + (int)Math.Round(19 * Math.Sin(a));
-                d.Rule(24, 24, px, py, C(gold), 2); R(px - 2, py - 2, 4, 4, 0xffdd90);
-            }
-            for (int k = -8; k <= 8; k++)
-            {
-                int n = 8 - Math.Abs(k); R(24 - n, 24 + k, 2 * n + 1, 1, ink);
-                if (n >= 3) R(26 - n, 24 + k, 2 * n - 3, 1, k < 0 ? 0xadfff3 : 0x56c4bc);
+                int span = size / 6 + ((j + pulse + 3) % 3) * 4;
+                d.Rule(x - l - span, y - l + j * 4, x - l + 6, y - l + j * 4, C(0x80e3e6, 156), 2);
             }
         }
-        d.G.Restore(m);
+        d.Sprite(b == Block.Helm ? "voyage_helm" : "voyage_motor_" + pulse, x, y, size);
     }
 }

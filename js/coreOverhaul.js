@@ -5,12 +5,13 @@ import { tickSigils } from './hillSigils.js';
 // 3) 真实个人行囊格位与负重上限（16→20→28→36格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
 // 4) 作物四大刚需用途矩阵（灵膳修炼倍率 / 炼丹破境灵草 / 工业灵油润滑 / 茶酒士气商贸）
 
-import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
+import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE, PASTORAL_DISH_BUFFS } from './config.js';
 import { KITCHEN_MENU } from './kitchenCatalog.js';
 import * as World from './world.js';
 import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
-import { tickPractice, prepareInfusion, cultivationUse } from './cultivationPath.js';
+import { tickPractice, prepareInfusion, cultivationUse, hasMedicine, medicinePlan, startMedicine, medicineStatus } from './cultivationPath.js';
+import * as Anatomy from './anatomy.js';
 
 // =========================================================================
 // 1. 十小时长线修仙境界门槛与四维破境定义
@@ -41,7 +42,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
       Object.freeze({ id: 'lingzhi', qty: 2, label: '九叶灵芝 ×2' }),
       Object.freeze({ id: 'spirit_stone', qty: 4, label: '纯化灵石 ×4' }),
     ]),
-    building: Object.freeze({ anyOf: ['campfire', 'alchemy_stove', 'alchemy_hall'], label: '篝火或炼丹炉' }),
+    building: Object.freeze({ anyOf: ['campfire', 'alchemy_stove', 'alchemy_hall'], label: '篝火、丹灶或丹坊' }),
     minBuildings: 2,
     minWealth: 0,
   }),
@@ -56,7 +57,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
       Object.freeze({ id: 'pill_foundation', qty: 1, label: '筑基灵丹 ×1' }),
       Object.freeze({ id: 'spirit_stone', qty: 8, label: '纯化灵石 ×8' }),
     ]),
-    building: Object.freeze({ anyOf: ['alchemy_stove', 'alchemy_hall'], label: '炼丹炉或炼丹房' }),
+    building: Object.freeze({ anyOf: ['alchemy_stove', 'alchemy_hall'], label: '太极炼丹灶或天工丹坊' }),
     minBuildings: 4,
     minWealth: 0,
   }),
@@ -75,7 +76,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
         label: '首领核心或秘境核心 ×1',
       }),
     ]),
-    building: Object.freeze({ anyOf: ['alchemy_stove', 'alchemy_hall', 'grand_warehouse'], label: '宗门丹房或巨仓' }),
+    building: Object.freeze({ anyOf: ['alchemy_stove', 'alchemy_hall', 'grand_warehouse'], label: '丹灶、丹坊或巨仓' }),
     minBuildings: 8,
     minWealth: 0,
   }),
@@ -94,7 +95,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
         label: '首领或秘境核心 ×2',
       }),
     ]),
-    building: Object.freeze({ anyOf: ['spirit_pillar', 'academy'], label: '灵脉阵柱或天工书院' }),
+    building: Object.freeze({ anyOf: ['spirit_pillar', 'academy'], label: '护山阵基灵柱或书院' }),
     minBuildings: 12,
     minWealth: 0,
   }),
@@ -110,7 +111,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
       Object.freeze({ id: 'realm_core', qty: 2, label: '秘境核心 ×2' }),
       Object.freeze({ id: 'spirit_stone', qty: 24, label: '纯化灵石 ×24' }),
     ]),
-    building: Object.freeze({ anyOf: ['spirit_pillar', 'academy', 'spirit_reactor'], label: '灵脉阵柱 / 书院 / 反应堆' }),
+    building: Object.freeze({ anyOf: ['spirit_pillar', 'academy', 'spirit_reactor'], label: '灵柱、书院或聚变炉' }),
     minBuildings: 16,
     minWealth: 8000,
   }),
@@ -126,7 +127,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
       Object.freeze({ id: 'realm_core', qty: 3, label: '秘境核心 ×3' }),
       Object.freeze({ id: 'chip', qty: 16, label: '聚灵芯片 ×16' }),
     ]),
-    building: Object.freeze({ anyOf: ['spirit_reactor', 'wonder_taiji', 'wonder_stargate'], label: '灵能反应堆或宗门奇观' }),
+    building: Object.freeze({ anyOf: ['spirit_reactor', 'wonder_taiji', 'wonder_stargate'], label: '聚变炉、聚灵塔或星门' }),
     minBuildings: 20,
     minWealth: 20000,
   }),
@@ -219,7 +220,7 @@ export const BASE_CAMP_STASH_CAP = 260;
 export const STOCK_REACH = Object.freeze({
   camp:4, storage_chest:4, grand_warehouse:8, warehouse_grand:8, drone_hub:12,
 });
-function isCompletedSectBuilding(b) {
+export function isCompletedSectBuilding(b) {
   return !!(b?.id && !b.blueprint && !b.isBlueprint && !b.hostile && !b.townOwned &&
     !b.ancient && !b.dormant && !b.isPart && !b.isSubTile && b.completed!==false && !(b.hp<=0));
 }
@@ -1068,6 +1069,70 @@ export function consumeBreakthroughItems(game, evalResult = null) {
   return spendPersonalGoods(game, cost);
 }
 
+const RECOVERY = { hp:'气血', qi:'灵气', hunger:'饱食', sanity:'道心' };
+export const isMedicine = id => hasMedicine(id) || Anatomy.isAnatomyMedicalItem(id);
+export const quickMedicine = id => (ITEMS[id]?.cat === 'pill' || ITEMS[id]?.cat === 'med') && isMedicine(id);
+
+// 同一份预览供药匣、背包、快捷栏和实际扣料使用。治疗需求与可否吸收新的修为分开判断。
+export function medicineReadout(game,id) {
+  if (!isMedicine(id) || !Object.hasOwn(ITEMS,id) || !game.player) return null;
+  const p = game.player, def = ITEMS[id];
+  const mult = game.consumableMultiplier?.() || 1;
+  const plan = medicinePlan(game,id,mult);
+  const targets = {}, effects = [];
+  for (const [stat,name] of Object.entries(RECOVERY)) {
+    if (!def[stat]) continue;
+    const max = (stat === 'hp' ? p.maxHp : stat === 'qi' ? p.maxQi : 100) || 100;
+    const value = p[stat] ?? max, raw = Math.round(def[stat]*mult);
+    if (value < max) targets[stat] = Math.min(max,value+raw);
+    effects.push(name+'+'+raw);
+  }
+  const trauma = Anatomy.isAnatomyMedicalItem(id) && (
+    game.anatomy?.conditions?.some(c=>Anatomy.CONDITION_DEFS[c.id]?.treatments.includes(id)) ||
+    Object.values(game.anatomy?.parts || {}).some(n=>n<100)
+  );
+  const cure = trauma || (def.cureBleed && p.bleeding>0) || (def.cureInfect && p.infected>0);
+  const restore = !!cure || Object.keys(targets).length > 0;
+  const blocked = p.downed || p.hp <= 0 ? '倒地无法服用' : plan?.accepted || restore ? ''
+    : plan?.active ? '药力未化' : plan ? '本境修为已满' : '暂无伤势';
+  const active = medicineStatus(game);
+  const wait = active?.sec ? '约'+active.sec+'秒' : '收割、退敌或探路可化药';
+  const status = blocked || (plan?.replace ? '换用强药' : plan?.accepted ? '服用行功' :
+    plan?.active ? '仅回复，保留原药' : plan ? '本境已满，仅回复' : '立即施治');
+  if (plan?.instant) effects.push('修为+'+Math.ceil(plan.instant));
+  if (plan?.next) effects.push((plan.replace ? '替换为' : '行功再得')+Math.ceil(plan.next.left)+'修为');
+  if (plan?.active) effects.push(ITEMS[plan.active.id].name+'余'+Math.ceil(plan.active.left)+' · '+wait);
+  if (!plan && def.cureBleed) effects.push('止血');
+  if (!plan && def.cureInfect) effects.push('解毒');
+  return { status, blocked, targets, plan, description:effects.join(' · ') };
+}
+
+function takeMedicine(game,{id,realm,condition}) {
+  const p = game.player;
+  if (typeof id !== 'string' || !Object.hasOwn(ITEMS,id) || !isMedicine(id) || realm !== p?.realm)
+    return {ok:false, reason:'state_changed'};
+  if (accessibleUnits(game,id)<1) return {ok:false, reason:'insufficient_stock'};
+  if (condition && (!Anatomy.CONDITION_DEFS[condition]?.treatments?.includes(id) ||
+      !game.anatomy?.conditions?.some(c=>c.id===condition))) return {ok:false, reason:'state_changed'};
+  const view = medicineReadout(game,id);
+  if (!view || view.blocked) return {ok:false,reason:'not_needed',message:view?.blocked,detail:view?.description};
+  // 伤势与基础回复可能同时存在。诊疗成功已扣过一份，只补足该药承诺的回复。
+  const treatment = Anatomy.isAnatomyMedicalItem(id)
+    ? Anatomy.treatCondition(game,id,condition,spendPersonalGoods) : null;
+  if (treatment && !treatment.ok && treatment.reason!=='nothing_to_treat') return treatment;
+  if (!treatment?.ok && !spendPersonalGoods(game,{[id]:1})) return {ok:false,reason:'insufficient_stock'};
+  for (const [stat,target] of Object.entries(view.targets)) p[stat] = Math.max(p[stat] || 0,target);
+  if (!condition || condition === 'bleeding') if (ITEMS[id].cureBleed) p.bleeding=0;
+  if (!condition || condition === 'infection') if (ITEMS[id].cureInfect) p.infected=0;
+  const plan = view.plan;
+  if (plan) startMedicine(game,plan);
+  const meal = applyMealCultBuff(game,id);
+  return {ok:true,id, treated:!!treatment?.ok, status:view.status, instant:plan?.instant || 0,
+    left:plan?.next?.left || 0, replace:!!plan?.replace, meal};
+}
+
+registerNetCommand('cultivation:medicine', {actorLocal:true,executeHost:takeMedicine});
+
 registerNetCommand('cultivation:brew', {
   actorLocal: true,
   executeHost: (game, input) => prepareInfusion(game, input, spendPersonalGoods),
@@ -1104,10 +1169,16 @@ export function getCultivationSpeedBreakdown(game) {
   const st = ensureCoreOverhaulState(game);
   const mealMult = (st?.mealBuff && st.mealBuff.remainingSec > 0) ? (st.mealBuff.cultMult || 1.0) : 1.0;
   const bStat = countSectBuildings(game, ['spirit_pillar', 'alchemy_hall', 'academy', 'wonder_taiji']);
+  let alchemy = false;
+  if (game.cultivationPath?.medicine && game.player) {
+    const world = game.worlds?.[game.activeLayer];
+    alchemy = World.getRoomAtTile(world,game.player.x/TILE_SIZE,game.player.y/TILE_SIZE)?.specialty === 'alchemy';
+  }
   const sectMult = 1 + Math.min(0.65, bStat.matched * 0.15);
   return {
     mealMult,
     sectMult,
+    alchemy,
     totalMult: Number((mealMult * sectMult).toFixed(3)),
     mealBuff: (st?.mealBuff && st.mealBuff.remainingSec > 0) ? st.mealBuff : null,
   };
@@ -1192,16 +1263,16 @@ export function applyMealCultBuff(game, itemId) {
   if (Object.hasOwn(KITCHEN_MENU,itemId)) return null;
   const st = ensureCoreOverhaulState(game);
   const def = ITEMS[itemId];
-  const preset = MEAL_CULT_BUFFS[itemId] || (
-    def && (def.cat === 'food' || def.cat === 'dish' || cultivationUse(itemId)) && (def.hunger || 0) >= 12
-      ? {
-          cultMult: Number((1.22 + Math.min(0.45, (def.hunger || 15) / 140)).toFixed(2)),
-          workMult: 1.15,
-          sec: 300,
-          name: `${def.name}·食补`,
-        }
-      : null
-  );
+  const dish = PASTORAL_DISH_BUFFS[itemId];
+  let preset = MEAL_CULT_BUFFS[itemId];
+  if (!preset && dish?.cultMult) {
+    preset = { cultMult:dish.cultMult, workMult:1.15, sec:dish.durationSec, name:dish.name };
+  } else if (!preset && def && (def.cat === 'food' || def.cat === 'dish' || cultivationUse(itemId)) && def.hunger >= 12) {
+    preset = {
+      cultMult: Number((1.22 + Math.min(0.45, def.hunger / 140)).toFixed(2)),
+      workMult:1.15, sec:300, name:`${def.name}·食补`,
+    };
+  }
   if (!preset) return null;
   // 若已有更高倍率 Buff 仅延长时长，否则替换为更强灵膳
   const cur = st.mealBuff;

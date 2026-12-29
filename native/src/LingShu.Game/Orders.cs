@@ -20,7 +20,10 @@ public sealed partial class Valley
             if (c.Op == Op.Decide && c.Arg >= 0 && c.Arg < Event.Options.Length) Decide(c.Arg);
             return;
         }
+        if (c.Op == Op.Stride) { Stride(c.Arg); return; }
         if (Away) { PortCommand(c); return; }
+        if (c.Op == Op.Drink) { Drink(); return; }
+        if (c.Op is Op.Cut or Op.Ward) { Intercept(c.Op); return; }
         if (c.Op == Op.Sail) { Sail(c.Tile, c.Arg); return; }
         var p = People.FirstOrDefault(x => x.Id == c.Who);
         if (c.Op == Op.Trade) { if (c.Arg >= 6) Sign(c.Arg - 6); else Trade(c.Arg); return; }

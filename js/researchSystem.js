@@ -3,6 +3,7 @@
 
 import { TILE_SIZE, TECHS, ERAS, BUILDINGS } from './config.js';
 import { getTile } from './world.js';
+import { isCompletedSectBuilding } from './coreOverhaul.js';
 import * as CoreRegistry from './coreRegistry.js';
 import * as SaveMigrator from './saveMigrator.js';
 
@@ -112,7 +113,7 @@ export function findBuiltResearchBenches(game, minTier = 1) {
   if (!world) return out;
   const scanTile = (t) => {
     const b = t?.building;
-    if (!b || b.blueprint || b.hostile || b.hp <= 0) return;
+    if (!isCompletedSectBuilding(b)) return;
     const def = RESEARCH_BENCH_DEFS[b.id];
     if (!def || def.tier < minTier) return;
     const { powered, available, speedMult } = researchBenchStatus(game, b.id);
@@ -145,6 +146,24 @@ export function findBuiltResearchBenches(game, minTier = 1) {
   }
   out.sort((a, b) => Number(b.available) - Number(a.available) || b.speedMult - a.speedMult || b.tier - a.tier);
   return out;
+}
+
+// 玩家与同伴在同一范围内操作。优先可用台，再比较距离，不用远处高速台替换脚边的木台。
+export const RESEARCH_REACH = 68;
+export function nearestResearchBench(game, techId) {
+  const p = game?.player;
+  if (!p) return null;
+  const minTier = getRequiredBenchForTech(techId).tier;
+  let best = null;
+  for (const b of findBuiltResearchBenches(game, minTier)) {
+    const dx = (b.tx + .5) * TILE_SIZE - p.x, dy = (b.ty + .5) * TILE_SIZE - p.y;
+    const distance = Math.hypot(dx, dy);
+    if (!Number.isFinite(distance)) continue;
+    if (best && (best.available && !b.available || best.available === b.available && best.distance <= distance)) continue;
+    const bearing = ['东','东南','南','西南','西','西北','北','东北'][(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+    best = { ...b, distance, near:distance<=RESEARCH_REACH, bearing, tiles:Math.ceil(distance/TILE_SIZE) };
+  }
+  return best;
 }
 
 export function getHighestBuiltBenchTier(game) {
@@ -299,8 +318,13 @@ export function startPlayerResearchAtBench(game, tx, ty) {
   const world = game.worlds?.surface;
   const tile = getTile(world, tx, ty, false);
   const b = tile?.building;
-  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) {
+  if (!isCompletedSectBuilding(b) || !isResearchBenchId(b.id)) {
     return { ok: false, reason: 'not_bench' };
+  }
+  const p=game.player;
+  if (p.downed || p.hp <= 0 || !(Math.hypot(p.x-(tx+.5)*TILE_SIZE,p.y-(ty+.5)*TILE_SIZE) <= RESEARCH_REACH)) {
+    game.toast?.('请先走到研习台两格内，按 F 研习。', 'warn');
+    return {ok:false, reason:'out_of_reach'};
   }
   const st = ensureResearchState(game);
 
@@ -443,20 +467,26 @@ export function updateResearchSystem(game, dt) {
   }
   const rb = game.player?.researchingBench;
   if (!rb) return;
-  if (game.activeLayer !== 'surface' || !game.player || game.player.hp <= 0) {
+  if (game.activeLayer !== 'surface' || !game.player || game.player.hp <= 0 || game.player.downed) {
     stopPlayerResearch(game, false);
     return;
   }
   const world = game.worlds?.surface;
   const tile = getTile(world, rb.tx, rb.ty, false);
   const b = tile?.building;
-  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) {
+  if (!isCompletedSectBuilding(b) || !isResearchBenchId(b.id) || (rb.benchId && b.id !== rb.benchId)) {
     stopPlayerResearch(game, false);
+    game.toast?.('研习台损毁或已移走，当前进度保留。可在演化树补建。','warn');
+    return;
+  }
+  if (authoritative && !researchBenchStatus(game,b.id).available) {
+    stopPlayerResearch(game, false);
+    game.toast?.('精密研究台断电，研习暂停。恢复工业供电后按 F 继续。','warn');
     return;
   }
   const bx = (rb.tx + 0.5) * TILE_SIZE;
   const by = (rb.ty + 0.5) * TILE_SIZE;
-  if (Math.hypot(game.player.x - bx, game.player.y - by) > 68) {
+  if (!(Math.hypot(game.player.x - bx, game.player.y - by) <= RESEARCH_REACH)) {
     stopPlayerResearch(game, false);
     return;
   }
@@ -546,7 +576,7 @@ function requestBench(game, rb) {
     rb.lease = 1;
     if (!result.ok) {
       game.player.researchingBench = null;
-      game.toast?.('研究台已失效或超出范围，请靠近后重试。', 'warn');
+      game.toast?.(result.reason === 'no_power' ? '精密研究台断电，请恢复工业供电。' : '研究台已失效或超出范围，请靠近后重试。', 'warn');
     }
   } });
 }
@@ -556,9 +586,9 @@ function remoteResearcher(game, id, tx, ty) {
   const peer = game.multiplayer?.remotePlayers?.find(p => p.playerId === id);
   if (!peer || peer.layer !== 'surface' || !(peer.hp > 0) || peer.downed) return null;
   const x = peer.targetX ?? peer.x, y = peer.targetY ?? peer.y;
-  if (!(Math.hypot(x - (tx + 0.5) * TILE_SIZE, y - (ty + 0.5) * TILE_SIZE) <= 68)) return null;
+  if (!(Math.hypot(x - (tx + 0.5) * TILE_SIZE, y - (ty + 0.5) * TILE_SIZE) <= RESEARCH_REACH)) return null;
   const b = getTile(game.worlds.surface, tx, ty, false)?.building;
-  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) return null;
+  if (!isCompletedSectBuilding(b) || !isResearchBenchId(b.id)) return null;
   return { peer, benchId: b.id };
 }
 

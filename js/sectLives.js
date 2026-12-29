@@ -1,6 +1,7 @@
 // 门人心愿。生活事件由主机记录，来访占用两人的实际行动时间。
 import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
+import { BUILDINGS, ITEMS } from './config.js';
 import { ensureEntityAppearance, normalizeAppearance } from './characterAppearance.js';
 
 const MAX_PEOPLE = 120;
@@ -44,12 +45,71 @@ const sessions = new WeakMap();
 const remote = new WeakMap();
 const transfers = new WeakMap();
 
+// 留下真正达成的第一件实物或第一处旧址。每类至多一笔，字段顺序为
+// [日子, 物品或设施, 数量, 可选地块横坐标, 可选纵坐标]，不复制整个人物或图像。
+const FIRSTS = Object.freeze({
+  cellar:'酒坊落成', pill:'首炉灵丹', cook:'第一次掌勺', crop:'初次收成', build:'初次营造',
+  craft:'首张工单', stone:'初次凿山', aid:'救护同门',
+});
+const firstKinds = Object.keys(FIRSTS);
+const isPill = id => typeof id==='string' && /^(?:pill_|.*_(?:pill|elixir|tonic)$)/.test(id);
+const coordinate = x => Number.isSafeInteger(x) && Math.abs(x) <= 1000000;
+function readFirst(kind, value) {
+  if (!Object.hasOwn(FIRSTS,kind) || !Array.isArray(value)) return null;
+  const [day,id,n,x,y] = value;
+  const catalog = kind==='cellar' || kind==='build' ? BUILDINGS : ITEMS;
+  if (typeof id!=='string' || !Object.hasOwn(catalog,id) || !Number.isSafeInteger(day) || day<1 ||
+      !Number.isSafeInteger(n) || n<1 || n>100000 || (kind==='pill' && !isPill(id)) ||
+      (kind==='aid' && id!=='bandage') || (kind==='cellar' && id!=='artisan_keg')) return null;
+  const row = coordinate(x) && coordinate(y) ? [day,id,n,x,y] : [day,id,n];
+  if (kind==='aid' && row.length===5 && text(value[5],24)) row.push(text(value[5],24));
+  return row;
+}
+
+export function recordDiscipleFirst(g,d,kind,id,quantity=1,tile=null) {
+  if (!g || !hasSimulationAuthority(g) || g.activeLayer!=='surface' || !atHome(d) ||
+      !g.disciples?.includes(d) || (d.layer && d.layer!=='surface')) return false;
+  // 工单的丹药分类也收录干芝、茶和符纸，第一次炼成丹药须有真正的成丹。
+  if (kind==='pill' && !isPill(id)) kind='craft';
+  const stamp=readFirst(kind,[dayOf(g),id,quantity,tile?.x,tile?.y,tile?.peer]);
+  if (!stamp) return false;
+  const row=person(session(g),d);
+  if (!row || row.firsts?.[kind]) return false;
+  (row.firsts??={})[kind]=stamp;
+  return true;
+}
+
+// 名册只展示实际完工的设施。封顶时以房间重建前后同一位置的专精为准，
+// 可由最后一根梁、最后一道门或最后一只酿酒桶触发，邻室的普通家具不会抢名。
+export function recordDiscipleBuild(g,d,tile,priorRooms,currentRooms) {
+  const b=tile?.building, def=BUILDINGS[b?.id];
+  if (!d || !def || b.blueprint || b.hostile || b.townOwned || !(b.hp>0)) return;
+  const wall=def.isWall || def.isDoor || def.blocksHostileOnly || /_(?:wall|gate|door)$/.test(b.id);
+  if (wall || b.id==='artisan_keg') {
+    const offsets=wall ? [[1,0],[-1,0],[0,1],[0,-1]] : [[0,0]];
+    for (const [dx,dy] of offsets) {
+      const key=(tile.x+dx)+','+(tile.y+dy);
+      const room=currentRooms?.get(key);
+      if (room?.specialty!=='cellar' || !room.sheltered || !room.hasDoor ||
+          priorRooms?.get(key)?.specialty==='cellar') continue;
+      recordDiscipleFirst(g,d,'cellar','artisan_keg',1,{x:tile.x+dx,y:tile.y+dy});
+      break;
+    }
+  } else if (!def.isFence && !b.id.endsWith('_floor')) {
+    recordDiscipleFirst(g,d,'build',b.id,1,tile);
+  }
+}
+
 function cleanRow(r) {
   const row = { id:text(r?.id) };
   if (occupation(r?.job)) {
     row.job = r.job;
     row.effort = number(r.effort);
     row.worked = integer(r.worked);
+  }
+  if (r?.firsts) for (const kind of firstKinds) {
+    const entry=readFirst(kind,r.firsts[kind]);
+    if (entry) (row.firsts??={})[kind]=entry;
   }
   if (r?.until) row.until = integer(r.until);
   if (r?.seen) row.seen = text(r.seen);
@@ -750,6 +810,44 @@ function storyDetail(s,a,b,now) {
     '<div class="sl-note">'+esc(warning || note)+'</div>'+body;
 }
 
+function firstEntry(kind, value) {
+  const tuple=readFirst(kind,value);
+  if (!tuple) return null;
+  const [day,id,n,x,y,peer]=tuple;
+  const target=kind==='aid' ? peer || '同门' :
+    kind==='cellar' ? '曲香酒坊' : kind==='build' ? BUILDINGS[id].name : ITEMS[id].name+' ×'+n;
+  return {kind,day,id,x,y,peer,target,title:FIRSTS[kind]};
+}
+
+function firstEntries(row) {
+  if (!row?.firsts) return [];
+  // 同日优先显示落成与开炉，读档和客机不受对象键插入顺序影响。
+  return firstKinds.map(kind=>firstEntry(kind,row.firsts[kind]))
+    .filter(Boolean).sort((a,b)=>b.day-a.day);
+}
+
+// 用人物终身编号关联，不能把同名门人或客机的本地名册移作业绩来源。
+export function discipleHighlight(g,d) {
+  const members=g?.sectLives?.rows;
+  if (!life(d) || !Array.isArray(members)) return null;
+  return firstEntries(members.find(r=>r.id===life(d)))[0] || null;
+}
+
+function firstGallery(g,row,d) {
+  const entries=firstEntries(row);
+  if (!entries.length) return '';
+  const cards=entries.map(e=>{
+    const locate=e.x!=null && g.activeLayer==='surface' && typeof g.panCameraToTile==='function';
+    const url=g.sprites?.getItemDataUrl?.(e.id);
+    const icon=url ? '<img src="'+esc(url)+'" alt="">' : '';
+    const inner=icon+'<span><small>第'+e.day+'日 · '+esc(e.title)+'</small><strong>'+esc(e.target)+'</strong></span>';
+    if (!locate) return '<div>'+inner+'</div>';
+    return '<button type="button" data-first="'+e.kind+'" title="回看旧址 · '+e.x+'，'+e.y+'">'+inner+
+      '<small>旧址</small></button>';
+  });
+  return '<section class="sl-gallery" aria-label="个人事迹"><b>'+esc(d.name)+'的足迹</b><div>'+cards.join('')+'</div></section>';
+}
+
 function journal(row,day) {
   const e = row?.echo, m = row?.mastery;
   const entries = (row?.log || []).map(r => '<li><time>第'+r.day+'日</time><strong>'+
@@ -787,7 +885,7 @@ function panel(ui,g,now,state,selected) {
   const memory = s && recent ? '<div class="sl-memory"><strong>'+esc(recent.label)+'</strong><span>'+
     esc(recent.text)+'</span></div>' : '';
   return '<div class="sl-scene">'+actor(a,b ? 'east' : 'south')+link+(b ? actor(b,'west') : '')+'</div>'+
-    detail+memory+journal(row,now.day);
+    detail+memory+firstGallery(g,row,selected)+journal(row,now.day);
 }
 
 function currentView(g,state) {
@@ -805,6 +903,8 @@ export function renderSectLives(ui,body) {
   root.setAttribute('aria-label','门人心愿');
   body.appendChild(root);
   let previous = '', request = null;
+  let selectedLife = ui._selectedSectLifeId;
+  delete ui._selectedSectLifeId;
   function draw() {
     const state = g.sectLives || empty(), now = currentView(g,state);
     const { people } = now;
@@ -812,7 +912,9 @@ export function renderSectLives(ui,body) {
       root.innerHTML = '<p>'+(now.guest ? '等候山门传来近况。' : '招募门人后，在此听他们的心愿。')+'</p>';
       return;
     }
-    const selected = people.find(d => String(d.id) === String(ui._selectedDiscipleId)) || people[0];
+    const selected = (selectedLife && people.find(d => life(d)===selectedLife)) ||
+      people.find(d => String(d.id) === String(ui._selectedDiscipleId)) || people[0];
+    selectedLife=life(selected);
     const story = state.stories.find(s => involved(s,life(selected)));
     const key = JSON.stringify([now.day,now.hour,now.home,life(selected),state.stories,
       state.rows.find(r => r.id === life(selected)),people.map(d => [d.id,d.state,Math.floor(d.mood)])]);
@@ -845,8 +947,18 @@ export function renderSectLives(ui,body) {
     if (request && request.id === story?.id && story.plan === 'offer') status.textContent = '已送往山门';
     for (const el of root.querySelectorAll('[data-person]')) {
       const target = people[Number(el.dataset.person)];
-      el.addEventListener('click',() => { ui._selectedDiscipleId = target.id; draw(); });
+      el.addEventListener('click',() => { ui._selectedDiscipleId = target.id; selectedLife=life(target); draw(); });
       if (focusId !== null && focusId !== undefined && el.dataset.person === focusId) el.focus({preventScroll:true});
+    }
+    for (const el of root.querySelectorAll('[data-first]')) {
+      el.addEventListener('click',()=>{
+        if (g.activeLayer!=='surface' || root.isConnected===false || ui.game!==g) return;
+        const row = g.sectLives?.rows?.find(r=>r.id===life(selected));
+        const entry = firstEntry(el.dataset.first,row?.firsts?.[el.dataset.first]);
+        if (entry?.x==null || typeof g.panCameraToTile!=='function') return;
+        ui.closeModal?.();
+        g.panCameraToTile(entry.x,entry.y,selected.name+' · 第'+entry.day+'日 '+entry.title);
+      });
     }
     for (const el of root.querySelectorAll('[data-go]')) {
       if (focusGo === el.dataset.go) el.focus({preventScroll:true});
@@ -933,6 +1045,14 @@ const STYLE = `
 .sect-lives .sl-journal{padding:0;margin:4px 0 0;list-style:none;text-align:left;color:var(--muted);font-size:12px}
 .sect-lives .sl-journal li{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;overflow-wrap:anywhere;border-top:1px solid var(--rule);padding:5px 0}
 .sect-lives .sl-journal strong{color:var(--gold)}
+.sect-lives .sl-gallery{display:flex;align-items:center;gap:10px;border-top:1px solid var(--rule);padding-top:6px;min-width:0;text-align:left}
+.sect-lives .sl-gallery>b{font-size:12px;color:var(--gold);max-width:88px;overflow-wrap:anywhere;flex:none}
+.sect-lives .sl-gallery>div{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;min-width:0}
+.sect-lives .sl-gallery>div>:is(button,div){display:flex;align-items:center;gap:7px;padding:3px 5px;text-align:left;font-size:13px}
+.sect-lives .sl-gallery img{width:32px;height:32px}
+.sect-lives .sl-gallery small{font-size:11px}
+.sect-lives .sl-gallery button>small{color:var(--mint);flex:none;border-bottom:1px solid var(--rule)}
+@media(max-height:660px){.sect-lives .sl-gallery>div{max-height:105px;overflow:auto}.sect-lives .sl-panel{gap:5px}}
 @media(max-width:760px){
 .sect-lives .sl-wrap{grid-template-columns:minmax(0,1fr);gap:8px}
 .sect-lives .sl-menu{flex-direction:row;max-height:none}

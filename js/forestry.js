@@ -1,6 +1,7 @@
 // 林地手册。地表树木仍由世界格保存，手册仅记录残桩、幼株和在树上的采液盏。
 import { FELLABLE_TREE_TYPES, ITEMS, SEASONAL_FORAGE_POOL, TILE_SIZE } from './config.js';
 import { registerModuleState } from './saveMigrator.js';
+import { pulse as practicePulse } from './cultivationPath.js';
 import { registerSyncChannel, registerNetCommand, dispatchNetCommand, hasSimulationAuthority, matchesGuestEscrow } from './coreRegistry.js';
 import { getTile, markTileDirty, regrowWildNature } from './world.js';
 import { canHarvestTile, getToolSweepOffsets, TOOL_REACH } from './sandboxFusion.js';
@@ -334,6 +335,11 @@ registerNetCommand('forest:cut',{
       count++;
     }
     return {ok:true,count,cut,tx:t.x,ty:t.y};
+  },
+  applyAck(g,res,p){
+    if (hasSimulationAuthority(g) || !res.ok || res.tx!==p.tx || res.ty!==p.ty ||
+        !Number.isSafeInteger(res.count) || !Number.isSafeInteger(res.cut) || res.cut<1 || res.cut>res.count) return;
+    practicePulse(g,'forge',18*res.cut);
   },
 },source);
 export function chop(g,t) {

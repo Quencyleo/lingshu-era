@@ -214,7 +214,8 @@ sealed partial class View
             d.Rule(x + dx, y + dy, x + (int)(Math.Cos(a) * distance), y + (int)(Math.Sin(a) * distance), k % 10 == 0 ? Gold : C(0x7dbfae, 129), k % 10 == 0 ? 2 : 1);
         }
         d.G.SmoothingMode = SmoothingMode.None;
-        d.G.DrawImageUnscaled(globe.Paint(), x - r, y - r);
+        var disk = globe.Paint();
+        d.G.DrawImage(disk, x - r, y - r, disk.Width, disk.Height);
     }
 
     void Mark(Atlas a, int hover)

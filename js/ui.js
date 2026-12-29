@@ -1,3 +1,4 @@
+import { setWorldFps } from './frameCadence.js';
 import * as SiegeView from './siegeView.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
 import { mountFieldHud, refreshFieldHud, showFieldMessage, clearFieldMessages } from './fieldSignals.js';
@@ -77,6 +78,7 @@ import { openPrologueReplay, isPrologueActive, OPENING_SCENARIOS, STORYTELLERS,
 import { getUiIconHtml, hydrateUiIcons, hasUiIcon } from './uiIcons.js';
 import * as Armory from './armory.js';
 import { PASTORAL_ITEMS, PASTORAL_CROPS, GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS } from './pastoralCatalog.js';
+import { dishEffectText } from './artisanMachines.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
@@ -85,6 +87,7 @@ import { catalogRecipes, supplyGroups } from './recipeBook.js';
 import { renderOrchard } from './orchardPanel.js';
 import { renderSectLives, sectLivesTab } from './sectLives.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import { medicineStatus } from './cultivationPath.js';
 import * as CharAppearance from './characterAppearance.js';
 
 const MODAL_LABELS = {
@@ -2333,6 +2336,15 @@ export class UIManager {
           }
         });
         el.addEventListener('click', () => g.selectHotbar(idx));
+        el.addEventListener('contextmenu', e => {
+          const slot = g.backpackSlots?.[idx];
+          if (slot?.type !== 'item' || (!Object.hasOwn(PASTORAL_DISH_BUFFS,slot.id) && !CoreOverhaul.quickMedicine(slot.id))) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.button === 2 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+            g.quickUseDish(idx);
+          }
+        });
         el.addEventListener('mouseenter', () => this._showHotbarTip(idx, true));
         el.addEventListener('mouseleave', () => this._hideHotbarTip());
         container.appendChild(el);
@@ -2357,9 +2369,10 @@ export class UIManager {
       const iconKey = slot ? (info?.iconKey || slot.id || '') : '';
       const fullName = slot ? (info?.name || slot.id || '') : '';
       const shortLbl = slot ? (info?.shortName || fullName) : '';
-      const sig = `${slot?.type || ''}|${slot?.id || ''}|${iconKey}|${countStr}|${isSelected ? 1 : 0}|${fullName}`;
+      const sig = `${slot?.type || ''}|${slot?.id || ''}|${iconKey}|${countStr}|${isSelected ? 1 : 0}|${fullName}|${info?.dish?.status || (info?.medicine ? info.desc : '')}`;
       if (sig === this._hotbarSigs[idx]) continue;
       this._hotbarSigs[idx] = sig;
+      if (this._hotbarTipIdx === idx) this._showHotbarTip(idx,this._hotbarTipHover,true);
 
       const { el, iconSpan, nameSpan, countSpan } = node;
       if (!slot) {
@@ -2378,7 +2391,8 @@ export class UIManager {
       } else {
         el.className = `hotbar-slot ${isSelected ? 'active' : ''}`.trim();
         el.draggable = true;
-        el.title = `[${keyLabel}] ${fullName}${info?.desc ? ' — ' + this._cleanUiText(info.desc) : ''}`;
+        const eat = info?.dish || info?.medicine ? ' · 右键或 Shift+' + keyLabel + (info.dish ? ' 即食' : ' 服用')+'，不换武器' : '';
+        el.title = `[${keyLabel}] ${fullName}${eat}${info?.desc ? ' — ' + this._cleanUiText(info.desc) : ''}`;
         iconSpan.style.display = '';
         if (node.lastIconKey !== iconKey) {
           iconSpan.innerHTML = this._pxIconHtml(iconKey, '', 'px-icon-hotbar');
@@ -2407,7 +2421,7 @@ export class UIManager {
     return tip;
   }
 
-  _showHotbarTip(idx, fromHover = false) {
+  _showHotbarTip(idx, fromHover = false, refresh = false) {
     const g = this.game;
     const tip = this._ensureHotbarTip();
     const slotEl = this._hotbarNodes?.[idx]?.el;
@@ -2415,24 +2429,34 @@ export class UIManager {
     const slot = g.backpackSlots?.[idx] || null;
     const info = slot ? g.getSlotDisplayInfo?.(slot) : null;
     const name = slot ? String(info?.name || slot.id || '') : '';
-    clearTimeout(this._hotbarTipTimer);
-    if (!name) { tip.classList.remove('show'); return; }
-    const cnt = (info && info.count !== null && info.count !== undefined && Number(info.count) > 1) ? ` × ${info.count}` : '';
-    tip.textContent = `${this._cleanUiText(name)}${cnt}`;
+    if (!name) { this._hideHotbarTip(); return; }
+    this._hotbarTipIdx = idx;
+    const ready = info?.dish || info?.medicine;
+    const cnt = Number(info?.count) > (ready ? 0 : 1) ? ` × ${info.count}` : '';
+    const hint = ready?.blocked ? ready.status : !info?.count ? '仅仓存' :
+      ready?.rescueWait ? '仅进食 · ' + ready.status : '右键或 Shift+' + (idx === 9 ? 0 : idx + 1) +
+      (info?.medicine ? ' '+ready.status : ready?.rescueReady ? ' 急救' : ' 即食');
+    tip.textContent = this._cleanUiText(name) + cnt + (ready ? ' · ' + hint : '');
     const wrapRect = tip.parentElement.getBoundingClientRect();
     const r = slotEl.getBoundingClientRect();
-    tip.style.left = `${Math.round(r.left - wrapRect.left + r.width / 2)}px`;
+    const center = r.left - wrapRect.left + r.width / 2;
+    const pad = ready ? Math.min(wrapRect.width,tip.offsetWidth) / 2 : 0;
+    tip.style.left = Math.round(Math.max(pad,Math.min(wrapRect.width - pad,center))) + 'px';
     tip.classList.add('show');
+    if (refresh) return;
+    clearTimeout(this._hotbarTipTimer);
     this._hotbarTipHover = !!fromHover;
     if (!fromHover) {
-      this._hotbarTipTimer = setTimeout(() => { if (!this._hotbarTipHover) tip.classList.remove('show'); }, 1600);
+      this._hotbarTipTimer = setTimeout(() => { if (!this._hotbarTipHover) this._hideHotbarTip(); }, 1600);
     }
   }
 
   _hideHotbarTip() {
     this._hotbarTipHover = false;
+    this._hotbarTipIdx = null;
     clearTimeout(this._hotbarTipTimer);
-    document.getElementById('hotbarNameTip')?.classList.remove('show');
+    const tip = document.getElementById('hotbarNameTip');
+    if (tip) { tip.classList.remove('show'); tip.textContent = ''; }
   }
 
   // v3.8.0 检视卡「安抚驯服」：与 F 键喂食同一入口（需靠近，优先使用手持食物）
@@ -2686,14 +2710,10 @@ export class UIManager {
         bagPill.dataset.action = 'pocket-status';
         bagPill.className = 'vbars-realm-pill';
         bagPill.style.cssText = 'background:rgba(20,24,32,0.92);border:1px solid rgba(212,166,82,0.38);color:#e2d5b8;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:600;white-space:nowrap;cursor:pointer;align-self:flex-end;';
-        bagPill.addEventListener('click', () => {
-          const u = CoreOverhaul.getPocketUsage(g);
-          if (u.ratio >= 0.72) {
-            const dep = CoreOverhaul.depositPocketToWarehouse(g);
-            if (!dep.ok) this.openModal('inventory', 'grid');
-          } else {
-            this.openModal('inventory', 'grid');
-          }
+        bagPill.addEventListener('click', () => this.openModal('inventory', 'grid'));
+        bagPill.addEventListener('contextmenu', event => {
+          event.preventDefault();
+          if (g.running && !this.currentModal && !g.activeEvent) CoreOverhaul.depositPocketToWarehouse(g);
         });
         const frame = vitalDock.querySelector('.vbars-frame');
         if (frame) vitalDock.insertBefore(bagPill, frame);
@@ -2708,7 +2728,7 @@ export class UIManager {
         if (bagPill.textContent !== bagLabel) bagPill.textContent = bagLabel;
         bagPill.style.borderColor = pu.isFull ? 'rgba(248,113,113,0.78)' : (pu.ratio >= 0.75 ? 'rgba(245,158,11,0.65)' : 'rgba(212,166,82,0.35)');
         bagPill.style.color = pu.isFull ? '#fca5a5' : (pu.ratio >= 0.75 ? '#fcd34d' : '#d6cbb5');
-        bagPill.title = `${pu.pouchDef.name}：${pu.usedSlots}/${pu.maxSlots} 格 · 负重 ${pu.usedUnits}/${pu.maxUnits} | 宗门仓库 ${whc.usedUnits}/${whc.maxUnits}（点击查看行囊，满包时快捷归仓）`;
+        bagPill.title = `${pu.pouchDef.name}：${pu.usedSlots}/${pu.maxSlots} 格 · 负重 ${pu.usedUnits}/${pu.maxUnits} | 宗门仓库 ${whc.usedUnits}/${whc.maxUnits}（左键查看行囊，右键快捷归仓）`;
       }
       bagPill.classList.toggle('hidden', !g.running);
       let rpBtn = vitalDock.querySelector('[data-action="realm-power"]');
@@ -2880,8 +2900,15 @@ export class UIManager {
       for (const pb of p.pastoralBuffs) {
         if (!pb || !(pb.expiresAt > nowSim)) continue;
         const rem = Math.max(1, Math.ceil(pb.expiresAt - nowSim));
-        tags.push(`<span class="effect-tag buff">${this._uiIco('food', 11)} ${this._esc(pb.name || '仙膳')} ${rem}s</span>`);
+        const effect = pb.spent ? '酒力消退后才能再次续命' : dishEffectText(pb.id);
+        tags.push(`<span class="effect-tag buff" title="${this._esc(effect)}">${this._uiIco('food', 11)} ${this._esc(pb.name || '仙膳')} ${rem}s</span>`);
       }
+    }
+    const medicine = medicineStatus(g);
+    if (medicine) {
+      const hint = ITEMS[medicine.id].name+' · 余'+Math.ceil(medicine.left)+'修为 · 收割、动工、退敌或探路可化药';
+      const label = medicine.sec ? '化药约'+medicine.sec+'秒' : '待行功';
+      tags.push(`<span class="effect-tag buff" title="${this._esc(hint)}">${this._pxIconHtml(medicine.id,'','px-icon-sm')} ${label}</span>`);
     }
     if (p.bleeding > 0) tags.push(`<span class="effect-tag">${this._uiIco('hp', 11)} 流血</span>`);
     if (p.infected > 0) tags.push(`<span class="effect-tag">${this._uiIco('warning', 11)} 尸毒</span>`);
@@ -5387,10 +5414,12 @@ export class UIManager {
       const now = this._profSimNow(g);
       for (const b of p.pastoralBuffs) {
         if (!b || !(Number(b.expiresAt) > now)) continue;
-        const dishName = PASTORAL_DISH_BUFFS?.[b.id]?.name || b.name || '仙膳';
+        const dishName = b.spent ? '酒力未退' : PASTORAL_DISH_BUFFS?.[b.id]?.name || b.name || '仙膳';
         row(`仙膳 · ${this._cleanUiText(dishName)}`, `${Math.max(1, Math.ceil(b.expiresAt - now))}s`);
       }
     }
+    const medicine = medicineStatus(g);
+    if (medicine) row(ITEMS[medicine.id].name+' · 余'+Math.ceil(medicine.left)+'修为',medicine.sec ? '约'+medicine.sec+'秒' : '待行功');
     if ((Number(p.speedBuffTimer) || 0) > 0) row('灵鹿疾行', `${Math.ceil(p.speedBuffTimer)}s`);
     if ((Number(g.overclockTimer) || 0) > 0) row('天工超频', `${Math.ceil(g.overclockTimer)}s`);
     if ((Number(p.shield) || 0) > 0) row('护体灵盾', `${Math.ceil(p.shield)}`);
@@ -5638,9 +5667,16 @@ export class UIManager {
             <label class="a11y-toggle-row" style="justify-content:space-between;">
               <span style="display:inline-flex;align-items:center;gap:8px;">
                 <input id="cfgPerfGpu" type="checkbox" ${g.a11y?.gpuEnabled !== false ? 'checked' : ''} />
-                <span>GPU 硬件加速（WebGL2 满帧引擎）</span>
+                <span>GPU 硬件加速（WebGL2）</span>
               </span>
               <span id="gpuBackendBadge" class="badge-tag mono" style="font-size:10.5px;">${this._esc(gpuStatusText)}</span>
+            </label>
+            <label class="a11y-toggle-row" style="justify-content:space-between;" title="打开背包等暂停面板时，后台地图自动降至每秒两帧。设置仅保存在本机。">
+              <span>地图帧率</span>
+              <select id="cfgWorldFps" aria-label="地图帧率">
+                ${[[30, '节能 · 30'], [60, '均衡 · 60'], [0, '跟随屏幕']].map(([fps, label]) =>
+                  `<option value="${fps}" ${(g.worldFps ?? 60) === fps ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
             </label>
             <label class="a11y-toggle-row">
               <input id="cfgPerfFps" type="checkbox" ${g.a11y?.showFps ? 'checked' : ''} />
@@ -5791,6 +5827,9 @@ export class UIManager {
           !want ? '已切换至 Canvas2D 区块渲染模式' : (active ? '已启用 WebGL2 GPU 硬件加速' : '当前环境无 WebGL2，已自动保持 Canvas2D 高速回退'),
           'good'
         );
+      });
+      bodyEl.querySelector('#cfgWorldFps')?.addEventListener('change', (e) => {
+        setWorldFps(g, Number(e.target.value));
       });
       bodyEl.querySelector('#cfgPerfFps')?.addEventListener('change', (e) => {
         const show = !!e.target.checked;
@@ -6784,7 +6823,10 @@ export class UIManager {
       if (def.price > 0) rows.push(['估值', `${def.price}<small> 币</small>`]);
       if (seasons && seasons.length) rows.push(['季节', seasons.length >= 4 ? '全季' : seasons.map(s => SEASON_CN[s] || s).join('/')]);
       if (cropDef?.regrowTime) rows.push(['复收', `采后每 ${Math.round(cropDef.regrowTime)} 秒再熟`]);
-      if (buffDef) rows.push(['食用增益', `${this._esc(buffDef.name)} · ${buffDef.durationSec} 秒`]);
+      if (buffDef) {
+        rows.push(['食用增益', `${this._esc(buffDef.name)} · ${buffDef.durationSec} 秒`]);
+        rows.push(['效果',this._esc(dishEffectText(id))]);
+      }
       if (isGeode) rows.push(['用法', '在背包中砸开']);
       if (gr?.id === 'fish') {
         const weather = {clear:'晴',rain:'雨',snow:'雪',any:''};

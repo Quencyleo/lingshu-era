@@ -60,9 +60,13 @@ sealed partial class View
                     d.Fill(x + 10, y + 16, 4, 3, C(0xffebbb, 175)); d.Fill(x + 16, y + 21, 3, 2, C(0xffc77b, 167));
                 }
             }
+            if (v.Away && v.Local == 1 && c.F == Base.Earth && i % W is >= 12 and <= 30 && i / W is >= 6 and <= 18)
+                d.Draw("voyage_yard_" + k % 3, x, y, 48, 48);
             if (c.F != Base.Earth)
             {
-                timber.Boards(x, y, v.MapSeed, c.F == Base.Deck);
+                if (c.F == Base.Deck) d.Draw("voyage_deck_" + k % 3, x, y, 48, 48);
+                else if (v.Away) d.Draw((v.Local == 0 ? "voyage_wharf_" : "voyage_yard_") + k % 3, x, y, 48, 48);
+                else timber.Boards(x, y, v.MapSeed);
                 if (c.F == Base.Deck) timber.DeckRim(x, y,
                 FloorAt(i % W, i / W - 1) != Base.Deck, FloorAt(i % W + 1, i / W) != Base.Deck,
                 FloorAt(i % W, i / W + 1) != Base.Deck, FloorAt(i % W - 1, i / W) != Base.Deck);
@@ -102,6 +106,7 @@ sealed partial class View
         }
 
         FrameHouses();
+        RigShips();
         d.Begin(old);
     }
     void Bot(int x, int y, int w, int flap)

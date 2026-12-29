@@ -71,11 +71,15 @@ sealed partial class View
                 d.Fill(813, top, 384, 160, Black); d.Fill(813, top, 4, 160, Polity[k]);
                 d.Text(Ports[k], 835, top + 10, 145, 38, 23, Polity[k], 0, true);
                 d.Text(Atlas.States[k] + (stops[k] < 0 ? "" : "  /  " + Atlas.Regions[(int)atlas!.Cells[stops[k]].Kind]), 974, top + 12, 201, 33, 16, Dim, 2);
-                d.Text("每壶换 " + Rewards[k] + "    ·    关系 +3", 836, top + 50, 343, 39, 16, White);
-                Button(836, top + 98, 339, 44, "启航   /   往返 " + Fare + " 灵石", () => SailTo(n), k == 0 && problem == "", "船上继续生产，归灯谷暂停");
+                d.Text("每壶换 " + Rewards[k] + "    ·    关系 +3", 836, top + 42, 343, 26, 16, White);
+                d.Text($"{WorksName(k)} {v.LevelAt(k)}/2   {v.NextBenefit(k)}", 836, top + 67, 347, 26, 15, Polity[k]);
+                Button(836, top + 98, 339, 44, (v.PilotSeal ? "凭引航牌" : "启航") + "   /   往返 " + v.NextFare + " 灵石", () => SailTo(n), k == 0 && problem == "", "船上继续生产，归灯谷暂停");
             }
             d.Text(problem == "" ? "每港收 3 壶，只收船筐内的酒。停靠 45 秒，可提前返航。" : problem, 242, 642, 955, 41, 18, problem == "" ? White : Red, 0, true);
-            d.Text("使用最近的船舵。船坊随船运转，原基地暂停。返航后仍停在原处。", 242, 685, 955, 39, 16, Dim);
+            d.Text(v.HasWorkshop(vessel)
+                ? "酒坊备齐了工料。先交一壶，再备一壶船酒，即可在港口施工。每趟限一期。"
+                : "施工需交货后另备 2 壶酒。岸上或本船有门、有顶、满铺地板且仓桶筐同室，可省 1 壶。",
+                242, 685, 955, 39, 16, v.HasWorkshop(vessel) ? Mint : Dim);
         }
         else
         {
@@ -87,7 +91,8 @@ sealed partial class View
             Button(836, 459, 339, 54, v.Unloaded == OrderSize ? "订单已交齐" : "从船筐交 1 壶", () => send(new(Op.Unload)), v.Unloaded < OrderSize && v.InBaskets > 0);
             Button(836, 536, 339, 54, "返航归谷   /   已付船资", () => { send(new(Op.GoHome)); page = ""; }, v.Unloaded == OrderSize);
             d.Text("订单只收船上成品筐里的米酒。也可以举起背包里的酒，右键放入筐中。", 242, 642, 955, 41, 18, White);
-            d.Text("此页暂停计时。按 Esc 继续停靠，或带着剩余货物和酿到一半的酒返航。", 242, 685, 955, 39, 16, Dim);
+            d.Text(v.WorkStage == 1 ? "工事尚未交付。提前走不会扣施工用酒，下趟需重新开工。Esc 回码头。" :
+                "此页暂停计时。按 Esc 继续停靠，或带着剩余货物和酿到一半的酒返航。", 242, 685, 955, 39, 16, Dim);
         }
     }
 
@@ -100,8 +105,8 @@ sealed partial class View
             d.Sprite("spirit_lamp", x + k * z * 8, y + z / 3, z);
             d.Glow(x + k * z * 8, y - z / 4, z, C(0x8cf7df, 90));
         }
-        d.Sprite("market_stall", x, y + z / 2, z * 17 / 10);
-        Tag(x, y - z - 35, Ports[world.Local] + " · 右键交酒", Gold, 14);
+        d.Sprite(world.Local == 0 ? "street_stall_catch" : "street_stall_parts", x, y + z / 2, z * 19 / 10);
+        Tag(x, y + z / 2 + 4, "右键交酒", Gold, 14);
     }
 
     void PortBar()
@@ -111,6 +116,50 @@ sealed partial class View
         d.Text($"船筐 {v.InBaskets} 壶    /    已交 {v.Unloaded} 份", 145, Bottom + 7, 238, 34, 15, White);
         Button(388, Bottom + 8, 194, 32, "交 1 壶   ·   " + Rewards[v.Local], () => send(new(Op.Unload)), v.InBaskets > 0 && v.Unloaded < OrderSize, "只取船上成品筐里的酒", 14);
         Button(598, Bottom + 8, 143, 32, "返航  G", OpenPassage, false, "回到原泊位，不再扣灵石", 15);
-        d.Text(hand < 0 ? "客港停靠中    ·    暂不能建造" : "手持 " + Book.Items[hand] + "   /   Esc 放下", 752, Bottom + 7, 309, 32, 14, Dim, 2);
+        if (hand < 0 && !v.FinishedHere) Button(751, Bottom + 8, 313, 32, $"E    {WorkAction()}    ·    留酒 {v.WorkCost} 壶",
+            Commission, v.Unloaded > 0 && v.InBaskets >= v.WorkCost, "现场施工只消耗船筐里的酒", 15);
+        else d.Text(hand < 0 ? "工事已交付    ·    G 可返航" : "手持 " + Book.Items[hand] + "   /   Esc 放下", 752, Bottom + 7, 309, 32, 14, Dim, 2);
+    }
+
+    string WorkAction() => (world.Local, world.WorkStage) switch
+    {
+        (0, 0) => "开西闸", (0, 1) => "接东渠", (1, 0) => "点军炉", _ => "落锤"
+    };
+    void Commission()
+    {
+        if (!world.Away || !Live) return;
+        Clear();
+        int at = world.WorkSite;
+        if (X(at) < tile || X(at) > Edge - tile || Y(at) < Top + 2 * tile || Y(at) > Bottom - tile)
+        { cx = at % W; cy = at / W; Pan(0, 0); }
+        send(new(Op.Quay, 0, at));
+    }
+    void QuayPanel(int y)
+    {
+        var v = world;
+        d.Fill(1096, y, 328, 121, Black);
+        d.Text($"{WorksName(v.Local)}   {v.WorkLevel}/2", 1106, y + 5, 195, 29, 17, Gold, 0, true);
+        d.Text(v.FinishedHere ? "已交工" : v.Equipped ? "酒坊省 1 壶" : "未备工料", 1290, y + 6, 122, 27, 15, Mint, 2);
+        string effect = v.FinishedHere && v.WorkLevel == 1 ? v.Local == 0 ? "已接通 · 灌溉距离 4 格" : "已交付 · 弩台伤害 19" : v.NextBenefit(v.Local);
+        d.Text(effect, 1107, y + 35, 300, 26, 16, White);
+        if (v.FinishedHere)
+        {
+            d.Text(v.WorkLevel == MaxWorks ? "工事完备，返航后常驻生效" : "本趟已交工，下趟再修第二期", 1108, y + 70, 300, 33, 16, Mint);
+            return;
+        }
+        if (v.Local == 1 && v.WorkStage == 1)
+        {
+            d.Fill(1109, y + 65, 298, 8, Line);
+            d.Fill(1109 + 298 * v.LowHeat / 80, y + 65, 298 * (v.HighHeat - v.LowHeat) / 80, 8, Mint);
+            d.Fill(1107 + 298 * v.Heat / 80, y + 61, 5, 16, Gold);
+        }
+        string action = v.Unloaded == 0 ? "先在市集交 1 壶酒" :
+            v.Foreman?.Task == "赴工" ? v.Foreman.Name + "前往工位" :
+            v.WorkStage == 1 && v.InBaskets < v.WorkCost ? $"等船筐装满 {v.WorkCost} 壶再按 E" :
+            v.Local == 1 && v.WorkStage == 1 ? v.HotEnough ? "火候正好，按 E 落锤" : "游标进入青色区时按 E" :
+            $"按 E {WorkAction()}，完工用酒 {v.WorkCost} 壶";
+        Button(1108, y + 80, 303, 33, action, () => { if (v.Unloaded == 0) send(new(Op.Unload)); else Commission(); },
+            v.Unloaded == 0 ? v.InBaskets > 0 : v.InBaskets >= v.WorkCost && (v.Local == 0 || v.WorkStage == 0 || v.HotEnough),
+            v.Unloaded == 0 ? "从船筐交 1 壶给市集" : "按 E 赴工。酒不够或提前离港均不收费", 15);
     }
 }

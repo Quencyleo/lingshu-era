@@ -24,7 +24,7 @@ import * as LivingWorld from './livingWorld.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as FortressMod from './dwarfFortress.js';
 import * as Factory from './factory.js';
-import { TILE_SIZE, RECIPES, ITEMS, BEAST_SPECIES } from './config.js';
+import { TILE_SIZE, RECIPES, ITEMS, BEAST_SPECIES, PASTORAL_DISH_BUFFS } from './config.js';
 
 const FORBIDDEN_KEYS = new Set([
   '__proto__',
@@ -148,14 +148,6 @@ function makeDropId(game) {
   const seq = (_dropCounter++).toString(36);
   const ts = Date.now().toString(36);
   return `drop_${pid}_${ts}_${seq}`.slice(0, 64);
-}
-
-function localSimSeconds(game) {
-  if (Number.isFinite(game?.farm?.ticks)) {
-    return game.farm.ticks * 0.5 + (Number(game.farm.accumulator) || 0);
-  }
-  if (Number.isFinite(game?.elapsed)) return game.elapsed;
-  return (((Number(game?.day) || 1) - 1) * 24 + (Number(game?.timeOfDay) || 0)) * 4;
 }
 
 function resolveWorldByLayer(game, layer) {
@@ -786,6 +778,11 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
         const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible, prep.fieldCost === true, prep.pocketOnly === true);
         if (!escRes.ok) return escRes;
         const entry=st.escrow.get(reqId);
+        if (entry && def.id === 'artisan:consume_dish' && game.coreOverhaul) {
+          // 库旁直接消费也要刷新仓存，失败时按空的随身扣量清单回滚。
+          entry.pocketDebit ??= [];
+          reconcilePocketAndStorage(game);
+        }
         if (entry && prep.craftSpace) {
           entry.craftSpace=prep.craftSpace;
           entry.pocketDebit=prep.pocketDebit;
@@ -822,6 +819,7 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
       cmdId: def.id,
       def,
       payload: wireArgs,
+      ...(def.id === 'artisan:consume_dish' ? { dishActor:game.player } : {}),
       sentAt: Date.now(),
       targetHostId: String(mp.hostId || ''),
       onAck: typeof opts?.onAck === 'function' ? opts.onAck : null,
@@ -1494,38 +1492,37 @@ function registerBuiltInNetCommands() {
     domain: 'artisan',
     syncChannel: 'pastoral_artisan',
     validate(_game, payload) {
-      if (!isSafeItemId(payload?.itemId)) return { ok: false, reason: 'invalid_dish' };
+      if (!isSafeItemId(payload?.itemId) || !Object.hasOwn(PASTORAL_DISH_BUFFS, payload.itemId)) {
+        return { ok:false, reason:'invalid_dish' };
+      }
       return { ok: true };
     },
-    prepareGuestEscrow(game, payload) {
-      const blocked = ArtisanMachines.dishBlock(game, payload.itemId);
+    prepareGuestEscrow(game, payload, ctx) {
+      // 房主复核的是托管内容，不能把房主的酒力、倒地或携带量套给客机。
+      const items = { [payload.itemId]:1 };
+      if (ctx?.isRemoteGuest) return { ok:true, items };
+      const blocked = ArtisanMachines.dishReadout(game,payload.itemId)?.blocked;
       if (blocked) return { ok:false, reason:blocked };
-      for (const req of game._netAuthority?.pendingRpcs?.values() || []) {
-        if (req.cmdId === 'artisan:consume_dish' && req.payload.itemId === payload.itemId)
-          return { ok:false, reason:'dish_pending' };
-      }
       return {
-        ok: true,
-        items: { [payload.itemId]: 1 },
-        patchPayload: {
-          x: Number.isFinite(Number(payload?.x)) ? Number(payload.x) : (game?.player?.x ?? 0),
-          y: Number.isFinite(Number(payload?.y)) ? Number(payload.y) : (game?.player?.y ?? 0),
-          layer: sanitizeLayer(payload?.layer || game?.activeLayer || 'surface'),
-        },
+        ok:true, items, fieldCost:true,
+        // 身在库旁也可能只剩随身一份。记下原袋位，退回后仍可带出营地。
+        pocketOnly: (game.coreOverhaul?.pocket?.[payload.itemId] || 0) >= game.inv?.[payload.itemId],
+        patchPayload: { x:game.player.x, y:game.player.y, layer:sanitizeLayer(game.activeLayer || 'surface') },
       };
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
+        const actor = game.multiplayer?.remotePlayers?.find(p=>p.playerId === ctx.actorId);
+        if (actor?.downed || actor?.hp <= 0) return { ok:false, reason:'incapacitated' };
+        const x = actor?.targetX ?? actor?.x, y = actor?.targetY ?? actor?.y;
+        // 琼宴会影响附近门人。仅以房主看见的实际食用者位置和层为准。
+        if (payload.itemId === 'dish_lavish_feast' && (!Number.isFinite(x) || !Number.isFinite(y) ||
+            !VALID_WORLD_LAYERS.has(actor?.layer || 'surface'))) return { ok:false, reason:'world_not_ready' };
         const tx = runWithIsolatedWallet(
           game,
           [{ itemId: payload.itemId, quantity: 1, source: 'legacy', quality: 'normal' }],
           () => ArtisanMachines.consumePastoralDish(game, payload.itemId, true),
-          {
-            isolatePlayer: true,
-            actorX: payload?.x,
-            actorY: payload?.y,
-            actorLayer: payload?.layer || 'surface',
-          }
+          { isolatePlayer:true, actorX:x, actorY:y, actorLayer:actor?.layer || 'surface' }
         );
         const res = tx.res;
         if (res?.ok && tx.dummyPlayer) {
@@ -1546,33 +1543,7 @@ function registerBuiltInNetCommands() {
       }
       return runAsAuthoritativeHost(game, () => ArtisanMachines.consumePastoralDish(game, payload.itemId));
     },
-    applyAck(game, result) {
-      if (!result?.ok || !game?.player) return;
-      const p = game.player;
-      const deltas = result.statDeltas;
-      const before = p.hp;
-      if (isPlainObject(deltas)) {
-        if (Number(deltas.hp) > 0 && before > 0 && !p.downed) p.hp = Math.min(p.maxHp ?? 100, (p.hp ?? 0) + Number(deltas.hp));
-        if (Number(deltas.qi) > 0) p.qi = Math.min(p.maxQi ?? 100, (p.qi ?? 0) + Number(deltas.qi));
-        if (Number(deltas.hunger) > 0) p.hunger = Math.min(p.maxHunger ?? 100, (p.hunger ?? 0) + Number(deltas.hunger));
-        if (Number(deltas.sanity) > 0) p.sanity = Math.min(p.maxSanity ?? 100, (p.sanity ?? 0) + Number(deltas.sanity));
-        if (Number(deltas.cult) > 0) p.cult = (p.cult ?? 0) + Number(deltas.cult);
-      }
-      const buff = result.buff;
-      if (isPlainObject(buff) && typeof buff.id === 'string') {
-        const now = localSimSeconds(game);
-        const dur = Number.isFinite(Number(buff.durationSec)) && Number(buff.durationSec) > 0
-          ? Number(buff.durationSec)
-          : 60;
-        const live = Array.isArray(p.pastoralBuffs)
-          ? p.pastoralBuffs.filter((b) => b && b.id !== buff.id && b.expiresAt > now)
-          : [];
-        live.push({ ...buff, expiresAt: now + dur });
-        p.pastoralBuffs = live;
-        result.rescued = ArtisanMachines.emergencyMeal(game, buff.id, before);
-      }
-      game.ui?.updateHud?.();
-    },
+    applyAck: ArtisanMachines.applyDishReceipt,
   });
 
   // ----- D. 五象合一沙盒与农商出货箱 (Sandbox Fusion & Economy) -----
@@ -2973,6 +2944,11 @@ export function buildEnemySyncPayload(game, opts = {}) {
       const action=summon || (hints && fieldSerial(game,e));
       if (hints || action) packed[packed.length-1].push(hints);
       if (action) packed[packed.length-1].push(action);
+      if (e.typeId === 'shadow_splitter' && e.isSplitChild) {
+        const row = packed[packed.length - 1];
+        while (row.length < 13) row.push(null);
+        row.push(1);
+      }
     }
     appendReleases(game,layer,packed);
     layers[layer] = packed;
@@ -3021,6 +2997,8 @@ export function applyGuestEnemySync(game, msgOrPayload) {
   }
   if (!layersMap) return 0;
   const fieldState=beginFieldSync(game,payload.rev);
+  // 与招式共用房间、房主和批次边界，迟到的整包也不能复活本尊。无序号的旧包沿用原路径。
+  if (mp?.connected && Number.isSafeInteger(payload.rev) && payload.rev > 0 && !fieldState) return 0;
 
   game.enemies = game.enemies || { surface: [], cavern: [], siege: [] };
   let totalUpdated = 0;
@@ -3085,6 +3063,8 @@ export function applyGuestEnemySync(game, msgOrPayload) {
       en.phase = bossPhase;
       en.bossPhase = bossPhase;
       if (isBoss) en.isBoss = true;
+      // 转主后仍是分身，不能再次分裂。旧房间没有第十四位，沿用原分身名。
+      if (typeId === 'shadow_splitter') en.isSplitChild = row[13] === 1 || (row.length <= 13 && name === '裂影分身');
       if (isBoss && row[12] && (layer==='surface' || layer==='cavern')) restoreSummon(en,row[12]);
       if (!isBoss && row[12] && layer===game.activeLayer) witnessField(fieldState,en,row[12],layer);
       if (name) en.name = name;
@@ -3822,7 +3802,7 @@ export function handleIncomingRpcAck(game, msg) {
   const reqId = typeof payload.reqId === 'string' ? payload.reqId.trim() : '';
   if (!reqId) return { ok: false, reason: 'missing_req_id' };
 
-  const ok = payload.ok === true;
+  let ok = payload.ok === true;
   // 防伪造回执：仅接受房主发出的 ack；服务器仅允许发出 ok:false（如 host_unavailable）
   if (msg.playerId && mp?.hostId) {
     const isFromHost = msg.playerId === mp.hostId;
@@ -3844,6 +3824,13 @@ export function handleIncomingRpcAck(game, msg) {
   if (!pending) {
     return { ok: false, reason: 'unknown_or_duplicate_ack', reqId };
   }
+  let dishError;
+  if (ok && pending.cmdId === 'artisan:consume_dish') {
+    const stale = pending.dishActor !== game.player || !st.escrow.has(reqId) || isAuthoritativeHost(game);
+    dishError = stale || payload.grantedBatches?.length || payload.grantItems?.length ? 'invalid_dish_receipt'
+      : ArtisanMachines.dishReceiptError(game, pending.payload.itemId, payload.result);
+    if (dishError) ok = false;
+  }
   // 立即移除挂起项，彻底杜绝重复 ack 二次发奖
   st.pendingRpcs.delete(reqId);
 
@@ -3851,6 +3838,7 @@ export function handleIncomingRpcAck(game, msg) {
     ...(isPlainObject(payload.result) ? payload.result : {}),
     ok,
     ...(payload.reason ? { reason: payload.reason } : {}),
+    ...(dishError ? { reason:dishError } : {}),
     reqId,
     _mode: 'guest_ack',
   };

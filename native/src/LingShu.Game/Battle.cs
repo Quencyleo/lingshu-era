@@ -17,7 +17,7 @@ public sealed partial class Valley
     void Shoot(Person p, Hostile e)
     {
         if (p.Cool > 0 || Dist(p.At, e.At) > (p.Id == 4 ? 5 : p.Level >= 2 ? 4 : p.Id == 0 ? 1 : 3)) return;
-        int d = (p.Id is 0 or 4 ? 10 : 5) + p.Level * 4;
+        int d = (p.Id is 0 or 4 ? 10 : 5) + p.Level * 4 + (p.Vigor > 0 ? 6 : 0);
         e.Hp -= d; p.Cool = p.Id == 0 ? 8 : 12;
         Effect(e.At, "−" + d, 1, p.At);
     }
@@ -36,24 +36,32 @@ public sealed partial class Valley
         if (Clock % 10 == 0) foreach (int i in Find(Block.Tower))
         {
             var e = Foes.Where(x => x.Hp > 0 && Radius2(x.At, i) <= 25).MinBy(x => Dist(x.At, i));
-            if (e != null) { e.Hp -= 14; Effect(e.At, "−14", 1, i); }
+            if (e != null) { e.Hp -= TowerDamage; Effect(e.At, "−" + TowerDamage, 1, i); }
         }
         foreach (var e in Foes)
         {
             if (e.Hp <= 0) continue;
+            if (e.Recover > 0) e.Recover--;
+            if (e.Windup > 0)
+            {
+                if (--e.Windup == 0) ResolveThreat(e);
+                continue;
+            }
             if (e.Step > 0) { e.Step--; continue; }
             if (e.Cool > 0) { e.Cool--; continue; }
+            if (e.Type != 0 && e.Recover == 0 && Warn(e)) continue;
             int attack = e.Type == 2 ? 23 : e.Type == 1 ? 15 : 11;
             var target = People.Where(p => p.Able && Dist(e.At, p.At) <= 1).OrderBy(p => p.Id == 0 ? 0 : 1).FirstOrDefault();
             if (target != null)
             {
-                target.Hp = Math.Max(0, target.Hp - attack); Effect(target.At, "−" + attack, 2, e.At);
-                if (target.Hp == 0) { Idle(target); Message(target.Name + "倒下！20 秒内救治。"); }
+                if (Deflect(e, target.At)) continue;
+                Hurt(target, attack, e.At);
                 e.Cool = 10; continue;
             }
             if (Dist(Home, e.At) <= 1)
             {
-                Lamp = Math.Max(0, Lamp - attack); Effect(Home, "−" + attack, 2, e.At); e.Cool = 10; continue;
+                if (Deflect(e, Home)) continue;
+                HitLamp(attack, e.At); e.Cool = 10; continue;
             }
             int next = grid.Next(e.At, Home, Pass);
             if (next < 0) next = grid.Next(e.At, Home, i => Pass(i) || Tiles[i].B == Block.Wall || Tiles[i].T == Terrain.Tree);
@@ -78,6 +86,7 @@ public sealed partial class Valley
     void Reap()
     {
         int k = Foes.RemoveAll(x => x.Hp <= 0); Slain += k; Pack[6] += k;
+        if (Focus != -1 && !Foes.Any(e => e.At == Focus)) Focus = -1;
         if (k > 0 && Foes.Count == 0) { Focus = -1; Pack[3]++; Message("守住了！缴得灵石一枚。"); }
     }
     public void Advance(ModHub? mods = null)
@@ -93,6 +102,7 @@ public sealed partial class Valley
         if (Away)
         {
             if (Clock >= PortTicks) GoHome();
+            else WorkAtQuay();
             return;
         }
         Caravan();

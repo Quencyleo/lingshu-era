@@ -121,6 +121,20 @@ export function townLedger(g,id) {
     ready:!!r.booked && minute(g)>=r.booked.ready,
     readyLabel:r.booked ? clock(r.booked.ready) : '', used:r.last===dayOf(g) };
 }
+// 垂招和指路预览只读同一份街坊账。挂牌轮换不检查行囊、不扣原料，也不能代办交货。
+export function townShopSign(g,npc,row=null) {
+  const slot=slotOf(npc);
+  if (slot<0 || npc.role!=='citizen' || !validTown(npc.townId)) return null;
+  const shop=TOWN_STALLS[npc.townId][slot];
+  row??=townLedger(g,npc.townId);
+  const booked=row.booked?.slot===slot;
+  const offer=booked ? shop.joint : shop.quick;
+  const state=booked ? (row.ready ? 'ready' : 'working') : row.sold[slot]>=dayOf(g) ? 'sold' : 'open';
+  const status=state==='working' ? row.readyLabel+'交货' : state==='ready' ? '可交料取货' :
+    state==='sold' ? '明日补货' : '现货';
+  return {place:shop.place,offer,itemName:ITEMS[offer.item]?.name,state,status,frame:'trade_sign_'+state};
+}
+
 export function townHiring(g,npc) {
   const specialist = townLedger(g,npc?.townId)?.trade;
   const price = Math.max(30, Number(npc?.recruitCost) || 60);

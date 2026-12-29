@@ -2,15 +2,18 @@
 // mutates tiles or stock, and all spatial queries stay inside loaded chunks.
 import {
   ARTISAN_MACHINE_RULES, CROPS, GEODE_LOOT_TABLES, ITEMS, PASTORAL_BUILDINGS,
-  PASTORAL_DISH_BUFFS, RECIPES, SEASONS, SEASONAL_FISH_POOL, SEASONAL_FORAGE_POOL, TILE_SIZE,
+  PASTORAL_DISH_BUFFS, REALMS, RECIPES, SEASONS, SEASONAL_FISH_POOL, SEASONAL_FORAGE_POOL, TILE_SIZE,
 } from './config.js';
 import { consumeLedgerStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
-import { forEachBuildingTile, getTile, markTileDirty } from './world.js';
+import { forEachBuildingTile, getTile, getRoomAtTile, markTileDirty } from './world.js';
 
-import { hasSimulationAuthority as host } from './coreRegistry.js';
-import { canPocketAccept, reconcilePocketAndStorage, storedUnits, storageRoom } from './coreOverhaul.js';
+import { hasSimulationAuthority as host, registerNetCommand } from './coreRegistry.js';
 import {
-  ARTISAN_BUILDING_IDS, completed, isArtisanBuilding, resolveArtisanRecipe, machineAt,
+  applyMealCultBuff, canPocketAccept, isPlayerNearStorage, reconcilePocketAndStorage,
+  settleFieldSpend, storedUnits, storageRoom,
+} from './coreOverhaul.js';
+import {
+  ARTISAN_BUILDING_IDS, completed, isArtisanBuilding, resolveArtisanRecipe, machineAt, inReach,
   dispatchOrders, connection, pollen, blossoms, lineOf, routeJob, closeJob, canClaim, retiredBatch,
 } from './orchardWorks.js';
 export { ARTISAN_BUILDING_IDS, isArtisanBuilding, resolveArtisanRecipe };
@@ -145,12 +148,23 @@ export function loadArtisanMachine(game, tx, ty, inputItemId, opts = {}) {
   routeJob(game,tile,opts);
   markTileDirty(world, tile);
   game.syncBackpack?.();
-  return { ok: true, outputId, outputCount, duration, quality };
+  return { ok: true, outputId, outputCount, duration, quality, seconds:artisanSeconds(world,b.id,tx,ty,duration) };
 }
 
 function passiveActive(game, rules) {
   if (rules.activeSeasons) return rules.activeSeasons.includes(seasonId(game.seasonIdx ?? game.season ?? 0));
   return rules.weatherTriggers.includes(weatherId(game.weather ?? game.farm?.weather));
+}
+
+// Accumulate work, not wall time. A leak or repair changes only the
+// remaining part of a batch, including one restored from a save.
+export function artisanSeconds(world,id,x,y,duration) {
+  return Math.round(10*Math.max(0,duration)/cellarRate(world,id,x,y))/10;
+}
+function cellarRate(world, id, x, y) {
+  if (id !== 'artisan_keg') return 1;
+  const room = getRoomAtTile(world, x, y);
+  return room?.specialty === 'cellar' ? 1 + room.prodBonus : 1;
 }
 
 export function updateArtisanMachines(game, dt) {
@@ -174,7 +188,7 @@ export function updateArtisanMachines(game, dt) {
       }
     } else if (!job?.inputId) return;
     if (!Number.isFinite(job.progress) || job.progress < 0 || !Number.isFinite(job.duration) || job.duration <= 0) return;
-    job.progress = Math.min(job.duration, job.progress + dt);
+    job.progress = Math.min(job.duration, job.progress + dt * cellarRate(world, b.id, tile.x, tile.y));
     if (job.progress + EPS >= job.duration) {
       // Flowers can appear or be harvested mid-cycle. Sample again at completion.
       if (b.id==='bee_house') {
@@ -208,6 +222,42 @@ function validResult(id, job) {
   return recipe && recipe.outputId === job.outputId && recipe.outputCount === job.outputCount &&
     recipe.duration === job.duration;
 }
+
+// 手投酒直接封坛。原酒仍在工位内，不能先入袋再扣一份更便宜的酒。
+export function caskChoice(game,tile,actorId,remote=false) {
+  const b=tile?.building,job=b?.artisan;
+  if (b?.id!=='artisan_keg' || !job?.ready || job.outputCount!==1 || !validResult(b.id,job)) return null;
+  const recipe=resolveArtisanRecipe(b.id,job.outputId);
+  if (recipe?.outputId!=='artisan_aged_wine') return null;
+  const row=lineOf(game,tile);
+  if (row?.plan || row?.toStore || !canClaim(game,tile,actorId,remote)) return null;
+  if (row?.owner && row.owner!==(actorId||game.multiplayer?.playerId||'local') &&
+      (remote || row.owner!=='local')) return null;
+  return {
+    inputId:job.outputId,outputId:recipe.outputId,outputCount:recipe.outputCount,
+    quality:GRADES[Math.min(2,GRADES.indexOf(job.quality)+(recipe.qualityBoost?1:0))],
+    duration:recipe.duration,seconds:artisanSeconds(surface(game),b.id,tile.x,tile.y,recipe.duration)
+  };
+}
+
+registerNetCommand('artisan:seal',{
+  domain:'artisan',syncChannel:'pastoral_artisan',rateLimitMs:180,
+  executeHost(game,p,ctx) {
+    if (!host(game)) return fail('host_only');
+    const world=surface(game), t=machineAt(world,p?.tx,p?.ty);
+    if (!t || !inReach(game,t,ctx?.actorId)) return fail('out_of_range');
+    const job=t.building.artisan;
+    if (!job?.ready || job.outputId!==p.expect) return fail('stale');
+    const next=caskChoice(game,t,ctx?.actorId,!!ctx?.isRemoteGuest);
+    if (!next) return fail('reserved');
+    const {seconds,...batch}=next;
+    t.building.artisan={...batch,progress:0,ready:false,inputSource:'crafted'};
+    routeJob(game,t,{actorId:ctx?.actorId});
+    markTileDirty(world,t);
+    game.notifyTileMutation?.(t.x,t.y,t,{layer:'surface'});
+    return {ok:true,...next};
+  }
+},{source:'artisanMachines'});
 
 export function collectArtisanMachine(game, tx, ty, opts = {}) {
   if (!host(game)) return fail('host_only');
@@ -270,9 +320,10 @@ export function getArtisanMachineStatus(game, tx, ty) {
   const outputId = b.id==='bee_house' && !job?.ready ? pollen(game,{x:tx,y:ty}).item :
     job?.outputId ?? rules.defaultOut ?? rules.out;
   return {
+    rate:cellarRate(surface(game),b.id,tx,ty),
     state, label: LABELS[state], inputName: ITEMS[job?.inputId]?.name ?? '',
     outputName: ITEMS[outputId]?.name ?? '', progress: duration ? Math.min(1, elapsed / duration) : 0,
-    remainingSec: Math.max(0, duration - elapsed), acceptedHint: HINTS[b.id],
+    remainingSec: Math.max(0, duration - elapsed) / cellarRate(surface(game), b.id, tx, ty), acceptedHint: HINTS[b.id],
   };
 }
 
@@ -400,6 +451,7 @@ const bonus = mult => Math.round(((mult ?? 1) - 1) * 1000) / 1000;
 
 // 仙膳由本人结算。客机在权威回执时才按本人的剩余气血判定，不取房主或影子钱包的数值。
 export function dishBlock(game, id) {
+  if (!validId(PASTORAL_DISH_BUFFS, id)) return 'invalid_dish';
   const p = game.player;
   if (!p || p.downed || p.hp <= 0) return 'incapacitated';
   if (id !== 'artisan_aged_wine') return null;
@@ -407,12 +459,72 @@ export function dishBlock(game, id) {
   return wine ? (wine.spent ? 'wine_cooling' : 'wine_active') : null;
 }
 
+const percent = fraction => Number((100 * fraction).toFixed(1)) + '%';
+const luckCrit = value => value * .2;
+const rescueInterval = 45;
+const wineRecovery = 120;
+const strongestModifiers = ['combatDmgMult','atkSpeedMult','maxHpBonus','qiRegenBonus','forageYieldMult'];
+const effectText = new Map();
+
+// 客机与存档均只用菜谱编号认效果。曾经入档的旧配方可直接补齐属性。
+export function dishEffectText(id) {
+  if (!validId(PASTORAL_DISH_BUFFS, id)) return '';
+  if (effectText.has(id)) return effectText.get(id);
+  const b = PASTORAL_DISH_BUFFS[id];
+  const parts = [];
+  if (id === 'artisan_aged_wine') parts.push('抵挡致命战击一次');
+  if (b.combatDmgMult) parts.push('伤害 +' + percent(b.combatDmgMult - 1));
+  if (b.atkSpeedMult) parts.push('攻速 +' + percent(b.atkSpeedMult - 1));
+  if (b.defBonus) parts.push('防御 +' + b.defBonus);
+  if (b.maxHpBonus) parts.push('气血上限 +' + b.maxHpBonus);
+  if (b.qiRegenBonus) parts.push('每秒回气 +' + b.qiRegenBonus);
+  if (b.luckBonus) parts.push('暴击 +' + percent(luckCrit(b.luckBonus)));
+  if (b.speedMult) parts.push('移速 +' + percent(b.speedMult - 1));
+  if (b.warmth) parts.push('御寒');
+  if (b.mineSpeedMult) parts.push('采矿 +' + percent(b.mineSpeedMult - 1));
+  if (b.farmSpeedMult) parts.push('耕作 +' + percent(b.farmSpeedMult - 1));
+  if (b.farmYieldMult) parts.push('产量 +' + percent(b.farmYieldMult - 1));
+  if (b.forageYieldMult) parts.push('时令采集率 +' + percent(b.forageYieldMult - 1));
+  if (b.fishingBonus) parts.push('垂钓 +' + percent(b.fishingBonus));
+  if (b.cultMult) parts.push('食补修为 ×' + b.cultMult);
+  const text = parts.join(' · ');
+  effectText.set(id,text);
+  return text;
+}
+
+export function dishReadout(game, id) {
+  if (!validId(PASTORAL_DISH_BUFFS, id)) return null;
+  const def = PASTORAL_DISH_BUFFS[id];
+  const now = simSeconds(game);
+  const active = liveBuffs(game).find(b => b.id === id);
+  const remaining = active ? Math.ceil(active.expiresAt - now) : 0;
+  const rescueWait = def.rescueHeal ? Math.max(0, Math.ceil((game.player?.mealRescueUntil || 0) - now)) : 0;
+  const rescueReady = !!(def.rescueHeal && !rescueWait && game.player?.hp > 0 &&
+    game.player.hp <= game.player.maxHp * .30 && !game.player.downed);
+  const pending = game._netAuthority?.pendingRpcs;
+  let blocked = dishBlock(game, id);
+  if (!blocked && pending?.size) for (const req of pending.values()) {
+    if (req.cmdId === 'artisan:consume_dish' && req.payload?.itemId === id) blocked = 'dish_pending';
+  }
+  const status = blocked === 'wine_cooling' ? '酒力未退 ' + remaining + '秒'
+    : blocked === 'wine_active' ? '续命在身 ' + remaining + '秒'
+    : blocked === 'dish_pending' ? '正在品尝'
+    : blocked === 'incapacitated' ? '倒地无法进食'
+    : rescueWait ? '急救还需 ' + rescueWait + '秒'
+    : rescueReady ? '可急救 · 护身2秒'
+    : remaining && ITEMS[id].cult ? '续用不叠修为 '+remaining+'秒'
+    : remaining ? '生效中 ' + remaining + '秒' : '';
+  return { remaining, rescueReady, rescueWait, blocked, status, duration:def.durationSec,
+    description:dishEffectText(id) + ' · ' + def.durationSec + '秒' +
+      (ITEMS[id].cult && !remaining ? ' · 修为+'+ITEMS[id].cult : '') };
+}
+
 export function emergencyMeal(game, id, before) {
   const p = game.player, fraction = PASTORAL_DISH_BUFFS[id]?.rescueHeal;
   if (!fraction || !(before > 0 && before <= p.maxHp * .30) || p.downed) return false;
   const now = simSeconds(game);
   if (p.mealRescueUntil > now) return false;
-  p.mealRescueUntil = now + 45;
+  p.mealRescueUntil = now + rescueInterval;
   p.hp = Math.min(p.maxHp, Math.max(p.hp, before + Math.ceil(p.maxHp * fraction)));
   p.invuln = Math.max(p.invuln || 0, 2);
   game.spawnFloat?.(p.x, p.y - 42, '急救 +'+Math.round(p.hp-before)+' · 护身2秒', '#9bffb0');
@@ -427,7 +539,7 @@ export function avertLethalStrike(game, damage) {
   if (!wine || wine.spent) return false;
   wine.spent = true;
   wine.name = '酒力未退';
-  wine.expiresAt = simSeconds(game) + 120;
+  wine.expiresAt = simSeconds(game) + wineRecovery;
   p.hp = Math.ceil(p.maxHp / 4);
   p.invuln = Math.max(p.invuln || 0, 2);
   game.spawnParticles?.(p.x, p.y, '#f9d178', 16);
@@ -437,23 +549,22 @@ export function avertLethalStrike(game, damage) {
   return true;
 }
 
-export function consumePastoralDish(game, itemId, escrow = false) {
-  if (!host(game)) return fail('host_only');
-  if (!game.player || !validId(PASTORAL_DISH_BUFFS, itemId)) return fail('invalid_dish');
-  const blocked = !escrow && dishBlock(game,itemId);
-  if (blocked) return fail(blocked);
-  const before = game.player.hp;
-  const spent = consumeLedgerStock(ledgerView(game), itemId, 1);
-  if (!spent.ok) return spent;
-  const p = game.player, item = ITEMS[itemId], def = PASTORAL_DISH_BUFFS[itemId];
-  const caps = { hunger: p.maxHunger ?? 100, hp: p.maxHp ?? 100, qi: p.maxQi ?? 100, sanity: p.maxSanity ?? 100 };
+const dishStats = ['hp','qi','hunger','sanity','cult'];
+
+function applyServing(game, id, amounts, escrow, shared) {
+  const p = game.player, before = p.hp, def = PASTORAL_DISH_BUFFS[id];
+  const caps = { hunger:p.maxHunger ?? 100, hp:p.maxHp ?? 100, qi:p.maxQi ?? 100, sanity:p.maxSanity ?? 100 };
   for (const [stat, max] of Object.entries(caps)) {
-    if (item[stat]) p[stat] = Math.min(max, (p[stat] ?? 0) + item[stat]);
+    if (amounts[stat]) p[stat] = Math.min(max, (p[stat] ?? 0) + amounts[stat]);
   }
-  if (item.cult) p.cult = (p.cult ?? 0) + item.cult;
-  if (itemId === 'dish_lavish_feast') {
+  // 同一道仙膳可再用于急救，增益期间不重复领修为。远端回执传入原值，由食用者检查自身增益。
+  const prior = escrow ? [] : liveBuffs(game);
+  const space = !escrow && REALMS[p.realm] ? (REALMS[p.realm+1] ? Math.max(0,REALMS[p.realm].reqCult-(p.cult||0)) : 0) : Infinity;
+  const cultivation = prior.some(b=>b.id===id) ? 0 : Math.min(space,amounts.cult || 0);
+  if (cultivation) p.cult = (p.cult ?? 0) + cultivation;
+  if (shared && id === 'dish_lavish_feast') {
     for (const d of game.disciples || []) {
-      if (!d || d.dead || d.hp <= 0 || d.away || d.onExpedition || (d.layer && d.layer !== (game.activeLayer ?? 'surface'))) continue;
+      if (!d || d.dead || d.hp <= 0 || d.away || d.onExpedition || (d.layer || 'surface') !== (game.activeLayer || 'surface')) continue;
       if (Math.hypot(d.x - p.x, d.y - p.y) <= TILE_SIZE * 8) d.mood = Math.min(100, (d.mood ?? 80) + 15);
     }
   }
@@ -462,21 +573,66 @@ export function consumePastoralDish(game, itemId, escrow = false) {
     mineBonus: bonus(def.mineSpeedMult), fishBonus: def.fishingBonus ?? 0, defBonus: def.defBonus ?? 0,
     expiresAt: simSeconds(game) + def.durationSec,
   };
-  // Different dishes stack. Eating the same dish refreshes its timer.
-  p.pastoralBuffs = liveBuffs(game).filter(b => b.id !== itemId);
+  p.pastoralBuffs = prior.filter(b => b.id !== id);
   p.pastoralBuffs.push(buff);
+  if (!escrow && game.coreOverhaul) {
+    reconcilePocketAndStorage(game);
+    applyMealCultBuff(game, id);
+  }
+  const rescued = !escrow && emergencyMeal(game, id, before);
   game.syncBackpack?.();
-  return { ok: true, itemId, buff, rescued: !escrow && emergencyMeal(game,itemId,before) };
+  return { ok:true, itemId:id, buff, rescued, cultivation };
+}
+
+// 房主只在隔离的托管钱包结算来客。随身份额和救急冷却由实际食用者处理。
+export function consumePastoralDish(game, itemId, escrow = false) {
+  if (!host(game)) return fail('host_only');
+  if (!game.player || !validId(PASTORAL_DISH_BUFFS, itemId)) return fail('invalid_dish');
+  const blocked = !escrow && dishBlock(game,itemId);
+  if (blocked) return fail(blocked);
+  const field = !escrow && game.coreOverhaul && !isPlayerNearStorage(game).ok;
+  const before = game.inv?.[itemId] || 0;
+  const carried = field ? Math.min(before, game.coreOverhaul.pocket?.[itemId] || 0) : 0;
+  if (field && carried < 1) return fail(before ? 'in_storage' : 'insufficient_stock');
+  const spent = consumeLedgerStock(ledgerView(game), itemId, 1);
+  if (!spent.ok) return spent;
+  if (field) settleFieldSpend(game, itemId, before, carried);
+  return applyServing(game, itemId, ITEMS[itemId], escrow, true);
+}
+
+// 在提交托管之前校验回执。倒地或品类不符时仍可以原批次退回。
+export function dishReceiptError(game, id, result) {
+  const blocked = dishBlock(game,id);
+  if (blocked) return blocked;
+  if (result?.itemId !== id || result.buff?.id !== id || !result.statDeltas ||
+      dishStats.some(stat => (result.statDeltas[stat] ?? 0) !== (ITEMS[id][stat] ?? 0))) return 'invalid_dish_receipt';
+  return null;
+}
+
+export function applyDishReceipt(game, result) {
+  if (host(game) || !result?.ok || dishReceiptError(game, result.itemId, result)) return;
+  const applied = applyServing(game, result.itemId, result.statDeltas, false, false);
+  result.buff = applied.buff;
+  result.rescued = applied.rescued;
+  result.cultivation = applied.cultivation;
+  game.ui?.updateHud?.();
 }
 
 export function getActivePastoralBuffModifiers(game) {
   const mods = { speedMult: 1, farmBonus: 0, mineBonus: 0, fishBonus: 0, defBonus: 0 };
   for (const buff of liveBuffs(game)) {
-    mods.speedMult *= buff.speedMult;
-    mods.farmBonus += buff.farmBonus;
-    mods.mineBonus += buff.mineBonus;
-    mods.fishBonus += buff.fishBonus;
-    mods.defBonus += buff.defBonus;
+    const def = PASTORAL_DISH_BUFFS[buff.id];
+    mods.speedMult *= def.speedMult ?? 1;
+    mods.farmBonus += bonus(def.farmSpeedMult) + bonus(def.farmYieldMult);
+    mods.mineBonus += bonus(def.mineSpeedMult);
+    mods.fishBonus += def.fishingBonus ?? 0;
+    mods.defBonus += def.defBonus ?? 0;
+    // 旧版的移速、耕作等仍依各自规则叠加。新增战斗属性同类取强，单菜刷新不叠层。
+    for (const key of strongestModifiers) {
+      if (def[key]) mods[key] = Math.max(mods[key] || 0, def[key]);
+    }
+    if (def.luckBonus) mods.critBonus = Math.max(mods.critBonus || 0, luckCrit(def.luckBonus));
+    if (def.warmth) mods.warmth = true;
   }
   return mods;
 }
@@ -486,8 +642,9 @@ export function getActivePastoralBuffModifiers(game) {
 export function getPastoralFarmEffects(game) {
   let speedMult = 1, yieldBonus = 0;
   for (const buff of liveBuffs(game)) {
-    speedMult *= buff.farmSpeedMult ?? 1;
-    yieldBonus += bonus(buff.farmYieldMult);
+    const def = PASTORAL_DISH_BUFFS[buff.id];
+    speedMult *= def.farmSpeedMult ?? 1;
+    yieldBonus += bonus(def.farmYieldMult);
   }
   const world = surface(game);
   return {
